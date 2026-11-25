@@ -1,0 +1,57 @@
+import { pgTable, uuid, text, integer, boolean, timestamp, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
+
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(), email: text("email").notNull().unique(), mobile: text("mobile").unique(),
+  passwordHash: text("password_hash").notNull(), role: text("role").notNull().default("student"),
+  googleId: text("google_id").unique(), avatar: text("avatar"), createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+export const sessions = pgTable("sessions", {
+  id: uuid("id").primaryKey().defaultRandom(), userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(), expiresAt: timestamp("expires_at").notNull(),
+});
+export const passwordResets = pgTable("password_resets", {
+  id: uuid("id").primaryKey().defaultRandom(), userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(), expiresAt: timestamp("expires_at").notNull(), usedAt: timestamp("used_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+export const exams = pgTable("exams", {
+  id: uuid("id").primaryKey().defaultRandom(), name: text("name").notNull().unique(), category: text("category").notNull(),
+  description: text("description"), icon: text("icon").notNull().default("book"), color: text("color").notNull().default("blue"),
+  active: boolean("active").notNull().default(true), createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+export const subjects = pgTable("subjects", {
+  id: uuid("id").primaryKey().defaultRandom(), examId: uuid("exam_id").notNull().references(() => exams.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+});
+export const topics = pgTable("topics", {
+  id: uuid("id").primaryKey().defaultRandom(), subjectId: uuid("subject_id").notNull().references(() => subjects.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+});
+export const questions = pgTable("questions", {
+  id: uuid("id").primaryKey().defaultRandom(), examId: uuid("exam_id").notNull().references(() => exams.id, { onDelete: "cascade" }),
+  subjectId: uuid("subject_id").notNull().references(() => subjects.id, { onDelete: "cascade" }),
+  topicId: uuid("topic_id").references(() => topics.id, { onDelete: "set null" }),
+  text: text("text").notNull(), image: text("image"), type: text("type").notNull().default("single"),
+  options: jsonb("options").$type<string[]>().notNull(), correctAnswers: jsonb("correct_answers").$type<number[]>().notNull(),
+  explanation: text("explanation").notNull(), solutionImage: text("solution_image"), difficulty: text("difficulty").notNull().default("Medium"),
+  marks: integer("marks").notNull().default(1), negativeMarks: integer("negative_marks").notNull().default(0),
+  language: text("language").notNull().default("English"), source: text("source"), year: integer("year"),
+  tags: jsonb("tags").$type<string[]>().notNull().default([]), active: boolean("active").notNull().default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(), updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+export const attempts = pgTable("attempts", {
+  id: uuid("id").primaryKey().defaultRandom(), userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  examId: uuid("exam_id").references(() => exams.id, { onDelete: "set null" }), title: text("title").notNull(),
+  mode: text("mode").notNull().default("practice"), status: text("status").notNull().default("in_progress"),
+  questionIds: jsonb("question_ids").$type<string[]>().notNull(),
+  responses: jsonb("responses").$type<Record<string, { selected: number[]; review: boolean; time: number }>>().notNull().default({}),
+  duration: integer("duration").notNull().default(30), score: integer("score"), maxScore: integer("max_score"),
+  correct: integer("correct"), incorrect: integer("incorrect"), timeSpent: integer("time_spent").notNull().default(0),
+  startedAt: timestamp("started_at").notNull().defaultNow(), completedAt: timestamp("completed_at"),
+});
+export const bookmarks = pgTable("bookmarks", {
+  id: uuid("id").primaryKey().defaultRandom(), userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  questionId: uuid("question_id").notNull().references(() => questions.id, { onDelete: "cascade" }),
+  note: text("note"), collection: text("collection").notNull().default("Saved questions"), createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (table) => [uniqueIndex("bookmark_user_question_idx").on(table.userId, table.questionId)]);
