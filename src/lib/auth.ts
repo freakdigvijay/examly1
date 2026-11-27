@@ -1,5 +1,5 @@
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from "crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { db } from "@/db";
 import { sessions, users, passwordResets } from "@/db/schema";
 import { and, eq, gt, isNull, or } from "drizzle-orm";
@@ -19,7 +19,15 @@ const tokenHash = (token: string) => createHash("sha256").update(token).digest("
 export async function createSession(userId: string) {
   const token = randomBytes(32).toString("hex");
   await db.insert(sessions).values({ userId, tokenHash: tokenHash(token), expiresAt: new Date(Date.now() + 30 * 86400000) });
-  (await cookies()).set(SESSION_COOKIE, token, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 30 * 86400 });
+  const proto = (await headers()).get("x-forwarded-proto")?.split(",")[0].trim();
+  const isHttps = proto === "https" || process.env.NODE_ENV === "production";
+  (await cookies()).set(SESSION_COOKIE, token, {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite: isHttps ? "none" : "lax",
+    path: "/",
+    maxAge: 30 * 86400,
+  });
 }
 export async function getUser() {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;

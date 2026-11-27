@@ -2,14 +2,13 @@
   "name": "nextjs-postgresql-template",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -p 3000 -H 0.0.0.0",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@netlify/database": "^2.0.3",
     "dotenv": "17.3.1",
     "drizzle-orm": "^1.0.0-beta.22",
     "lucide-react": "^1.72.0",

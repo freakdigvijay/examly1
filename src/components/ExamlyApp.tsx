@@ -45,10 +45,21 @@ export default function HomePage() {
   const [noteDraft, setNoteDraft] = useState<Record<string, string>>({});
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const load = useCallback(async () => { try { const r = await fetch("/api/app", { cache: "no-store" }); const j = await r.json(); if (r.ok) { setData(j); if (j.user) setProfile(p => ({ ...p, name: j.user.name, mobile: j.user.mobile || "", avatar: j.user.avatar || "" })); } else setError(j.error); } catch { setError("Unable to connect. Please refresh the page."); } }, []);
-  useEffect(() => { load(); const saved = localStorage.getItem("examly-dark"); if (saved === "true") setDark(true);
-  const code = new URLSearchParams(window.location.search).get("authError");
-  if (code) { const messages: Record<string, string> = { "google-not-configured": "Google sign-in is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or use email sign-in.", "google-denied": "Google sign-in was cancelled.", "google-invalid-state": "The Google sign-in session expired. Please try again.", "google-email-unverified": "Please use a Google account with a verified email address.", "google-failed": "Google sign-in could not be completed. Please try again." }; setError(messages[code] ?? "Google sign-in failed. Please try again."); setAuthOpen(true); window.history.replaceState({}, "", "/"); }
-}, [load]);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void load();
+      const saved = localStorage.getItem("examly-dark");
+      if (saved === "true") setDark(true);
+      const code = new URLSearchParams(window.location.search).get("authError");
+      if (code) {
+        const messages: Record<string, string> = { "google-not-configured": "Google sign-in is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or use email sign-in.", "google-denied": "Google sign-in was cancelled.", "google-invalid-state": "The Google sign-in session expired. Please try again.", "google-email-unverified": "Please use a Google account with a verified email address.", "google-failed": "Google sign-in could not be completed. Please try again." };
+        setError(messages[code] ?? "Google sign-in failed. Please try again.");
+        setAuthOpen(true);
+        window.history.replaceState({}, "", "/");
+      }
+    }, 0);
+    return () => clearTimeout(t);
+  }, [load]);
   useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(""), 3500); return () => clearTimeout(t); }, [notice]);
   async function post(payload: Record<string, unknown>) { const r = await fetch("/api/app", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }); const j = await r.json(); if (!r.ok) throw new Error(j.error || "Something went wrong"); return j; }
   async function run(fn: () => Promise<void>) { setError(""); setBusy(true); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : "Something went wrong"); } finally { setBusy(false); } }
@@ -57,7 +68,7 @@ export default function HomePage() {
   const openConfig = (examId = "", mode = "practice", source = "all") => { if (!requireLogin()) return; setConfig(c => ({ ...c, examId: examId || c.examId || data?.exams[0]?.id || "", subjectIds: [], topicIds: [], mode, source, count: source === "bookmarked" || source === "incorrect" ? 10 : mode === "mock" ? 25 : 10, duration: mode === "mock" ? 45 : mode === "speed" ? 10 : 20 })); setConfigOpen(true); };
   const submitTest = useCallback(async () => { if (!activeAttempt || busy) return; setConfirmSubmit(false); setBusy(true); try { const j = await post({ action: "submit", attemptId: activeAttempt.id, responses }); setResult(j); setActiveAttempt(null); setPage("Results"); await load(); } catch (e) { setError(e instanceof Error ? e.message : "Submission failed"); } finally { setBusy(false); } }, [activeAttempt, responses, busy, load]);
   useEffect(() => { if (!activeAttempt || activeAttempt.duration === 0) return; timerRef.current = setInterval(() => setSecondsLeft(s => Math.max(0, s - 1)), 1000); return () => { if (timerRef.current) clearInterval(timerRef.current); }; }, [activeAttempt]);
-  useEffect(() => { if (activeAttempt && activeAttempt.duration > 0 && secondsLeft === 0) submitTest(); }, [secondsLeft, activeAttempt, submitTest]);
+  useEffect(() => { if (activeAttempt && activeAttempt.duration > 0 && secondsLeft === 0) { const t = setTimeout(() => void submitTest(), 0); return () => clearTimeout(t); } }, [secondsLeft, activeAttempt, submitTest]);
   useEffect(() => {
     if (!activeAttempt) return;
     const qid = testQuestions[questionIndex]?.id;
@@ -150,5 +161,13 @@ export default function HomePage() {
 function Avatar({ user }: { user: User | null | undefined }) { return user?.avatar ? <img className="avatar" src={user.avatar} alt={user.name}/> : <span className="avatar">{user?.name?.split(" ").map(x => x[0]).slice(0,2).join("").toUpperCase() || "G"}</span>; }
 function StatCard({ icon: Icon, label, value, note, color }: { icon: typeof Target; label: string; value: string | number; note: string; color: string }) { return <div className="card stat-card"><span className={`stat-icon ${color}`}><Icon size={22} strokeWidth={2}/></span><div className="stat-value">{value}</div><div className="stat-label">{label}</div><div className="stat-note"><span className="note-dot"/>{note}</div></div>; }
 function PageHeading({ eyebrow, title, desc, action }: { eyebrow: string; title: string; desc: string; action?: React.ReactNode }) { return <section className="page-heading heading-with-action"><div><div className="heading-eyebrow"><span className="eyebrow-line"/>{eyebrow}</div><h1>{title}</h1><p>{desc}</p></div>{action && <div className="heading-actions">{action}</div>}</section>; }
-function ExamCard({ exam, questions, onClick }: { exam: Exam; questions: number; onClick: () => void }) { const Icon = iconFor(exam.icon); return <button className="exam-card" onClick={onClick}><div className="exam-card-top"><span className={`exam-icon ${exam.color}`}><Icon size={25} strokeWidth={1.9}/></span><span className="exam-card-arrow"><ArrowUpRight size={18}/></span></div><div className="exam-card-content"><span className="exam-category">{exam.category}</span><h3>{exam.name}</h3><p>{exam.description}</p></div><div className="exam-card-bottom"><span><CircleHelp size={15}/>{questions} questions</span><span>Start practice <ArrowRight size={15}/></span></div></button>; }
+function ExamIcon({ icon }: { icon: string }) {
+  if (icon === "landmark") return <Landmark size={25} strokeWidth={1.9}/>;
+  if (icon === "building") return <Building2 size={25} strokeWidth={1.9}/>;
+  if (icon === "train") return <TrainFront size={25} strokeWidth={1.9}/>;
+  if (icon === "file") return <FileText size={25} strokeWidth={1.9}/>;
+  if (icon === "shield") return <Shield size={25} strokeWidth={1.9}/>;
+  return <Layers3 size={25} strokeWidth={1.9}/>;
+}
+function ExamCard({ exam, questions, onClick }: { exam: Exam; questions: number; onClick: () => void }) { return <button className="exam-card" onClick={onClick}><div className="exam-card-top"><span className={`exam-icon ${exam.color}`}><ExamIcon icon={exam.icon}/></span><span className="exam-card-arrow"><ArrowUpRight size={18}/></span></div><div className="exam-card-content"><span className="exam-category">{exam.category}</span><h3>{exam.name}</h3><p>{exam.description}</p></div><div className="exam-card-bottom"><span><CircleHelp size={15}/>{questions} questions</span><span>Start practice <ArrowRight size={15}/></span></div></button>; }
 function Empty({ text }: { text: string }) { return <div className="empty-text"><CircleHelp size={25}/><p>{text}</p></div>; }
