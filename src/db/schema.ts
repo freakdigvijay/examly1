@@ -4,6 +4,7 @@ export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(), email: text("email").notNull().unique(), mobile: text("mobile").unique(),
   passwordHash: text("password_hash").notNull(), role: text("role").notNull().default("student"),
+  theme: text("theme").notNull().default("light"),
   googleId: text("google_id").unique(), avatar: text("avatar"), createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 export const sessions = pgTable("sessions", {
@@ -32,9 +33,10 @@ export const questions = pgTable("questions", {
   id: uuid("id").primaryKey().defaultRandom(), examId: uuid("exam_id").notNull().references(() => exams.id, { onDelete: "cascade" }),
   subjectId: uuid("subject_id").notNull().references(() => subjects.id, { onDelete: "cascade" }),
   topicId: uuid("topic_id").references(() => topics.id, { onDelete: "set null" }),
-  text: text("text").notNull(), image: text("image"), type: text("type").notNull().default("single"),
-  options: jsonb("options").$type<string[]>().notNull(), correctAnswers: jsonb("correct_answers").$type<number[]>().notNull(),
-  explanation: text("explanation").notNull(), solutionImage: text("solution_image"), difficulty: text("difficulty").notNull().default("Medium"),
+  text: text("text").notNull(), textHi: text("text_hi"), image: text("image"), type: text("type").notNull().default("single"),
+  options: jsonb("options").$type<string[]>().notNull(), optionsHi: jsonb("options_hi").$type<string[]>(),
+  correctAnswers: jsonb("correct_answers").$type<number[]>().notNull(),
+  explanation: text("explanation").notNull(), explanationHi: text("explanation_hi"), solutionImage: text("solution_image"), difficulty: text("difficulty").notNull().default("Medium"),
   marks: integer("marks").notNull().default(1), negativeMarks: integer("negative_marks").notNull().default(0),
   language: text("language").notNull().default("English"), source: text("source"), year: integer("year"),
   tags: jsonb("tags").$type<string[]>().notNull().default([]), active: boolean("active").notNull().default(true),
@@ -55,3 +57,39 @@ export const bookmarks = pgTable("bookmarks", {
   questionId: uuid("question_id").notNull().references(() => questions.id, { onDelete: "cascade" }),
   note: text("note"), collection: text("collection").notNull().default("Saved questions"), createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => [uniqueIndex("bookmark_user_question_idx").on(table.userId, table.questionId)]);
+
+export type ExamDateItem = { labelEn: string; labelHi: string; dateEn: string; dateHi: string };
+export type VacancyRow = { postEn: string; postHi: string; count: string; eligibilityEn: string; eligibilityHi: string };
+export type SyllabusSection = { stageEn: string; stageHi: string; subjects: Array<{ nameEn: string; nameHi: string; marks: string; topicsEn: string[]; topicsHi: string[] }> };
+
+export const examPosts = pgTable("exam_posts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  examId: uuid("exam_id").references(() => exams.id, { onDelete: "set null" }),
+  category: text("category").notNull().default("upcoming"), // upcoming | vacancy | syllabus
+  organizationEn: text("organization_en").notNull(),
+  organizationHi: text("organization_hi").notNull(),
+  titleEn: text("title_en").notNull(),
+  titleHi: text("title_hi").notNull(),
+  summaryEn: text("summary_en").notNull(),
+  summaryHi: text("summary_hi").notNull(),
+  bodyEn: text("body_en").notNull(),
+  bodyHi: text("body_hi").notNull(),
+  vacancies: text("vacancies").notNull(),
+  eligibilityEn: text("eligibility_en").notNull(),
+  eligibilityHi: text("eligibility_hi").notNull(),
+  applyDeadline: text("apply_deadline").notNull(),
+  examDateLabel: text("exam_date_label").notNull(),
+  importantDates: jsonb("important_dates").$type<ExamDateItem[]>().notNull().default([]),
+  vacancyBreakdown: jsonb("vacancy_breakdown").$type<VacancyRow[]>().notNull().default([]),
+  syllabus: jsonb("syllabus").$type<SyllabusSection[]>().notNull().default([]),
+  featured: boolean("featured").notNull().default(false),
+  publishedAt: timestamp("published_at").notNull().defaultNow(),
+});
+
+export const newsletterSubscribers = pgTable("newsletter_subscribers", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  email: text("email").notNull().unique(),
+  language: text("language").notNull().default("both"), // en | hi | both
+  categories: jsonb("categories").$type<string[]>().notNull().default([]),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
