@@ -2,27 +2,37 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://examly.app";
-const title = "Examly — Learn. Practice. Succeed.";
-const description = "Prepare smarter for SSC, UPSC, Banking, Railway and other competitive exams with personalized MCQ practice, mock tests, and detailed performance analytics.";
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://allindiamocktest.com";
+const title = "AllIndiamocktest — Bilingual Mock Tests & Latest Job Updates";
+const description = "Prepare smarter for SSC CGL, CHSL, UPSC, IBPS PO, RRB NTPC, Rajasthan CET & State PSC exams with bilingual Hindi-English mock tests, Latest Job Updates, Admit Cards, Results & Ad-Free UPI membership.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
-  title: { default: title, template: "%s | Examly" },
+  title: { default: title, template: "%s | AllIndiamocktest" },
   description,
-  applicationName: "Examly",
-  keywords: ["government exam preparation", "online MCQ practice", "SSC CGL mock test", "UPSC practice questions", "IBPS PO test", "RRB NTPC mock test", "competitive exam analytics"],
-  authors: [{ name: "Examly" }],
+  applicationName: "AllIndiamocktest",
+  keywords: [
+    "AllIndiamocktest",
+    "latest job updates",
+    "sarkari result admit card",
+    "SSC CGL mock test",
+    "Rajasthan CET mock test",
+    "UPSC practice questions",
+    "IBPS PO test",
+    "RRB NTPC mock test",
+    "bilingual Hindi English mock test",
+  ],
+  authors: [{ name: "AllIndiamocktest" }],
   alternates: { canonical: "/" },
   robots: { index: true, follow: true, googleBot: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1 } },
   openGraph: {
     type: "website",
-    locale: "en_US",
+    locale: "en_IN",
     url: "/",
-    siteName: "Examly",
+    siteName: "AllIndiamocktest",
     title,
     description,
-    images: [{ url: "/og-image.png", width: 1200, height: 630, alt: "Examly — Learn, practice and succeed" }],
+    images: [{ url: "/og-image.png", width: 1200, height: 630, alt: "AllIndiamocktest — Learn, Practice, Succeed" }],
   },
   twitter: { card: "summary_large_image", title, description, images: ["/og-image.png"] },
   icons: { icon: "/favicon.svg" },
@@ -32,14 +42,19 @@ export const metadata: Metadata = {
 const structuredData = {
   "@context": "https://schema.org",
   "@type": "WebApplication",
-  name: "Examly",
+  name: "AllIndiamocktest",
   applicationCategory: "EducationalApplication",
   operatingSystem: "Web browser",
   description,
   url: siteUrl,
-  image: `${siteUrl}/og-image.png`,
   offers: { "@type": "Offer", price: "0", priceCurrency: "INR" },
-  featureList: ["Custom MCQ mock tests", "Topic-wise practice", "Previous year questions", "Performance analytics", "Bookmarked questions", "Admin question bank management"],
+  featureList: [
+    "Bilingual Hindi and English MCQ mock tests",
+    "Latest Job Updates, Admit Cards, Results & Answer Keys",
+    "Official Exam Syllabus & Vacancy Breakdowns",
+    "Performance Analytics & Bookmarks",
+    "Zero-fee UPI Ad-Free Membership via YouPI-PG",
+  ],
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

@@ -123,3 +123,230 @@ h1,h2,h3,h4{font-family:Manrope,'Noto Sans Devanagari','DM Sans',sans-serif}
 .loading-error-box p{color:#dc6870;margin:0;font-weight:600}
 .update-card-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 
+/* Brand sizing for AllIndiamocktest */
+.brand{font-size:17.5px;letter-spacing:-0.65px;white-space:nowrap}
+.brand-icon{width:32px;height:32px;border-radius:9px}
+.sidebar-head{padding:0 20px}
+.exam-brand{font-size:16.5px;letter-spacing:-0.5px}
+.tabular-nums{font-variant-numeric:tabular-nums}
+.nav-item{text-decoration:none}
+
+/* Tayari24-Inspired Quick Summary Boards */
+.tayari-boards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:24px}
+.tayari-board{background:var(--card);border:1px solid var(--line);border-radius:11px;overflow:hidden;box-shadow:var(--shadow);display:flex;flex-direction:column}
+.tayari-board-head{padding:11px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--soft)}
+.tayari-board-head h3{font-size:12px;font-weight:800;margin:0;color:var(--text);display:flex;align-items:center;gap:7px}
+.tayari-board-head span{font-size:10px;font-weight:700;color:var(--muted)}
+.tayari-board-list{display:flex;flex-direction:column;padding:6px 0}
+.tayari-board-link{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:9px 14px;border-bottom:1px solid var(--line);color:var(--text);font-size:11px;font-weight:600;line-height:1.4;transition:background-color .15s,color .15s}
+.tayari-board-link:last-child{border-bottom:0}
+.tayari-board-link:hover{background:var(--soft);color:var(--blue)}
+.tayari-board-link small{display:block;font-size:10px;font-weight:700;color:var(--muted);margin-top:2px}
+.tayari-status{font-size:10px;font-weight:800;color:var(--blue);white-space:nowrap;flex:none}
+
+/* Exam Detail SSR Hero Banner */
+.exam-detail-banner{padding:24px 26px;margin-bottom:24px;display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}
+.exam-detail-copy{flex:1;min-width:240px}
+.exam-detail-copy h2{font-size:20px;margin:8px 0 6px}
+.exam-detail-copy p{font-size:12px;color:var(--muted);margin:0 0 12px}
+.exam-detail-subjects{display:flex;flex-wrap:wrap;gap:10px;font-size:11px;font-weight:700;color:var(--text)}
+.exam-detail-subjects span{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;background:var(--soft);border-radius:7px}
+.exam-detail-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+
+/* Article spacing & official facts */
+.article-meta-spacer{margin-bottom:18px}
+.article-facts-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:18px}
+.article-fact-box{border:1px solid var(--line);border-radius:9px;padding:11px 13px;background:var(--card)}
+.article-fact-box small{display:block;font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:var(--muted)}
+.article-fact-box strong{display:block;font-size:11.5px;font-weight:700;color:var(--text);margin-top:4px;line-height:1.45}
+.table-scroll{overflow-x:auto}
+.exp-sub{opacity:.82;margin-top:6px}
+
+/* Sponsored Ad Slot (hidden when user is Ad-Free) */
+.ad-banner{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px;margin-bottom:24px;border:1px dashed #c8d2ec;background:var(--card);border-radius:11px}
+.dark .ad-banner{border-color:#3a4b75}
+.ad-banner-copy{display:flex;align-items:center;gap:13px;min-width:0}
+.ad-banner-label{font-size:9px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;color:var(--muted);display:block;margin-bottom:2px}
+.ad-banner-copy strong{display:block;font-size:12.5px;color:var(--text)}
+.ad-banner-copy p{font-size:11px;color:var(--muted);margin:2px 0 0}
+
+/* YouPI-PG Ad-Free Membership & Checkout */
+.membership-active-card{padding:22px 24px;margin-bottom:24px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;background:linear-gradient(120deg,#eafaf3 0%,#f3f7ff 100%);border:1px solid #bfe8d3}
+.dark .membership-active-card{background:linear-gradient(120deg,#18342d 0%,#1f2b48 100%);border-color:#2b5d4e}
+.membership-active-left{display:flex;align-items:center;gap:14px}
+.membership-active-left h2{font-size:16px;margin:0 0 4px}
+.membership-active-left p{font-size:12px;color:var(--muted);margin:0}
+.plan-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-bottom:26px}
+.plan-card{padding:24px;display:flex;flex-direction:column;gap:12px;position:relative;border:1px solid var(--line)}
+.plan-card.recommended{border-color:#4868ed;box-shadow:0 12px 28px rgba(72,104,237,.12)}
+.plan-kicker{font-size:10px;font-weight:800;letter-spacing:.7px;text-transform:uppercase;color:var(--blue)}
+.plan-card h3{font-size:16px;margin:0}
+.plan-price{font-family:Manrope,sans-serif;font-size:30px;font-weight:800;letter-spacing:-1px;color:var(--text)}
+.plan-price small{font-size:12px;font-weight:600;color:var(--muted);letter-spacing:0}
+.plan-desc{font-size:12px;line-height:1.6;color:var(--muted);margin:0;flex:1}
+.youpi-panel{padding:24px 26px;margin-bottom:26px;display:grid;grid-template-columns:240px minmax(0,1fr);gap:26px;align-items:center}
+.youpi-qr-box{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}
+.youpi-qr-box img{width:196px;height:196px;display:block}
+.youpi-qr-box span{font-size:10px;font-weight:700;color:#4b5870}
+.youpi-details h3{font-size:17px;margin:0 0 6px}
+.youpi-details>p{font-size:12px;color:var(--muted);margin:0 0 14px}
+.youpi-vpa-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 13px;background:var(--soft);border-radius:8px;margin-bottom:14px;font-size:12px}
+.youpi-vpa-row code{font-weight:800;color:var(--blue)}
+.youpi-actions-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.utr-form{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.utr-form input{flex:1;min-width:220px;min-height:38px;border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--card);color:var(--text);font-size:12px;outline:none}
+.utr-form input:focus{border-color:#4868ed;box-shadow:0 0 0 3px #e9edff}
+.orders-card{padding:22px 24px;margin-bottom:26px}
+.orders-card h2{font-size:15px;margin:0 0 14px}
+.pref-spacer{margin-bottom:18px}
+.qr-upload-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.qr-file-label{cursor:pointer}
+.upi-preview-card .card-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+.upi-preview-card .card-header h2{margin:0}
+.upi-preview-body{display:grid;grid-template-columns:224px minmax(0,1fr);gap:20px;align-items:center}
+.upi-preview-meta{display:flex;flex-direction:column;gap:12px}
+.upi-preview-meta small{display:block;font-size:10px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}
+.upi-preview-meta code{display:inline-block;margin-top:3px;font-size:13px;font-weight:800;color:var(--blue);word-break:break-all}
+.upi-preview-meta strong{display:block;margin-top:3px;font-size:13px;color:var(--text)}
+.upi-preview-meta p{font-size:11px;line-height:1.6;color:var(--muted);margin:0}
+.youpi-qr-box img{object-fit:contain;border-radius:6px}
+
+@media(max-width:1100px){
+  .tayari-boards{grid-template-columns:repeat(2,1fr)}
+  .plan-grid{grid-template-columns:1fr}
+  .upi-preview-body{grid-template-columns:1fr}
+}
+@media(max-width:790px){
+  .youpi-panel{grid-template-columns:1fr}
+  .article-facts-grid{grid-template-columns:1fr}
+}
+@media(max-width:600px){
+  .tayari-boards{grid-template-columns:1fr}
+  .ad-banner{flex-direction:column;align-items:flex-start}
+}
+
+/* Topbar Developer Role Toggle (FREE_USER | PAID_MEMBER) */
+.role-toggle{display:inline-flex;align-items:center;gap:3px;padding:3px;border:1px solid var(--line);border-radius:8px;background:var(--soft);flex:none}
+.role-toggle-label{font-size:9px;font-weight:800;letter-spacing:.6px;color:var(--muted);padding:0 5px}
+.role-toggle button{border:0;background:transparent;color:var(--muted);font-size:10px;font-weight:800;padding:4px 7px;border-radius:6px;transition:.16s;white-space:nowrap}
+.role-toggle button.active.free{background:var(--card);color:#d9626a;box-shadow:0 1px 4px rgba(21,41,85,.08)}
+.role-toggle button.active.paid{background:#4868ed;color:#fff;box-shadow:0 2px 6px rgba(72,104,237,.28)}
+
+/* Live All-India Weekly Mock Banner & Retention Row */
+.weekly-mock-banner{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:18px 22px;margin-bottom:20px;border:1px solid #c5e8d6;background:linear-gradient(120deg,#effbf5 0%,#f4f7ff 100%);flex-wrap:wrap}
+.dark .weekly-mock-banner{border-color:#2b5949;background:linear-gradient(120deg,#162f29 0%,#1d2844 100%)}
+.weekly-mock-banner.closed{border-color:#ead9bc;background:linear-gradient(120deg,#fff8ec 0%,#f7f8fc 100%)}
+.dark .weekly-mock-banner.closed{border-color:#5b4528;background:linear-gradient(120deg,#2e2519 0%,#1b2438 100%)}
+.weekly-mock-left{display:flex;align-items:flex-start;gap:14px;flex:1;min-width:260px}
+.weekly-mock-kicker{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+.weekly-countdown{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:var(--muted)}
+.weekly-mock-left h2{font-size:15px;font-weight:800;margin:0 0 4px}
+.weekly-mock-left p{font-size:11.5px;color:var(--muted);margin:0;line-height:1.5}
+.weekly-mock-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+
+.retention-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:20px}
+.ca-quiz-card{padding:20px 22px;display:flex;flex-direction:column;gap:12px;align-items:flex-start}
+.ca-quiz-head{display:flex;align-items:center;gap:12px}
+.ca-quiz-head h3{font-size:14.5px;margin:4px 0 0}
+.ca-quiz-card p{font-size:11.5px;line-height:1.55;color:var(--muted);margin:0;flex:1}
+
+/* Free Topic Practice Counter & Mock Series Grid */
+.daily-quota-bar{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 18px;margin-bottom:20px;border-radius:10px;border:1px solid #d9e1fd;background:#f3f6ff;flex-wrap:wrap}
+.dark .daily-quota-bar{border-color:#354777;background:#1f2c4a}
+.daily-quota-bar>div{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.daily-quota-bar strong{font-size:12px;color:var(--text)}
+.daily-quota-bar span{font-size:11px;font-weight:700;color:var(--blue)}
+
+.mock-series-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:14px}
+.mock-series-card{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 15px;border:1px solid var(--line);border-radius:10px;background:var(--card);text-align:left;color:var(--text);transition:.18s}
+.mock-series-card:hover{border-color:#98acf7;transform:translateY(-1px)}
+.mock-series-card.locked{opacity:.88;background:var(--soft)}
+.mock-series-card strong{display:block;font-size:12px;margin-bottom:3px}
+.mock-series-card small{display:block;font-size:10px;color:var(--muted)}
+.pro-inline-tag{margin-left:7px;vertical-align:middle}
+.practice-hero-btns{display:flex;gap:10px;flex-wrap:wrap}
+.hero-ai-btn{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.35);color:#fff}
+.hero-ai-btn:hover{background:rgba(255,255,255,.24);color:#fff;border-color:#fff}
+
+/* TCS iON Exam Sectional Bar & 4-State Palette */
+.tcs-sections-bar{background:var(--soft);border-bottom:1px solid var(--line);padding:9px 36px}
+.tcs-sections-inner{max-width:1260px;margin:auto;display:flex;align-items:center;gap:12px;overflow-x:auto}
+.tcs-bar-label{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);flex:none}
+.tcs-section-tabs{display:flex;align-items:center;gap:8px}
+.tcs-sec-tab{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:7px;padding:6px 11px;font-size:11px;font-weight:700;white-space:nowrap}
+.tcs-sec-tab.active{border-color:#4868ed;background:#eef2ff;color:var(--blue)}
+.dark .tcs-sec-tab.active{background:#273663;color:#9dafff}
+.tcs-sec-tab small{font-size:10px;color:var(--muted)}
+.tcs-sec-tab em{font-style:normal;font-size:10px;font-weight:800;color:#2ca777;background:#e9f8f0;padding:2px 6px;border-radius:5px}
+.tcs-stats{grid-template-columns:repeat(4,1fr)}
+.palette-number.done{background:#27a16f;border-color:#27a16f;color:#fff}
+.palette-number.not-answered{background:#e05a61;border-color:#e05a61;color:#fff}
+.palette-number.review{background:#8b5cf6;border-color:#8b5cf6;color:#fff}
+.palette-number.answered-review{background:linear-gradient(135deg,#27a16f 55%,#8b5cf6 55%);border-color:#6d4cd9;color:#fff}
+.legend-dot.done{background:#27a16f}
+.legend-dot.not-answered{background:#e05a61}
+.legend-dot.review{background:#8b5cf6}
+.config-checks{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+
+/* Results, AI Insights & Advanced Analytics */
+.result-metrics.basic-metrics{grid-template-columns:repeat(3,1fr)}
+.review-card-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:8px}
+.ai-insight-box{margin:14px 0;padding:15px 17px;border-radius:10px;border:1px solid #d1dcfe;background:#f5f8ff;font-size:12px;line-height:1.65}
+.dark .ai-insight-box{border-color:#3a4b7d;background:#202d4c}
+.ai-insight-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.ai-insight-head strong{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--blue)}
+.ai-insight-box ol{margin:6px 0 10px;padding-left:18px;display:grid;gap:4px}
+.ai-insight-box p{margin:5px 0}
+
+.pro-lock-banner{padding:22px 24px;margin-bottom:22px;display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;border:1px solid #dbe2fd;background:linear-gradient(120deg,#f5f7ff 0%,#faf7ff 100%)}
+.dark .pro-lock-banner{border-color:#374878;background:linear-gradient(120deg,#1e2a48 0%,#252b4a 100%)}
+.pro-lock-left{display:flex;align-items:flex-start;gap:14px;flex:1;min-width:250px}
+.pro-lock-left h2{font-size:16px;margin:6px 0 4px}
+.pro-lock-left p{font-size:11.5px;color:var(--muted);margin:0}
+
+.percentile-grid{display:grid;grid-template-columns:minmax(260px,.78fr) minmax(0,1.22fr);gap:18px;margin-bottom:20px}
+.percentile-card{padding:24px;display:flex;flex-direction:column;justify-content:center;gap:10px;background:linear-gradient(135deg,#2a43ac,#546ef0);color:#fff;border:0}
+.percentile-card .eyebrow{color:#d8e1ff}
+.percentile-score strong{display:block;font-family:Manrope,sans-serif;font-size:38px;font-weight:800;line-height:1.05;letter-spacing:-1px}
+.percentile-score span{display:inline-block;margin-top:6px;font-size:12px;font-weight:700;color:#dfe6ff}
+.percentile-card p{font-size:11.5px;line-height:1.6;color:#d6e0ff;margin:6px 0 0}
+
+.ai-plan-card{padding:22px 24px;margin-bottom:20px}
+.ai-plan-card .card-heading{flex-wrap:wrap}
+.ai-plan-card h2{margin-top:6px}
+.ai-plan-body{margin-top:18px;display:grid;gap:16px}
+.ai-plan-headline{padding:14px 16px;background:var(--soft);border-radius:9px}
+.ai-plan-headline strong{display:block;font-size:13px;margin-bottom:4px}
+.ai-plan-headline p{font-size:11.5px;color:var(--muted);margin:0}
+.ai-priority-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.ai-priority-item{border:1px solid var(--line);border-radius:9px;padding:13px 14px;background:var(--card);display:flex;flex-direction:column;gap:6px}
+.ai-priority-top{display:flex;flex-direction:column;gap:5px;align-items:flex-start}
+.ai-priority-item p{font-size:11px;color:var(--muted);margin:0;flex:1;line-height:1.5}
+.ai-schedule-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.ai-day-box{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--soft)}
+.ai-day-box small{display:block;font-size:9px;font-weight:800;color:var(--blue);text-transform:uppercase}
+.ai-day-box strong{display:block;font-size:11.5px;margin:3px 0}
+.ai-day-box span{display:block;font-size:10.5px;color:var(--muted);line-height:1.45}
+
+/* Upgrade to Pro Modal */
+.upgrade-modal{width:430px;position:relative;text-align:center;padding:30px 28px}
+.upgrade-modal h2{font-size:19px;margin:8px 0}
+.upgrade-modal p{font-size:12px;color:var(--muted);line-height:1.65;margin:0 0 16px}
+.upgrade-plan-strip{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+.upgrade-plan-strip span{border:1px solid var(--line);background:var(--soft);border-radius:8px;padding:8px 6px;font-size:11px;font-weight:800;color:var(--text)}
+.mistake-card-actions{display:flex;gap:8px;align-items:center}
+
+@media(max-width:1100px){
+  .retention-row,.percentile-grid,.mock-series-grid,.ai-priority-grid{grid-template-columns:1fr}
+  .ai-schedule-strip{grid-template-columns:repeat(2,1fr)}
+}
+@media(max-width:790px){
+  .tcs-sections-bar{padding:8px 14px}
+  .result-metrics.basic-metrics{grid-template-columns:1fr}
+  .role-toggle-label{display:none}
+}
+@media(max-width:600px){
+  .ai-schedule-strip{grid-template-columns:1fr}
+  .role-toggle button{padding:3px 5px;font-size:9px}
+}
+

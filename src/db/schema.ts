@@ -5,6 +5,8 @@ export const users = pgTable("users", {
   name: text("name").notNull(), email: text("email").notNull().unique(), mobile: text("mobile").unique(),
   passwordHash: text("password_hash").notNull(), role: text("role").notNull().default("student"),
   theme: text("theme").notNull().default("light"),
+  membershipTier: text("membership_tier").notNull().default("free"),
+  membershipExpiresAt: timestamp("membership_expires_at"),
   googleId: text("google_id").unique(), avatar: text("avatar"), createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 export const sessions = pgTable("sessions", {
@@ -17,7 +19,7 @@ export const passwordResets = pgTable("password_resets", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 export const exams = pgTable("exams", {
-  id: uuid("id").primaryKey().defaultRandom(), name: text("name").notNull().unique(), category: text("category").notNull(),
+  id: uuid("id").primaryKey().defaultRandom(), name: text("name").notNull().unique(), slug: text("slug"), category: text("category").notNull(),
   description: text("description"), icon: text("icon").notNull().default("book"), color: text("color").notNull().default("blue"),
   active: boolean("active").notNull().default(true), createdAt: timestamp("created_at").notNull().defaultNow(),
 });
@@ -48,7 +50,8 @@ export const attempts = pgTable("attempts", {
   mode: text("mode").notNull().default("practice"), status: text("status").notNull().default("in_progress"),
   questionIds: jsonb("question_ids").$type<string[]>().notNull(),
   responses: jsonb("responses").$type<Record<string, { selected: number[]; review: boolean; time: number }>>().notNull().default({}),
-  duration: integer("duration").notNull().default(30), score: integer("score"), maxScore: integer("max_score"),
+  duration: integer("duration").notNull().default(30), negativeMarking: boolean("negative_marking").notNull().default(true),
+  score: integer("score"), maxScore: integer("max_score"),
   correct: integer("correct"), incorrect: integer("incorrect"), timeSpent: integer("time_spent").notNull().default(0),
   startedAt: timestamp("started_at").notNull().defaultNow(), completedAt: timestamp("completed_at"),
 });
@@ -64,8 +67,9 @@ export type SyllabusSection = { stageEn: string; stageHi: string; subjects: Arra
 
 export const examPosts = pgTable("exam_posts", {
   id: uuid("id").primaryKey().defaultRandom(),
+  slug: text("slug"),
   examId: uuid("exam_id").references(() => exams.id, { onDelete: "set null" }),
-  category: text("category").notNull().default("upcoming"), // upcoming | vacancy | syllabus
+  category: text("category").notNull().default("latest_jobs"), // latest_jobs | admit_card | result | answer_key | syllabus
   organizationEn: text("organization_en").notNull(),
   organizationHi: text("organization_hi").notNull(),
   titleEn: text("title_en").notNull(),
@@ -77,6 +81,15 @@ export const examPosts = pgTable("exam_posts", {
   vacancies: text("vacancies").notNull(),
   eligibilityEn: text("eligibility_en").notNull(),
   eligibilityHi: text("eligibility_hi").notNull(),
+  applicationFeeEn: text("application_fee_en"),
+  applicationFeeHi: text("application_fee_hi"),
+  ageLimitEn: text("age_limit_en"),
+  ageLimitHi: text("age_limit_hi"),
+  selectionProcessEn: text("selection_process_en"),
+  selectionProcessHi: text("selection_process_hi"),
+  officialUrl: text("official_url"),
+  statusBadgeEn: text("status_badge_en"),
+  statusBadgeHi: text("status_badge_hi"),
   applyDeadline: text("apply_deadline").notNull(),
   examDateLabel: text("exam_date_label").notNull(),
   importantDates: jsonb("important_dates").$type<ExamDateItem[]>().notNull().default([]),
@@ -93,3 +106,39 @@ export const newsletterSubscribers = pgTable("newsletter_subscribers", {
   categories: jsonb("categories").$type<string[]>().notNull().default([]),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+export const paymentOrders = pgTable("payment_orders", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  orderCode: text("order_code").notNull().unique(),
+  planId: text("plan_id").notNull(),
+  amountInr: integer("amount_inr").notNull(),
+  currency: text("currency").notNull().default("INR"),
+  provider: text("provider").notNull().default("youpi_pg"),
+  gatewaySessionId: text("gateway_session_id"),
+  checkoutUrl: text("checkout_url"),
+  upiIntentUrl: text("upi_intent_url").notNull(),
+  utrNumber: text("utr_number"),
+  settlementState: text("settlement_state").notNull().default("PENDING"),
+  status: text("status").notNull().default("pending"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  paidAt: timestamp("paid_at"),
+});
+
+export const paymentSettings = pgTable("payment_settings", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  key: text("key").notNull().unique().default("default"),
+  upiVpa: text("upi_vpa").notNull(),
+  payeeName: text("payee_name").notNull(),
+  customQrDataUrl: text("custom_qr_data_url"),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const aiUsageLogs = pgTable("ai_usage_logs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  usageDate: text("usage_date").notNull(),
+  count: integer("count").notNull().default(0),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (table) => [uniqueIndex("ai_usage_user_date_idx").on(table.userId, table.usageDate)]);
+

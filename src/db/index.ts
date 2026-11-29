@@ -35,6 +35,9 @@ const tableRegistry = new Map<string, Table>([
   [getTableName(schema.bookmarks), schema.bookmarks],
   [getTableName(schema.examPosts), schema.examPosts],
   [getTableName(schema.newsletterSubscribers), schema.newsletterSubscribers],
+  [getTableName(schema.paymentOrders), schema.paymentOrders],
+  [getTableName(schema.paymentSettings), schema.paymentSettings],
+  [getTableName(schema.aiUsageLogs), schema.aiUsageLogs],
 ]);
 
 function applyDefaults(table: Table, values: Row): Row {

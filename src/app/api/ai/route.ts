@@ -1,0 +1,177 @@
+import { NextRequest, NextResponse } from "next/server";
+import { db } from "@/db";
+import { attempts, exams, questions, subjects, topics } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { ensureSeed } from "@/lib/seed";
+import { getUser } from "@/lib/auth";
+import { isUserAdFree } from "@/lib/youpi";
+import { safeQuestion } from "@/lib/workspace";
+import {
+  consumeAiQuota,
+  generateAiStudyPlan,
+  generateQuestionAiExplanation,
+  generateWeakTopicQuiz,
+  getAiQuotaStatus,
+} from "@/lib/gemini";
+
+export const dynamic = "force-dynamic";
+
+const err = (message: string, status = 400) => NextResponse.json({ error: message }, { status });
+
+function canAccessPaidAi(user: NonNullable<Awaited<ReturnType<typeof getUser>>>, previewPaid: boolean): boolean {
+  if (isUserAdFree(user) || user.role === "admin") return true;
+  if (user.email === "demo@examly.com" && previewPaid) return true;
+  return false;
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    await ensureSeed();
+    const user = await getUser();
+    if (!user) return err("Please sign in to access AI Mentor features.", 401);
+
+    const body = await request.json();
+    const action = String(body.action ?? "");
+    const previewPaid = body.previewPaid === true;
+
+    if (action === "quota") {
+      const quota = await getAiQuotaStatus(user.id);
+      return NextResponse.json({ quota });
+    }
+
+    if (!canAccessPaidAi(user, previewPaid)) {
+      return err("Pro Membership required for AI solutions, custom weak-topic quizzes, and AI study plans.", 403);
+    }
+
+    if (action === "explain") {
+      const questionId = String(body.questionId ?? "").trim();
+      if (!questionId) return err("Question ID is required.");
+      const [q] = await db.select().from(questions).where(eq(questions.id, questionId)).limit(1);
+      if (!q) return err("Question not found.", 404);
+
+      const quota = await consumeAiQuota(user.id);
+      const lang = body.lang === "hi" ? "hi" : "en";
+      const questionText = lang === "hi" && q.textHi ? q.textHi : q.text;
+      const options = lang === "hi" && q.optionsHi?.length === q.options.length ? q.optionsHi : q.options;
+      const correctText = q.correctAnswers.map((idx) => options[idx] ?? q.options[idx] ?? "").filter(Boolean).join(", ");
+
+      const insight = await generateQuestionAiExplanation({
+        questionText,
+        options,
+        correctAnswerText: correctText,
+        lang,
+      });
+
+      return NextResponse.json({ insight, quota });
+    }
+
+    if (action === "generateQuiz") {
+      const examId = String(body.examId ?? "").trim();
+      const subjectName = String(body.subjectName ?? "Quantitative Aptitude").trim();
+      const topicName = String(body.topicName ?? "Mixed High-Yield Concepts").trim();
+      const difficulty = ["Easy", "Medium", "Hard", "Mixed"].includes(String(body.difficulty)) ? String(body.difficulty) : "Medium";
+      const count = Math.min(25, Math.max(10, Number(body.count) || 10));
+      const negativeMarking = body.negativeMarking !== false;
+
+      const allExams = await db.select().from(exams);
+      const targetExam = allExams.find((e) => e.id === examId) ?? allExams[0];
+      if (!targetExam) return err("No active examination found.", 404);
+
+      const examSubjects = await db.select().from(subjects).where(eq(subjects.examId, targetExam.id));
+      let targetSubject = examSubjects.find((s) => s.name.toLowerCase() === subjectName.toLowerCase());
+      if (!targetSubject) {
+        targetSubject = examSubjects[0] ?? (await db.insert(subjects).values({ examId: targetExam.id, name: subjectName }).returning())[0];
+      }
+
+      const subTopics = await db.select().from(topics).where(eq(topics.subjectId, targetSubject.id));
+      let targetTopic = subTopics.find((tp) => tp.name.toLowerCase() === topicName.toLowerCase());
+      if (!targetTopic) {
+        targetTopic = (await db.insert(topics).values({ subjectId: targetSubject.id, name: topicName }).returning())[0];
+      }
+
+      const quota = await consumeAiQuota(user.id);
+      const generated = await generateWeakTopicQuiz({
+        examName: targetExam.name,
+        subjectName: targetSubject.name,
+        topicName,
+        difficulty,
+        count,
+      });
+
+      if (!generated.length) {
+        return err("AI could not generate questions for this topic. Please try again.", 502);
+      }
+
+      const inserted = [];
+      for (const item of generated) {
+        const [saved] = await db
+          .insert(questions)
+          .values({
+            examId: targetExam.id,
+            subjectId: targetSubject.id,
+            topicId: targetTopic.id,
+            text: item.text,
+            textHi: item.textHi,
+            options: item.options,
+            optionsHi: item.optionsHi,
+            correctAnswers: [item.correctIndex],
+            explanation: item.explanation,
+            explanationHi: item.explanationHi,
+            difficulty: difficulty === "Mixed" ? "Medium" : difficulty,
+            language: "Bilingual",
+            source: "AI Weak-Topic Generator",
+            tags: [topicName, "ai-generated"],
+          })
+          .returning();
+        inserted.push(saved);
+      }
+
+      const duration = Math.max(10, inserted.length);
+      const [attempt] = await db
+        .insert(attempts)
+        .values({
+          userId: user.id,
+          examId: targetExam.id,
+          title: `AI Quiz: ${topicName} (${targetExam.name})`,
+          mode: "ai_quiz",
+          questionIds: inserted.map((q) => q.id),
+          duration,
+          negativeMarking,
+          maxScore: inserted.reduce((n, q) => n + q.marks, 0),
+        })
+        .returning();
+
+      return NextResponse.json({
+        attempt,
+        questions: inserted.map(safeQuestion),
+        quota,
+      });
+    }
+
+    if (action === "studyPlan") {
+      const lang = body.lang === "hi" ? "hi" : "en";
+      const weakTopics = Array.isArray(body.weakTopics) ? body.weakTopics.map(String).slice(0, 8) : [];
+      const recentMistakes = Array.isArray(body.recentMistakes) ? body.recentMistakes.map(String).slice(0, 8) : [];
+      const accuracy = Math.min(100, Math.max(0, Number(body.accuracy) || 0));
+      const averageScore = Math.min(100, Math.max(0, Number(body.averageScore) || 0));
+
+      const quota = await consumeAiQuota(user.id);
+      const plan = await generateAiStudyPlan({
+        accuracy,
+        averageScore,
+        weakTopics,
+        recentMistakes,
+        lang,
+      });
+
+      return NextResponse.json({ plan, quota });
+    }
+
+    return err("Unsupported AI action.", 400);
+  } catch (e) {
+    console.error(e);
+    const msg = e instanceof Error ? e.message : "AI service unavailable.";
+    const status = msg.includes("fair-usage limit") ? 429 : msg.includes("GEMINI_API_KEY") ? 503 : 500;
+    return err(msg, status);
+  }
+}

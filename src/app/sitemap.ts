@@ -1,7 +1,43 @@
 import type { MetadataRoute } from "next";
+import { db } from "@/db";
+import { exams, examPosts } from "@/db/schema";
+import { ensureSeed, slugify } from "@/lib/seed";
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://examly.app";
+export const dynamic = "force-dynamic";
 
-export default function sitemap(): MetadataRoute.Sitemap {
-  return [{ url: siteUrl, lastModified: new Date(), changeFrequency: "weekly", priority: 1 }];
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://allindiamocktest.com";
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  await ensureSeed();
+  const [allExams, allPosts] = await Promise.all([
+    db.select().from(exams),
+    db.select().from(examPosts),
+  ]);
+
+  const now = new Date();
+  const staticRoutes: MetadataRoute.Sitemap = [
+    { url: siteUrl, lastModified: now, changeFrequency: "daily", priority: 1.0 },
+    { url: `${siteUrl}/exams`, lastModified: now, changeFrequency: "daily", priority: 0.9 },
+    { url: `${siteUrl}/latest-job-updates`, lastModified: now, changeFrequency: "hourly", priority: 0.95 },
+    { url: `${siteUrl}/practice`, lastModified: now, changeFrequency: "weekly", priority: 0.85 },
+    { url: `${siteUrl}/membership`, lastModified: now, changeFrequency: "monthly", priority: 0.7 },
+  ];
+
+  const examRoutes: MetadataRoute.Sitemap = allExams
+    .filter((e) => e.active)
+    .map((e) => ({
+      url: `${siteUrl}/exams/${e.slug || slugify(e.name)}`,
+      lastModified: e.createdAt ?? now,
+      changeFrequency: "weekly",
+      priority: 0.8,
+    }));
+
+  const postRoutes: MetadataRoute.Sitemap = allPosts.map((p) => ({
+    url: `${siteUrl}/latest-job-updates/${p.slug || slugify(p.titleEn)}`,
+    lastModified: p.publishedAt ?? now,
+    changeFrequency: "daily",
+    priority: 0.9,
+  }));
+
+  return [...staticRoutes, ...examRoutes, ...postRoutes];
 }

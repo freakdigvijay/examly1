@@ -1,0 +1,70 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import ExamlyApp from "@/components/ExamlyApp";
+import { getExamBySlug, getWorkspaceData, slugify } from "@/lib/workspace";
+
+export const dynamic = "force-dynamic";
+
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://allindiamocktest.com";
+
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const { slug } = await params;
+  const exam = await getExamBySlug(slug);
+  if (!exam) {
+    return { title: "Exam Not Found" };
+  }
+  const canonicalSlug = exam.slug || slugify(exam.name);
+  const title = `${exam.name} Mock Tests, Previous Papers & Syllabus`;
+  const description = `Practice bilingual Hindi & English ${exam.name} (${exam.category}) mock tests, topic quizzes, and latest notifications on AllIndiamocktest.`;
+
+  return {
+    title,
+    description,
+    alternates: { canonical: `/exams/${canonicalSlug}` },
+    openGraph: {
+      title: `${title} | AllIndiamocktest`,
+      description,
+      url: `/exams/${canonicalSlug}`,
+    },
+  };
+}
+
+export default async function ExamDetailPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  const exam = await getExamBySlug(slug);
+  if (!exam) notFound();
+
+  const initialData = await getWorkspaceData();
+  const examSubjects = initialData.subjects.filter((s) => s.examId === exam.id);
+  const canonicalSlug = exam.slug || slugify(exam.name);
+
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Course",
+    name: `${exam.name} Bilingual Preparation & Mock Tests`,
+    description: exam.description || `${exam.name} (${exam.category}) mock tests and practice questions.`,
+    url: `${siteUrl}/exams/${canonicalSlug}`,
+    provider: { "@type": "Organization", name: "AllIndiamocktest", url: siteUrl },
+    inLanguage: ["en", "hi"],
+  };
+
+  return (
+    <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      <article className="sr-only" aria-label={`${exam.name} preparation details`}>
+        <h1>{exam.name} — {exam.category} Mock Tests & Syllabus</h1>
+        <p>{exam.description}</p>
+        <h2>Subjects Covered</h2>
+        <ul>
+          {examSubjects.map((s) => (
+            <li key={s.id}>{s.name}</li>
+          ))}
+        </ul>
+        <Link href="/exams">All Examinations</Link>
+        <Link href="/latest-job-updates">Latest Job Updates</Link>
+      </article>
+      <ExamlyApp initialData={initialData} initialPage="Explore Exams" initialExamSlug={canonicalSlug} />
+    </>
+  );
+}

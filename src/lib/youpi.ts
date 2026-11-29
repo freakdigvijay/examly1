@@ -1,0 +1,356 @@
+import crypto from "crypto";
+import QRCode from "qrcode";
+import { db } from "@/db";
+import { paymentOrders, paymentSettings, users } from "@/db/schema";
+import { eq } from "drizzle-orm";
+
+export type MembershipPlanId = "adfree_monthly" | "adfree_halfyearly" | "adfree_yearly";
+
+export type MembershipPlan = {
+  id: MembershipPlanId;
+  tier: "monthly" | "halfyearly" | "yearly";
+  nameEn: string;
+  nameHi: string;
+  amountInr: number;
+  days: number;
+  descEn: string;
+  descHi: string;
+  popular?: boolean;
+};
+
+export const PLAN_CATALOG: Record<MembershipPlanId, MembershipPlan> = {
+  adfree_monthly: {
+    id: "adfree_monthly",
+    tier: "monthly",
+    nameEn: "Pro Monthly Pass",
+    nameHi: "मासिक प्रो पास",
+    amountInr: 29,
+    days: 30,
+    descEn: "Zero ads, unlimited full-length TCS iON mocks, AI explanations & Mistake Notebook for 30 days.",
+    descHi: "30 दिनों तक विज्ञापन-मुक्त अनुभव, असीमित मॉक टेस्ट, AI समाधान व मिस्टेक नोटबुक।",
+  },
+  adfree_halfyearly: {
+    id: "adfree_halfyearly",
+    tier: "halfyearly",
+    nameEn: "Pro 6-Month Pass",
+    nameHi: "6-माह प्रो पास",
+    amountInr: 179,
+    days: 180,
+    descEn: "6 months of full mocks, AI Weak-Topic Quiz Generator, percentile analytics & AI Study Plan.",
+    descHi: "6 महीनों के लिए सभी मॉक टेस्ट, AI क्विज़ जनरेटर, पर्सेंटाइल विश्लेषण व AI स्टडी प्लान।",
+  },
+  adfree_yearly: {
+    id: "adfree_yearly",
+    tier: "yearly",
+    nameEn: "Pro Annual Pass",
+    nameHi: "वार्षिक प्रो पास",
+    amountInr: 299,
+    days: 365,
+    popular: true,
+    descEn: "Best value for 1 full year: unlimited mocks across SSC, Banking, Railways, UPSC & State PSC + AI mentor.",
+    descHi: "पूरे 1 वर्ष के लिए सर्वश्रेष्ठ: SSC, बैंकिंग, रेलवे, UPSC व राज्य परीक्षाओं के असीमित टेस्ट व AI गाइड।",
+  },
+};
+
+export function getPlan(planId: string): MembershipPlan | null {
+  return (PLAN_CATALOG as Record<string, MembershipPlan | undefined>)[planId] ?? null;
+}
+
+export function isUserAdFree(user: { membershipTier?: string | null; membershipExpiresAt?: Date | string | null } | null | undefined): boolean {
+  if (!user?.membershipTier || user.membershipTier === "free") return false;
+  if (!user.membershipExpiresAt) return true;
+  return new Date(user.membershipExpiresAt).getTime() > Date.now();
+}
+
+export function isYoupiExternalConfigured(): boolean {
+  const rawUrl = process.env.YOUPI_PG_API_URL?.trim();
+  const merchantId = process.env.YOUPI_PG_MERCHANT_ID?.trim();
+  if (!rawUrl || !merchantId) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+export type UpiSettings = {
+  upiVpa: string;
+  payeeName: string;
+  customQrDataUrl: string | null;
+};
+
+export function validateUpiVpa(raw: unknown): string | null {
+  const vpa = String(raw ?? "").trim();
+  return /^[a-zA-Z0-9.\-_]{2,64}@[a-zA-Z0-9]{2,32}$/.test(vpa) ? vpa : null;
+}
+
+export function validateCustomQrInput(raw: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
+  const value = String(raw ?? "").trim();
+  if (!value) return { ok: true, value: null };
+  if (value.startsWith("data:image/")) {
+    if (!/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(value)) {
+      return { ok: false, error: "Custom QR image must be a PNG, JPG, or WebP image." };
+    }
+    if (value.length > 450000) {
+      return { ok: false, error: "Custom QR image is too large (max ~320 KB)." };
+    }
+    return { ok: true, value };
+  }
+  try {
+    const parsed = new URL(value);
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== "https:" || value.length > 1000) {
+      return { ok: false, error: "Custom QR URL must be a valid https:// image link." };
+    }
+    if (host === "localhost" || host === "127.0.0.1" || host.startsWith("10.") || host.startsWith("192.168.") || host === "169.254.169.254") {
+      return { ok: false, error: "Custom QR URL must use a public https:// host." };
+    }
+    return { ok: true, value: parsed.toString() };
+  } catch {
+    return { ok: false, error: "Custom QR must be a valid PNG/JPG/WebP upload or https:// image URL." };
+  }
+}
+
+export async function getPaymentSettings(): Promise<UpiSettings> {
+  const fallbackVpa = (process.env.YOUPI_PG_UPI_VPA || "allindiamocktest@upi").trim();
+  const fallbackPayee = (process.env.YOUPI_PG_PAYEE_NAME || "AllIndiamocktest").trim();
+  try {
+    const [row] = await db.select().from(paymentSettings).where(eq(paymentSettings.key, "default")).limit(1);
+    if (!row) {
+      return { upiVpa: fallbackVpa, payeeName: fallbackPayee, customQrDataUrl: null };
+    }
+    return {
+      upiVpa: row.upiVpa || fallbackVpa,
+      payeeName: row.payeeName || fallbackPayee,
+      customQrDataUrl: row.customQrDataUrl ?? null,
+    };
+  } catch {
+    return { upiVpa: fallbackVpa, payeeName: fallbackPayee, customQrDataUrl: null };
+  }
+}
+
+export async function savePaymentSettings(input: {
+  upiVpa: string;
+  payeeName: string;
+  customQrDataUrl: string | null;
+}): Promise<UpiSettings> {
+  const now = new Date();
+  const [existing] = await db.select().from(paymentSettings).where(eq(paymentSettings.key, "default")).limit(1);
+  if (existing) {
+    const [updated] = await db
+      .update(paymentSettings)
+      .set({
+        upiVpa: input.upiVpa,
+        payeeName: input.payeeName,
+        customQrDataUrl: input.customQrDataUrl,
+        updatedAt: now,
+      })
+      .where(eq(paymentSettings.id, existing.id))
+      .returning();
+    return {
+      upiVpa: updated.upiVpa,
+      payeeName: updated.payeeName,
+      customQrDataUrl: updated.customQrDataUrl ?? null,
+    };
+  }
+  const [created] = await db
+    .insert(paymentSettings)
+    .values({
+      key: "default",
+      upiVpa: input.upiVpa,
+      payeeName: input.payeeName,
+      customQrDataUrl: input.customQrDataUrl,
+      updatedAt: now,
+    })
+    .returning();
+  return {
+    upiVpa: created.upiVpa,
+    payeeName: created.payeeName,
+    customQrDataUrl: created.customQrDataUrl ?? null,
+  };
+}
+
+export function buildUpiIntentUrl({
+  orderCode,
+  amountInr,
+  note,
+  vpa,
+  payeeName,
+}: {
+  orderCode: string;
+  amountInr: number;
+  note: string;
+  vpa?: string;
+  payeeName?: string;
+}): string {
+  const resolvedVpa = (vpa || process.env.YOUPI_PG_UPI_VPA || "allindiamocktest@upi").trim();
+  const resolvedPayee = (payeeName || process.env.YOUPI_PG_PAYEE_NAME || "AllIndiamocktest").trim();
+  const params = new URLSearchParams({
+    pa: resolvedVpa,
+    pn: resolvedPayee,
+    am: amountInr.toFixed(2),
+    cu: "INR",
+    tr: orderCode,
+    tn: note,
+  });
+  return `upi://pay?${params.toString()}`;
+}
+
+export async function generateUpiQrDataUrl(upiIntentUrl: string): Promise<string> {
+  return QRCode.toDataURL(upiIntentUrl, {
+    width: 240,
+    margin: 2,
+    color: { dark: "#1d2a44", light: "#ffffff" },
+  });
+}
+
+export async function createYoupiPaymentSession({
+  orderCode,
+  amountInr,
+  userId,
+  planId,
+  returnUrl,
+}: {
+  orderCode: string;
+  amountInr: number;
+  userId: string;
+  planId: MembershipPlanId;
+  returnUrl: string;
+}): Promise<{
+  gatewayMode: "external" | "standalone";
+  sessionId: string;
+  checkoutUrl: string | null;
+  upiIntentUrl: string;
+  qrDataUrl: string;
+  vpa: string;
+}> {
+  const settings = await getPaymentSettings();
+  const vpa = settings.upiVpa;
+  const fallbackIntent = buildUpiIntentUrl({
+    orderCode,
+    amountInr,
+    note: `AllIndiamocktest ${planId}`,
+    vpa: settings.upiVpa,
+    payeeName: settings.payeeName,
+  });
+
+  if (isYoupiExternalConfigured()) {
+    const baseUrl = new URL(process.env.YOUPI_PG_API_URL!.trim());
+    const endpoint = new URL("/api/v1/payments", baseUrl);
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      "x-merchant-id": process.env.YOUPI_PG_MERCHANT_ID!.trim(),
+    };
+    if (process.env.YOUPI_PG_WEBHOOK_SECRET) {
+      headers["Authorization"] = `Bearer ${process.env.YOUPI_PG_WEBHOOK_SECRET.trim()}`;
+    }
+
+    const res = await fetch(endpoint.toString(), {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        merchantId: process.env.YOUPI_PG_MERCHANT_ID!.trim(),
+        orderId: orderCode,
+        amount: amountInr.toFixed(2),
+        currency: "INR",
+        returnUrl,
+        metadata: { userId, planId, platform: "AllIndiamocktest", upiVpa: settings.upiVpa },
+      }),
+    });
+
+    if (!res.ok) {
+      throw new Error("YouPI-PG gateway could not create a payment session.");
+    }
+
+    const payload = await res.json() as {
+      id?: string;
+      sessionId?: string;
+      checkoutUrl?: string;
+      upiIntentUrl?: string;
+      qrDataUrl?: string;
+    };
+
+    const intent = payload.upiIntentUrl || fallbackIntent;
+    const qrDataUrl = settings.customQrDataUrl || payload.qrDataUrl || (await generateUpiQrDataUrl(intent));
+    return {
+      gatewayMode: "external",
+      sessionId: payload.sessionId || payload.id || orderCode,
+      checkoutUrl: payload.checkoutUrl ?? null,
+      upiIntentUrl: intent,
+      qrDataUrl,
+      vpa,
+    };
+  }
+
+  const qrDataUrl = settings.customQrDataUrl || (await generateUpiQrDataUrl(fallbackIntent));
+  return {
+    gatewayMode: "standalone",
+    sessionId: `YOUPI-${orderCode}`,
+    checkoutUrl: null,
+    upiIntentUrl: fallbackIntent,
+    qrDataUrl,
+    vpa,
+  };
+}
+
+export function verifyYoupiWebhookSignature(rawBody: string, signatureHeader: string | null): boolean {
+  const secret = process.env.YOUPI_PG_WEBHOOK_SECRET?.trim();
+  if (!secret || !signatureHeader) return false;
+  const provided = signatureHeader.replace(/^sha256=/i, "").trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(provided)) return false;
+  const expected = crypto.createHmac("sha256", secret).update(rawBody).digest("hex").toLowerCase();
+  const a = Buffer.from(provided, "hex");
+  const b = Buffer.from(expected, "hex");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+export async function activateMembershipForOrder({
+  orderId,
+  utrNumber,
+  settlementState,
+}: {
+  orderId: string;
+  utrNumber: string | null;
+  settlementState: "OBSERVED_SUCCESS" | "RECONCILED";
+}) {
+  const [order] = await db.select().from(paymentOrders).where(eq(paymentOrders.id, orderId)).limit(1);
+  if (!order) throw new Error("Payment order not found.");
+
+  const [existingUser] = await db.select().from(users).where(eq(users.id, order.userId)).limit(1);
+  if (!existingUser) throw new Error("Account not found.");
+
+  if (order.status === "paid") {
+    return { order, user: existingUser };
+  }
+
+  const plan = getPlan(order.planId);
+  if (!plan) throw new Error("Invalid membership plan.");
+
+  const now = new Date();
+  const currentExpiry = existingUser.membershipExpiresAt ? new Date(existingUser.membershipExpiresAt) : null;
+  const baseTime = currentExpiry && currentExpiry.getTime() > now.getTime() ? currentExpiry.getTime() : now.getTime();
+  const nextExpiry = new Date(baseTime + plan.days * 86400000);
+
+  const [updatedOrder] = await db
+    .update(paymentOrders)
+    .set({
+      status: "paid",
+      settlementState,
+      utrNumber: utrNumber || order.utrNumber,
+      paidAt: now,
+    })
+    .where(eq(paymentOrders.id, order.id))
+    .returning();
+
+  const [updatedUser] = await db
+    .update(users)
+    .set({
+      membershipTier: plan.tier,
+      membershipExpiresAt: nextExpiry,
+    })
+    .where(eq(users.id, existingUser.id))
+    .returning();
+
+  return { order: updatedOrder, user: updatedUser };
+}
