@@ -1,0 +1,602 @@
+[
+  {
+    "id": "55555555-5555-4555-8555-000000000001",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000022",
+    "text": "Which organization conducts the Digital India BHASHINI mission for regional language translation?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Ministry of Education",
+      "MeitY",
+      "Ministry of Home Affairs",
+      "NITI Aayog"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "BHASHINI is an AI-led language translation initiative under the Ministry of Electronics and Information Technology (MeitY).",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "National Affairs",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000002",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000023",
+    "text": "Which committee recommended the flexible inflation targeting framework (4% ± 2%) adopted by India?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Urjit Patel Committee",
+      "Narasimham Committee",
+      "Rangarajan Committee",
+      "Kelkar Committee"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "The Urjit Patel Committee (2014) recommended CPI-based inflation targeting of 4% with a ±2% tolerance band.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Economy & RBI",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000003",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000024",
+    "text": "PM Surya Ghar: Muft Bijli Yojana provides up to how many units of free electricity per month to eligible households?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "150 units",
+      "200 units",
+      "300 units",
+      "500 units"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "PM Surya Ghar: Muft Bijli Yojana offers rooftop solar subsidies and up to 300 units of free electricity monthly.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Government Schemes",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000004",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000025",
+    "text": "ISRO's Aditya-L1 mission is positioned around which Lagrange point to study the Sun?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "L1 Point",
+      "L2 Point",
+      "L4 Point",
+      "L5 Point"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "Aditya-L1 orbits the Sun-Earth Lagrange Point 1 (L1), about 1.5 million km from Earth.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Science & Space",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000005",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000026",
+    "text": "Which Constitutional Amendment Act introduced the 10% Economically Weaker Sections (EWS) reservation?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "101st Amendment",
+      "102nd Amendment",
+      "103rd Amendment",
+      "104th Amendment"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The 103rd Constitutional Amendment Act, 2019 inserted Articles 15(6) and 16(6) for 10% EWS reservation.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Polity & Governance",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000006",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000027",
+    "text": "Which entity operates the Unified Payments Interface (UPI) infrastructure in India?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "SEBI",
+      "NPCI",
+      "SIDBI",
+      "NABARD"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "National Payments Corporation of India (NPCI) developed and operates UPI.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Digital Payments",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000007",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000028",
+    "text": "Exercise 'Yudh Abhyas' is a bilateral military exercise between India and which country?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "France",
+      "United States",
+      "Japan",
+      "Australia"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Yudh Abhyas is an annual joint army training exercise between India and the United States.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Defence & Security",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000008",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000029",
+    "text": "Project Cheetah in India first reintroduced cheetahs into which National Park in Madhya Pradesh?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Kanha National Park",
+      "Bandhavgarh National Park",
+      "Kuno National Park",
+      "Satpura National Park"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Kuno National Park in Sheopur, Madhya Pradesh became the first site for India's cheetah reintroduction.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Environment",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000009",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000030",
+    "text": "Who was appointed Chairman of the 16th Finance Commission of India?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "N.K. Singh",
+      "Arvind Panagariya",
+      "Raghuram Rajan",
+      "Y.V. Reddy"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Dr. Arvind Panagariya was appointed Chairman of the 16th Finance Commission for the 2026–31 award period.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Finance Commission",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000010",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000031",
+    "text": "Which organization became a permanent member of the G20 during India's Presidency in New Delhi?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "ASEAN",
+      "African Union",
+      "SAARC",
+      "Mercosur"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The African Union was admitted as a permanent member of G20 at the 2023 New Delhi Summit.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "International Summits",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000011",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000032",
+    "text": "India's first underwater metro river tunnel operates under which river in Kolkata?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Damodar River",
+      "Hooghly River",
+      "Teesta River",
+      "Mahanadi River"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Kolkata Metro's East-West corridor crosses beneath the Hooghly River connecting Howrah Maidan and Esplanade.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Railways & Infra",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000012",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000033",
+    "text": "How many individuals were conferred the Bharat Ratna in 2024?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Three",
+      "Four",
+      "Five",
+      "Two"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Five personalities—Karpoori Thakur, L.K. Advani, P.V. Narasimha Rao, Charan Singh, and M.S. Swaminathan—received Bharat Ratna in 2024.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Awards & Honours",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000013",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000034",
+    "text": "Which city hosted the 2026 Asian Games or is scheduled as the 2026 host city?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Doha",
+      "Aichi-Nagoya",
+      "Bangkok",
+      "Jakarta"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Aichi-Nagoya in Japan is the host region for the 20th Asian Games in 2026.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Sports Affairs",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000014",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000035",
+    "text": "Which new criminal code replaced the Indian Penal Code (IPC), 1860 across India?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Bharatiya Nyaya Sanhita",
+      "Bharatiya Nagarik Suraksha Sanhita",
+      "Bharatiya Sakshya Adhiniyam",
+      "Bharatiya Vidhi Sanhita"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "Bharatiya Nyaya Sanhita (BNS), 2023 replaced the Indian Penal Code (IPC), effective July 1, 2024.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Polity & Law",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000015",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000036",
+    "text": "What is the name of India's upcoming human spaceflight mission by ISRO?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Samudrayaan",
+      "Gaganyaan",
+      "Shukrayaan",
+      "Mangalyaan-2"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Gaganyaan is ISRO's crewed orbital spacecraft mission to carry Indian astronauts into Low Earth Orbit.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Science & Tech",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000016",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000037",
+    "text": "What is the statutory GST Council chairpersonship held by?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Prime Minister",
+      "RBI Governor",
+      "Union Finance Minister",
+      "Cabinet Secretary"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Under Article 279A, the Union Finance Minister chairs the GST Council.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Economy & Budget",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000017",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000038",
+    "text": "Which institution releases the annual Financial Stability Report (FSR) in India?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "NITI Aayog",
+      "Reserve Bank of India",
+      "Ministry of Finance",
+      "SEBI"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The Reserve Bank of India publishes the biannual Financial Stability Report assessing systemic risks.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Reports & Indices",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000018",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000039",
+    "text": "Under PM-KISAN scheme, how much annual income support is transferred directly to eligible farmer families?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "₹4,000",
+      "₹6,000",
+      "₹8,000",
+      "₹12,000"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "PM-KISAN provides ₹6,000 per year in three equal installments of ₹2,000 via Direct Benefit Transfer.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Agriculture & Rural",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000019",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000040",
+    "text": "Which is the longest sea bridge in India, inaugurated connecting Mumbai and Navi Mumbai?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Bandra-Worli Sea Link",
+      "Atal Setu (MTHL)",
+      "Bogibeel Bridge",
+      "Pamban Bridge"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Atal Bihari Vajpayee Sewri–Nhava Sheva Atal Setu (21.8 km) is India's longest sea bridge.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "Geography & Infra",
+      "daily-ca"
+    ],
+    "active": true
+  },
+  {
+    "id": "55555555-5555-4555-8555-000000000020",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000005",
+    "topicId": "33333333-3333-4333-8333-000000000041",
+    "text": "Which body replaced the Planning Commission of India in 2015 as the premier policy think tank?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "National Development Council",
+      "NITI Aayog",
+      "Economic Advisory Council",
+      "Central Vigilance Commission"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "NITI Aayog (National Institution for Transforming India) replaced the Planning Commission on January 1, 2015.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "Daily Current Affairs",
+    "year": null,
+    "tags": [
+      "National Commissions",
+      "daily-ca"
+    ],
+    "active": true
+  }
+]

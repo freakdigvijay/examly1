@@ -6,6 +6,7 @@ import { ensureSeed } from "@/lib/seed";
 import { getUser } from "@/lib/auth";
 import { isUserAdFree } from "@/lib/youpi";
 import { safeQuestion } from "@/lib/workspace";
+import { getStaticAllQuestions, getStaticCatalog } from "@/lib/static-data";
 import {
   consumeAiQuota,
   generateAiStudyPlan,
@@ -46,7 +47,8 @@ export async function POST(request: NextRequest) {
     if (action === "explain") {
       const questionId = String(body.questionId ?? "").trim();
       if (!questionId) return err("Question ID is required.");
-      const [q] = await db.select().from(questions).where(eq(questions.id, questionId)).limit(1);
+      const [dbQuestion] = await db.select().from(questions).where(eq(questions.id, questionId)).limit(1);
+      const q = dbQuestion ?? (await getStaticAllQuestions()).find((item) => item.id === questionId);
       if (!q) return err("Question not found.", 404);
 
       const quota = await consumeAiQuota(user.id);
@@ -73,21 +75,25 @@ export async function POST(request: NextRequest) {
       const count = Math.min(25, Math.max(10, Number(body.count) || 10));
       const negativeMarking = body.negativeMarking !== false;
 
-      const allExams = await db.select().from(exams);
+      const [staticCatalog, dbExams, dbSubjects, dbTopics] = await Promise.all([
+        getStaticCatalog(),
+        db.select().from(exams),
+        db.select().from(subjects),
+        db.select().from(topics),
+      ]);
+
+      const allExams = [...staticCatalog.exams, ...dbExams];
       const targetExam = allExams.find((e) => e.id === examId) ?? allExams[0];
       if (!targetExam) return err("No active examination found.", 404);
 
-      const examSubjects = await db.select().from(subjects).where(eq(subjects.examId, targetExam.id));
+      const examSubjects = [...staticCatalog.subjects, ...dbSubjects].filter((s) => s.examId === targetExam.id);
       let targetSubject = examSubjects.find((s) => s.name.toLowerCase() === subjectName.toLowerCase());
       if (!targetSubject) {
         targetSubject = examSubjects[0] ?? (await db.insert(subjects).values({ examId: targetExam.id, name: subjectName }).returning())[0];
       }
 
-      const subTopics = await db.select().from(topics).where(eq(topics.subjectId, targetSubject.id));
-      let targetTopic = subTopics.find((tp) => tp.name.toLowerCase() === topicName.toLowerCase());
-      if (!targetTopic) {
-        targetTopic = (await db.insert(topics).values({ subjectId: targetSubject.id, name: topicName }).returning())[0];
-      }
+      const subTopics = [...staticCatalog.topics, ...dbTopics].filter((tp) => tp.subjectId === targetSubject.id);
+      const targetTopic = subTopics.find((tp) => tp.name.toLowerCase() === topicName.toLowerCase()) ?? subTopics[0] ?? null;
 
       const quota = await consumeAiQuota(user.id);
       const generated = await generateWeakTopicQuiz({
@@ -109,7 +115,7 @@ export async function POST(request: NextRequest) {
           .values({
             examId: targetExam.id,
             subjectId: targetSubject.id,
-            topicId: targetTopic.id,
+            topicId: targetTopic?.id ?? null,
             text: item.text,
             textHi: item.textHi,
             options: item.options,

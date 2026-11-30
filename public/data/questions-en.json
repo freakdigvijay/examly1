@@ -1,0 +1,5280 @@
+[
+  {
+    "id": "44444444-4444-4444-8444-000000000001",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000001",
+    "topicId": "33333333-3333-4333-8333-000000000001",
+    "text": "If 25% of a number is 80, what is the number?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "240",
+      "300",
+      "320",
+      "400"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Let the number be x. 25% of x = 80, so x = 80 × 100 / 25 = 320.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Percentage"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000002",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000001",
+    "topicId": "33333333-3333-4333-8333-000000000001",
+    "text": "A price increases by 20% and then decreases by 20%. What is the net percentage change?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "No change",
+      "4% decrease",
+      "4% increase",
+      "2% decrease"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Starting at 100, after a 20% increase it becomes 120. A 20% decrease gives 96, a net 4% decrease.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Percentage"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000003",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000001",
+    "topicId": "33333333-3333-4333-8333-000000000002",
+    "text": "A shopkeeper buys an item for ₹800 and sells it for ₹920. What is the profit percentage?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "12%",
+      "15%",
+      "18%",
+      "20%"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Profit = 920 − 800 = 120. Profit percentage = (120 / 800) × 100 = 15%.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Profit & Loss"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000004",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000001",
+    "topicId": "33333333-3333-4333-8333-000000000003",
+    "text": "The ratio of boys to girls in a class is 3:2. If there are 30 boys, how many girls are there?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "15",
+      "20",
+      "25",
+      "45"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "3 parts represent 30 boys, so 1 part is 10. Girls = 2 × 10 = 20.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Ratio & Proportion"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000005",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000001",
+    "topicId": "33333333-3333-4333-8333-000000000004",
+    "text": "A can finish a work in 12 days and B in 18 days. How many days will they take together?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "6 days",
+      "7.2 days",
+      "8 days",
+      "9 days"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Combined rate = 1/12 + 1/18 = 5/36 per day. Time = 36/5 = 7.2 days.",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Time & Work"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000006",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000001",
+    "topicId": "33333333-3333-4333-8333-000000000005",
+    "text": "Find the simple interest on ₹5,000 at 8% per annum for 3 years.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "₹1,000",
+      "₹1,200",
+      "₹1,400",
+      "₹1,500"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Simple interest = (P × R × T) / 100 = (5000 × 8 × 3) / 100 = ₹1,200.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Simple Interest"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000007",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000001",
+    "topicId": "33333333-3333-4333-8333-000000000006",
+    "text": "The average of 12, 18, 24, and 30 is:",
+    "image": null,
+    "type": "single",
+    "options": [
+      "19",
+      "20",
+      "21",
+      "22"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Sum = 84. Average = 84 / 4 = 21.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Average"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000008",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000001",
+    "topicId": "33333333-3333-4333-8333-000000000007",
+    "text": "What is the least common multiple of 12 and 18?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "24",
+      "30",
+      "36",
+      "72"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "12 = 2² × 3 and 18 = 2 × 3². LCM = 2² × 3² = 36.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Number System"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000009",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000002",
+    "topicId": "33333333-3333-4333-8333-000000000008",
+    "text": "Find the next number in the series: 2, 6, 12, 20, 30, ?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "36",
+      "40",
+      "42",
+      "44"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The differences are 4, 6, 8, 10, then 12. Thus 30 + 12 = 42.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Series"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000010",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000002",
+    "topicId": "33333333-3333-4333-8333-000000000009",
+    "text": "Book is to Reading as Fork is to:",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Drawing",
+      "Writing",
+      "Eating",
+      "Cooking"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "A book is used for reading; a fork is used for eating.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Analogy"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000011",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000002",
+    "topicId": "33333333-3333-4333-8333-000000000010",
+    "text": "If CAT is coded as DBU, how is DOG coded?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "EPH",
+      "EOG",
+      "DPH",
+      "FPH"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "Each letter is shifted one place forward: D→E, O→P, G→H.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Coding-Decoding"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000012",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000002",
+    "topicId": "33333333-3333-4333-8333-000000000008",
+    "text": "Which letter comes next: A, C, F, J, O, ?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "S",
+      "T",
+      "U",
+      "V"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Letter positions increase by 2, 3, 4, 5, and then 6. O (15) + 6 = U (21).",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Series"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000013",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000002",
+    "topicId": "33333333-3333-4333-8333-000000000011",
+    "text": "A person walks 5 km north, then 3 km east. In which direction is the person from the starting point?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "North-West",
+      "North-East",
+      "South-East",
+      "South-West"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The final position is north and east of the starting point, i.e., North-East.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Direction Sense"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000014",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000002",
+    "topicId": "33333333-3333-4333-8333-000000000012",
+    "text": "A is the brother of B. B is the mother of C. How is A related to C?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Father",
+      "Uncle",
+      "Brother",
+      "Grandfather"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The brother of one's mother is one's maternal uncle.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Blood Relations"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000015",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000003",
+    "topicId": "33333333-3333-4333-8333-000000000013",
+    "text": "Choose the word most similar in meaning to 'ABUNDANT'.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Scarce",
+      "Plentiful",
+      "Limited",
+      "Rare"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Abundant means existing in large quantities; plentiful is its synonym.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Vocabulary"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000016",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000003",
+    "topicId": "33333333-3333-4333-8333-000000000014",
+    "text": "Choose the grammatically correct sentence.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "She don't like coffee.",
+      "She doesn't likes coffee.",
+      "She doesn't like coffee.",
+      "She not like coffee."
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The third-person singular negative uses 'doesn't' followed by the base form 'like'.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Grammar"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000017",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000003",
+    "topicId": "33333333-3333-4333-8333-000000000013",
+    "text": "Select the antonym of 'BENEVOLENT'.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Kind",
+      "Generous",
+      "Malevolent",
+      "Helpful"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Benevolent means kind and well-meaning; malevolent means wishing harm.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Vocabulary"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000018",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000003",
+    "topicId": "33333333-3333-4333-8333-000000000015",
+    "text": "She has been working here _____ 2019.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "for",
+      "since",
+      "from",
+      "by"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Use 'since' with a specific starting point in time, such as 2019.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Fill in the Blanks"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000019",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000003",
+    "topicId": "33333333-3333-4333-8333-000000000016",
+    "text": "What does the idiom 'break the ice' mean?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "To shatter something",
+      "To start a conversation",
+      "To feel cold",
+      "To end a friendship"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "To break the ice is to ease tension and initiate a conversation.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Idioms"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000020",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000003",
+    "topicId": "33333333-3333-4333-8333-000000000014",
+    "text": "Identify the correctly spelled word.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Accomodation",
+      "Accommodation",
+      "Acommodation",
+      "Accommondation"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Accommodation is spelled with double 'c' and double 'm'.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Grammar"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000021",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000004",
+    "topicId": "33333333-3333-4333-8333-000000000017",
+    "text": "Which article of the Indian Constitution guarantees equality before the law?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Article 14",
+      "Article 19",
+      "Article 21",
+      "Article 32"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "Article 14 guarantees equality before the law and equal protection of the laws.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Indian Polity"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000022",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000004",
+    "topicId": "33333333-3333-4333-8333-000000000018",
+    "text": "Which is the longest river entirely within India?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Ganga",
+      "Godavari",
+      "Krishna",
+      "Narmada"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The Godavari is the longest river flowing entirely within India.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Geography"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000023",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000004",
+    "topicId": "33333333-3333-4333-8333-000000000019",
+    "text": "Who founded the Mauryan Empire?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Ashoka",
+      "Bindusara",
+      "Chandragupta Maurya",
+      "Harsha"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Chandragupta Maurya founded the Mauryan Empire around 322 BCE.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "History"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000024",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000004",
+    "topicId": "33333333-3333-4333-8333-000000000020",
+    "text": "What is the chemical symbol for potassium?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "P",
+      "Pt",
+      "K",
+      "Po"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Potassium has the chemical symbol K, from the Latin word kalium.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Science"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000025",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000004",
+    "topicId": "33333333-3333-4333-8333-000000000017",
+    "text": "The Directive Principles of State Policy are found in which part of the Constitution?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Part II",
+      "Part III",
+      "Part IV",
+      "Part V"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Directive Principles of State Policy are contained in Part IV of the Indian Constitution.",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Indian Polity"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000026",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000004",
+    "topicId": "33333333-3333-4333-8333-000000000018",
+    "text": "The Tropic of Cancer passes through how many Indian states?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "6",
+      "7",
+      "8",
+      "9"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The Tropic of Cancer passes through eight Indian states.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Geography"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000027",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "subjectId": "22222222-2222-4222-8222-000000000004",
+    "topicId": "33333333-3333-4333-8333-000000000021",
+    "text": "Which mountain range is the oldest fold mountain system in India, stretching prominently across Rajasthan?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Vindhya Range",
+      "Aravalli Range",
+      "Satpura Range",
+      "Eastern Ghats"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The Aravalli Range is India's oldest fold mountain system, with Guru Shikhar (1,722 m) in Mount Abu, Rajasthan as its highest peak.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "State GK"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000028",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000006",
+    "topicId": "33333333-3333-4333-8333-000000000042",
+    "text": "If 25% of a number is 80, what is the number?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "240",
+      "300",
+      "320",
+      "400"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Let the number be x. 25% of x = 80, so x = 80 × 100 / 25 = 320.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Percentage"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000029",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000006",
+    "topicId": "33333333-3333-4333-8333-000000000042",
+    "text": "A price increases by 20% and then decreases by 20%. What is the net percentage change?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "No change",
+      "4% decrease",
+      "4% increase",
+      "2% decrease"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Starting at 100, after a 20% increase it becomes 120. A 20% decrease gives 96, a net 4% decrease.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Percentage"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000030",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000006",
+    "topicId": "33333333-3333-4333-8333-000000000043",
+    "text": "A shopkeeper buys an item for ₹800 and sells it for ₹920. What is the profit percentage?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "12%",
+      "15%",
+      "18%",
+      "20%"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Profit = 920 − 800 = 120. Profit percentage = (120 / 800) × 100 = 15%.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Profit & Loss"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000031",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000006",
+    "topicId": "33333333-3333-4333-8333-000000000044",
+    "text": "The ratio of boys to girls in a class is 3:2. If there are 30 boys, how many girls are there?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "15",
+      "20",
+      "25",
+      "45"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "3 parts represent 30 boys, so 1 part is 10. Girls = 2 × 10 = 20.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Ratio & Proportion"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000032",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000006",
+    "topicId": "33333333-3333-4333-8333-000000000045",
+    "text": "A can finish a work in 12 days and B in 18 days. How many days will they take together?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "6 days",
+      "7.2 days",
+      "8 days",
+      "9 days"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Combined rate = 1/12 + 1/18 = 5/36 per day. Time = 36/5 = 7.2 days.",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Time & Work"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000033",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000006",
+    "topicId": "33333333-3333-4333-8333-000000000046",
+    "text": "Find the simple interest on ₹5,000 at 8% per annum for 3 years.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "₹1,000",
+      "₹1,200",
+      "₹1,400",
+      "₹1,500"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Simple interest = (P × R × T) / 100 = (5000 × 8 × 3) / 100 = ₹1,200.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Simple Interest"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000034",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000006",
+    "topicId": "33333333-3333-4333-8333-000000000047",
+    "text": "The average of 12, 18, 24, and 30 is:",
+    "image": null,
+    "type": "single",
+    "options": [
+      "19",
+      "20",
+      "21",
+      "22"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Sum = 84. Average = 84 / 4 = 21.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Average"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000035",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000006",
+    "topicId": "33333333-3333-4333-8333-000000000048",
+    "text": "What is the least common multiple of 12 and 18?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "24",
+      "30",
+      "36",
+      "72"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "12 = 2² × 3 and 18 = 2 × 3². LCM = 2² × 3² = 36.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Number System"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000036",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000007",
+    "topicId": "33333333-3333-4333-8333-000000000049",
+    "text": "Find the next number in the series: 2, 6, 12, 20, 30, ?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "36",
+      "40",
+      "42",
+      "44"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The differences are 4, 6, 8, 10, then 12. Thus 30 + 12 = 42.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Series"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000037",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000007",
+    "topicId": "33333333-3333-4333-8333-000000000050",
+    "text": "Book is to Reading as Fork is to:",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Drawing",
+      "Writing",
+      "Eating",
+      "Cooking"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "A book is used for reading; a fork is used for eating.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Analogy"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000038",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000007",
+    "topicId": "33333333-3333-4333-8333-000000000051",
+    "text": "If CAT is coded as DBU, how is DOG coded?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "EPH",
+      "EOG",
+      "DPH",
+      "FPH"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "Each letter is shifted one place forward: D→E, O→P, G→H.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Coding-Decoding"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000039",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000007",
+    "topicId": "33333333-3333-4333-8333-000000000049",
+    "text": "Which letter comes next: A, C, F, J, O, ?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "S",
+      "T",
+      "U",
+      "V"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Letter positions increase by 2, 3, 4, 5, and then 6. O (15) + 6 = U (21).",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Series"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000040",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000007",
+    "topicId": "33333333-3333-4333-8333-000000000052",
+    "text": "A person walks 5 km north, then 3 km east. In which direction is the person from the starting point?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "North-West",
+      "North-East",
+      "South-East",
+      "South-West"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The final position is north and east of the starting point, i.e., North-East.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Direction Sense"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000041",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000007",
+    "topicId": "33333333-3333-4333-8333-000000000053",
+    "text": "A is the brother of B. B is the mother of C. How is A related to C?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Father",
+      "Uncle",
+      "Brother",
+      "Grandfather"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The brother of one's mother is one's maternal uncle.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Blood Relations"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000042",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000008",
+    "topicId": "33333333-3333-4333-8333-000000000054",
+    "text": "Choose the word most similar in meaning to 'ABUNDANT'.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Scarce",
+      "Plentiful",
+      "Limited",
+      "Rare"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Abundant means existing in large quantities; plentiful is its synonym.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Vocabulary"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000043",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000008",
+    "topicId": "33333333-3333-4333-8333-000000000055",
+    "text": "Choose the grammatically correct sentence.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "She don't like coffee.",
+      "She doesn't likes coffee.",
+      "She doesn't like coffee.",
+      "She not like coffee."
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The third-person singular negative uses 'doesn't' followed by the base form 'like'.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Grammar"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000044",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000008",
+    "topicId": "33333333-3333-4333-8333-000000000054",
+    "text": "Select the antonym of 'BENEVOLENT'.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Kind",
+      "Generous",
+      "Malevolent",
+      "Helpful"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Benevolent means kind and well-meaning; malevolent means wishing harm.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Vocabulary"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000045",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000008",
+    "topicId": "33333333-3333-4333-8333-000000000056",
+    "text": "She has been working here _____ 2019.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "for",
+      "since",
+      "from",
+      "by"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Use 'since' with a specific starting point in time, such as 2019.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Fill in the Blanks"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000046",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000008",
+    "topicId": "33333333-3333-4333-8333-000000000057",
+    "text": "What does the idiom 'break the ice' mean?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "To shatter something",
+      "To start a conversation",
+      "To feel cold",
+      "To end a friendship"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "To break the ice is to ease tension and initiate a conversation.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Idioms"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000047",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000008",
+    "topicId": "33333333-3333-4333-8333-000000000055",
+    "text": "Identify the correctly spelled word.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Accomodation",
+      "Accommodation",
+      "Acommodation",
+      "Accommondation"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Accommodation is spelled with double 'c' and double 'm'.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Grammar"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000048",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000009",
+    "topicId": "33333333-3333-4333-8333-000000000058",
+    "text": "Which article of the Indian Constitution guarantees equality before the law?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Article 14",
+      "Article 19",
+      "Article 21",
+      "Article 32"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "Article 14 guarantees equality before the law and equal protection of the laws.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Indian Polity"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000049",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000009",
+    "topicId": "33333333-3333-4333-8333-000000000059",
+    "text": "Which is the longest river entirely within India?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Ganga",
+      "Godavari",
+      "Krishna",
+      "Narmada"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The Godavari is the longest river flowing entirely within India.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Geography"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000050",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000009",
+    "topicId": "33333333-3333-4333-8333-000000000060",
+    "text": "Who founded the Mauryan Empire?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Ashoka",
+      "Bindusara",
+      "Chandragupta Maurya",
+      "Harsha"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Chandragupta Maurya founded the Mauryan Empire around 322 BCE.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "History"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000051",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000009",
+    "topicId": "33333333-3333-4333-8333-000000000061",
+    "text": "What is the chemical symbol for potassium?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "P",
+      "Pt",
+      "K",
+      "Po"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Potassium has the chemical symbol K, from the Latin word kalium.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Science"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000052",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000009",
+    "topicId": "33333333-3333-4333-8333-000000000058",
+    "text": "The Directive Principles of State Policy are found in which part of the Constitution?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Part II",
+      "Part III",
+      "Part IV",
+      "Part V"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Directive Principles of State Policy are contained in Part IV of the Indian Constitution.",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Indian Polity"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000053",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000009",
+    "topicId": "33333333-3333-4333-8333-000000000059",
+    "text": "The Tropic of Cancer passes through how many Indian states?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "6",
+      "7",
+      "8",
+      "9"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The Tropic of Cancer passes through eight Indian states.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Geography"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000054",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "subjectId": "22222222-2222-4222-8222-000000000009",
+    "topicId": "33333333-3333-4333-8333-000000000062",
+    "text": "Which mountain range is the oldest fold mountain system in India, stretching prominently across Rajasthan?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Vindhya Range",
+      "Aravalli Range",
+      "Satpura Range",
+      "Eastern Ghats"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The Aravalli Range is India's oldest fold mountain system, with Guru Shikhar (1,722 m) in Mount Abu, Rajasthan as its highest peak.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "State GK"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000055",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000010",
+    "topicId": "33333333-3333-4333-8333-000000000063",
+    "text": "Which article of the Indian Constitution guarantees equality before the law?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Article 14",
+      "Article 19",
+      "Article 21",
+      "Article 32"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "Article 14 guarantees equality before the law and equal protection of the laws.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Indian Polity"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000056",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000010",
+    "topicId": "33333333-3333-4333-8333-000000000064",
+    "text": "Which is the longest river entirely within India?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Ganga",
+      "Godavari",
+      "Krishna",
+      "Narmada"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The Godavari is the longest river flowing entirely within India.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Geography"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000057",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000010",
+    "topicId": "33333333-3333-4333-8333-000000000065",
+    "text": "Who founded the Mauryan Empire?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Ashoka",
+      "Bindusara",
+      "Chandragupta Maurya",
+      "Harsha"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Chandragupta Maurya founded the Mauryan Empire around 322 BCE.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "History"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000058",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000010",
+    "topicId": "33333333-3333-4333-8333-000000000066",
+    "text": "What is the chemical symbol for potassium?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "P",
+      "Pt",
+      "K",
+      "Po"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Potassium has the chemical symbol K, from the Latin word kalium.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Science"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000059",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000010",
+    "topicId": "33333333-3333-4333-8333-000000000063",
+    "text": "The Directive Principles of State Policy are found in which part of the Constitution?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Part II",
+      "Part III",
+      "Part IV",
+      "Part V"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Directive Principles of State Policy are contained in Part IV of the Indian Constitution.",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Indian Polity"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000060",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000010",
+    "topicId": "33333333-3333-4333-8333-000000000064",
+    "text": "The Tropic of Cancer passes through how many Indian states?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "6",
+      "7",
+      "8",
+      "9"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The Tropic of Cancer passes through eight Indian states.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Geography"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000061",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000010",
+    "topicId": "33333333-3333-4333-8333-000000000067",
+    "text": "Which mountain range is the oldest fold mountain system in India, stretching prominently across Rajasthan?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Vindhya Range",
+      "Aravalli Range",
+      "Satpura Range",
+      "Eastern Ghats"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The Aravalli Range is India's oldest fold mountain system, with Guru Shikhar (1,722 m) in Mount Abu, Rajasthan as its highest peak.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "State GK"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000062",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000011",
+    "topicId": "33333333-3333-4333-8333-000000000068",
+    "text": "Find the next number in the series: 2, 6, 12, 20, 30, ?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "36",
+      "40",
+      "42",
+      "44"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The differences are 4, 6, 8, 10, then 12. Thus 30 + 12 = 42.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Series"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000063",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000011",
+    "topicId": "33333333-3333-4333-8333-000000000069",
+    "text": "Book is to Reading as Fork is to:",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Drawing",
+      "Writing",
+      "Eating",
+      "Cooking"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "A book is used for reading; a fork is used for eating.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Analogy"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000064",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000011",
+    "topicId": "33333333-3333-4333-8333-000000000070",
+    "text": "If CAT is coded as DBU, how is DOG coded?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "EPH",
+      "EOG",
+      "DPH",
+      "FPH"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "Each letter is shifted one place forward: D→E, O→P, G→H.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Coding-Decoding"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000065",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000011",
+    "topicId": "33333333-3333-4333-8333-000000000068",
+    "text": "Which letter comes next: A, C, F, J, O, ?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "S",
+      "T",
+      "U",
+      "V"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Letter positions increase by 2, 3, 4, 5, and then 6. O (15) + 6 = U (21).",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Series"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000066",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000011",
+    "topicId": "33333333-3333-4333-8333-000000000071",
+    "text": "A person walks 5 km north, then 3 km east. In which direction is the person from the starting point?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "North-West",
+      "North-East",
+      "South-East",
+      "South-West"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The final position is north and east of the starting point, i.e., North-East.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Direction Sense"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000067",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000011",
+    "topicId": "33333333-3333-4333-8333-000000000072",
+    "text": "A is the brother of B. B is the mother of C. How is A related to C?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Father",
+      "Uncle",
+      "Brother",
+      "Grandfather"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The brother of one's mother is one's maternal uncle.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Blood Relations"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000068",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000012",
+    "topicId": "33333333-3333-4333-8333-000000000073",
+    "text": "Choose the word most similar in meaning to 'ABUNDANT'.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Scarce",
+      "Plentiful",
+      "Limited",
+      "Rare"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Abundant means existing in large quantities; plentiful is its synonym.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Vocabulary"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000069",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000012",
+    "topicId": "33333333-3333-4333-8333-000000000074",
+    "text": "Choose the grammatically correct sentence.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "She don't like coffee.",
+      "She doesn't likes coffee.",
+      "She doesn't like coffee.",
+      "She not like coffee."
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The third-person singular negative uses 'doesn't' followed by the base form 'like'.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Grammar"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000070",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000012",
+    "topicId": "33333333-3333-4333-8333-000000000073",
+    "text": "Select the antonym of 'BENEVOLENT'.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Kind",
+      "Generous",
+      "Malevolent",
+      "Helpful"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Benevolent means kind and well-meaning; malevolent means wishing harm.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Vocabulary"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000071",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000012",
+    "topicId": "33333333-3333-4333-8333-000000000075",
+    "text": "She has been working here _____ 2019.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "for",
+      "since",
+      "from",
+      "by"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Use 'since' with a specific starting point in time, such as 2019.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Fill in the Blanks"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000072",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000012",
+    "topicId": "33333333-3333-4333-8333-000000000076",
+    "text": "What does the idiom 'break the ice' mean?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "To shatter something",
+      "To start a conversation",
+      "To feel cold",
+      "To end a friendship"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "To break the ice is to ease tension and initiate a conversation.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Idioms"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000073",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "subjectId": "22222222-2222-4222-8222-000000000012",
+    "topicId": "33333333-3333-4333-8333-000000000074",
+    "text": "Identify the correctly spelled word.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Accomodation",
+      "Accommodation",
+      "Acommodation",
+      "Accommondation"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Accommodation is spelled with double 'c' and double 'm'.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Grammar"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000074",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000013",
+    "topicId": "33333333-3333-4333-8333-000000000077",
+    "text": "If 25% of a number is 80, what is the number?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "240",
+      "300",
+      "320",
+      "400"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Let the number be x. 25% of x = 80, so x = 80 × 100 / 25 = 320.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Percentage"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000075",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000013",
+    "topicId": "33333333-3333-4333-8333-000000000077",
+    "text": "A price increases by 20% and then decreases by 20%. What is the net percentage change?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "No change",
+      "4% decrease",
+      "4% increase",
+      "2% decrease"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Starting at 100, after a 20% increase it becomes 120. A 20% decrease gives 96, a net 4% decrease.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Percentage"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000076",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000013",
+    "topicId": "33333333-3333-4333-8333-000000000078",
+    "text": "A shopkeeper buys an item for ₹800 and sells it for ₹920. What is the profit percentage?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "12%",
+      "15%",
+      "18%",
+      "20%"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Profit = 920 − 800 = 120. Profit percentage = (120 / 800) × 100 = 15%.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Profit & Loss"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000077",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000013",
+    "topicId": "33333333-3333-4333-8333-000000000079",
+    "text": "The ratio of boys to girls in a class is 3:2. If there are 30 boys, how many girls are there?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "15",
+      "20",
+      "25",
+      "45"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "3 parts represent 30 boys, so 1 part is 10. Girls = 2 × 10 = 20.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Ratio & Proportion"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000078",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000013",
+    "topicId": "33333333-3333-4333-8333-000000000080",
+    "text": "A can finish a work in 12 days and B in 18 days. How many days will they take together?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "6 days",
+      "7.2 days",
+      "8 days",
+      "9 days"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Combined rate = 1/12 + 1/18 = 5/36 per day. Time = 36/5 = 7.2 days.",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Time & Work"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000079",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000013",
+    "topicId": "33333333-3333-4333-8333-000000000081",
+    "text": "Find the simple interest on ₹5,000 at 8% per annum for 3 years.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "₹1,000",
+      "₹1,200",
+      "₹1,400",
+      "₹1,500"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Simple interest = (P × R × T) / 100 = (5000 × 8 × 3) / 100 = ₹1,200.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Simple Interest"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000080",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000013",
+    "topicId": "33333333-3333-4333-8333-000000000082",
+    "text": "The average of 12, 18, 24, and 30 is:",
+    "image": null,
+    "type": "single",
+    "options": [
+      "19",
+      "20",
+      "21",
+      "22"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Sum = 84. Average = 84 / 4 = 21.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Average"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000081",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000013",
+    "topicId": "33333333-3333-4333-8333-000000000083",
+    "text": "What is the least common multiple of 12 and 18?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "24",
+      "30",
+      "36",
+      "72"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "12 = 2² × 3 and 18 = 2 × 3². LCM = 2² × 3² = 36.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Number System"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000082",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000014",
+    "topicId": "33333333-3333-4333-8333-000000000084",
+    "text": "Find the next number in the series: 2, 6, 12, 20, 30, ?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "36",
+      "40",
+      "42",
+      "44"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The differences are 4, 6, 8, 10, then 12. Thus 30 + 12 = 42.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Series"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000083",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000014",
+    "topicId": "33333333-3333-4333-8333-000000000085",
+    "text": "Book is to Reading as Fork is to:",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Drawing",
+      "Writing",
+      "Eating",
+      "Cooking"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "A book is used for reading; a fork is used for eating.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Analogy"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000084",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000014",
+    "topicId": "33333333-3333-4333-8333-000000000086",
+    "text": "If CAT is coded as DBU, how is DOG coded?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "EPH",
+      "EOG",
+      "DPH",
+      "FPH"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "Each letter is shifted one place forward: D→E, O→P, G→H.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Coding-Decoding"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000085",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000014",
+    "topicId": "33333333-3333-4333-8333-000000000084",
+    "text": "Which letter comes next: A, C, F, J, O, ?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "S",
+      "T",
+      "U",
+      "V"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Letter positions increase by 2, 3, 4, 5, and then 6. O (15) + 6 = U (21).",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Series"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000086",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000014",
+    "topicId": "33333333-3333-4333-8333-000000000087",
+    "text": "A person walks 5 km north, then 3 km east. In which direction is the person from the starting point?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "North-West",
+      "North-East",
+      "South-East",
+      "South-West"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The final position is north and east of the starting point, i.e., North-East.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Direction Sense"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000087",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000014",
+    "topicId": "33333333-3333-4333-8333-000000000088",
+    "text": "A is the brother of B. B is the mother of C. How is A related to C?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Father",
+      "Uncle",
+      "Brother",
+      "Grandfather"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The brother of one's mother is one's maternal uncle.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Blood Relations"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000088",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000015",
+    "topicId": "33333333-3333-4333-8333-000000000089",
+    "text": "Choose the word most similar in meaning to 'ABUNDANT'.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Scarce",
+      "Plentiful",
+      "Limited",
+      "Rare"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Abundant means existing in large quantities; plentiful is its synonym.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Vocabulary"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000089",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000015",
+    "topicId": "33333333-3333-4333-8333-000000000090",
+    "text": "Choose the grammatically correct sentence.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "She don't like coffee.",
+      "She doesn't likes coffee.",
+      "She doesn't like coffee.",
+      "She not like coffee."
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The third-person singular negative uses 'doesn't' followed by the base form 'like'.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Grammar"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000090",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000015",
+    "topicId": "33333333-3333-4333-8333-000000000089",
+    "text": "Select the antonym of 'BENEVOLENT'.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Kind",
+      "Generous",
+      "Malevolent",
+      "Helpful"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Benevolent means kind and well-meaning; malevolent means wishing harm.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Vocabulary"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000091",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000015",
+    "topicId": "33333333-3333-4333-8333-000000000091",
+    "text": "She has been working here _____ 2019.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "for",
+      "since",
+      "from",
+      "by"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Use 'since' with a specific starting point in time, such as 2019.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Fill in the Blanks"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000092",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000015",
+    "topicId": "33333333-3333-4333-8333-000000000092",
+    "text": "What does the idiom 'break the ice' mean?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "To shatter something",
+      "To start a conversation",
+      "To feel cold",
+      "To end a friendship"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "To break the ice is to ease tension and initiate a conversation.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Idioms"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000093",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000015",
+    "topicId": "33333333-3333-4333-8333-000000000090",
+    "text": "Identify the correctly spelled word.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Accomodation",
+      "Accommodation",
+      "Acommodation",
+      "Accommondation"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Accommodation is spelled with double 'c' and double 'm'.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Grammar"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000094",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000016",
+    "topicId": "33333333-3333-4333-8333-000000000093",
+    "text": "What does RBI stand for?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Regional Bank of India",
+      "Reserve Bank of India",
+      "Rural Bank of India",
+      "Revenue Bank of India"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "RBI stands for Reserve Bank of India, the country's central bank.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Banking Basics"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000095",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000016",
+    "topicId": "33333333-3333-4333-8333-000000000093",
+    "text": "What is the full form of CRR in banking?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Cash Reserve Ratio",
+      "Credit Reserve Rate",
+      "Capital Return Ratio",
+      "Cash Return Rate"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "CRR stands for Cash Reserve Ratio, the share of deposits banks must keep with RBI.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Banking Basics"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000096",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000016",
+    "topicId": "33333333-3333-4333-8333-000000000094",
+    "text": "Which institution regulates the securities market in India?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "RBI",
+      "SEBI",
+      "NABARD",
+      "IRDAI"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The Securities and Exchange Board of India (SEBI) regulates the securities market.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Financial Terms"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000097",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "subjectId": "22222222-2222-4222-8222-000000000016",
+    "topicId": "33333333-3333-4333-8333-000000000094",
+    "text": "What is the maximum amount insured per depositor under DICGC?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "₹1 lakh",
+      "₹2 lakh",
+      "₹5 lakh",
+      "₹10 lakh"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "DICGC insures eligible bank deposits up to ₹5 lakh per depositor per bank.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Financial Terms"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000098",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000017",
+    "topicId": "33333333-3333-4333-8333-000000000095",
+    "text": "If 25% of a number is 80, what is the number?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "240",
+      "300",
+      "320",
+      "400"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Let the number be x. 25% of x = 80, so x = 80 × 100 / 25 = 320.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Percentage"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000099",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000017",
+    "topicId": "33333333-3333-4333-8333-000000000095",
+    "text": "A price increases by 20% and then decreases by 20%. What is the net percentage change?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "No change",
+      "4% decrease",
+      "4% increase",
+      "2% decrease"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Starting at 100, after a 20% increase it becomes 120. A 20% decrease gives 96, a net 4% decrease.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Percentage"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000100",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000017",
+    "topicId": "33333333-3333-4333-8333-000000000096",
+    "text": "A shopkeeper buys an item for ₹800 and sells it for ₹920. What is the profit percentage?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "12%",
+      "15%",
+      "18%",
+      "20%"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Profit = 920 − 800 = 120. Profit percentage = (120 / 800) × 100 = 15%.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Profit & Loss"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000101",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000017",
+    "topicId": "33333333-3333-4333-8333-000000000097",
+    "text": "The ratio of boys to girls in a class is 3:2. If there are 30 boys, how many girls are there?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "15",
+      "20",
+      "25",
+      "45"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "3 parts represent 30 boys, so 1 part is 10. Girls = 2 × 10 = 20.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Ratio & Proportion"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000102",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000017",
+    "topicId": "33333333-3333-4333-8333-000000000098",
+    "text": "A can finish a work in 12 days and B in 18 days. How many days will they take together?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "6 days",
+      "7.2 days",
+      "8 days",
+      "9 days"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Combined rate = 1/12 + 1/18 = 5/36 per day. Time = 36/5 = 7.2 days.",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Time & Work"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000103",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000017",
+    "topicId": "33333333-3333-4333-8333-000000000099",
+    "text": "Find the simple interest on ₹5,000 at 8% per annum for 3 years.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "₹1,000",
+      "₹1,200",
+      "₹1,400",
+      "₹1,500"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Simple interest = (P × R × T) / 100 = (5000 × 8 × 3) / 100 = ₹1,200.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Simple Interest"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000104",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000017",
+    "topicId": "33333333-3333-4333-8333-000000000100",
+    "text": "The average of 12, 18, 24, and 30 is:",
+    "image": null,
+    "type": "single",
+    "options": [
+      "19",
+      "20",
+      "21",
+      "22"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Sum = 84. Average = 84 / 4 = 21.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Average"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000105",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000017",
+    "topicId": "33333333-3333-4333-8333-000000000101",
+    "text": "What is the least common multiple of 12 and 18?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "24",
+      "30",
+      "36",
+      "72"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "12 = 2² × 3 and 18 = 2 × 3². LCM = 2² × 3² = 36.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Number System"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000106",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000018",
+    "topicId": "33333333-3333-4333-8333-000000000102",
+    "text": "Find the next number in the series: 2, 6, 12, 20, 30, ?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "36",
+      "40",
+      "42",
+      "44"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The differences are 4, 6, 8, 10, then 12. Thus 30 + 12 = 42.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Series"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000107",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000018",
+    "topicId": "33333333-3333-4333-8333-000000000103",
+    "text": "Book is to Reading as Fork is to:",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Drawing",
+      "Writing",
+      "Eating",
+      "Cooking"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "A book is used for reading; a fork is used for eating.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Analogy"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000108",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000018",
+    "topicId": "33333333-3333-4333-8333-000000000104",
+    "text": "If CAT is coded as DBU, how is DOG coded?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "EPH",
+      "EOG",
+      "DPH",
+      "FPH"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "Each letter is shifted one place forward: D→E, O→P, G→H.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Coding-Decoding"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000109",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000018",
+    "topicId": "33333333-3333-4333-8333-000000000102",
+    "text": "Which letter comes next: A, C, F, J, O, ?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "S",
+      "T",
+      "U",
+      "V"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Letter positions increase by 2, 3, 4, 5, and then 6. O (15) + 6 = U (21).",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Series"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000110",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000018",
+    "topicId": "33333333-3333-4333-8333-000000000105",
+    "text": "A person walks 5 km north, then 3 km east. In which direction is the person from the starting point?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "North-West",
+      "North-East",
+      "South-East",
+      "South-West"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The final position is north and east of the starting point, i.e., North-East.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Direction Sense"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000111",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000018",
+    "topicId": "33333333-3333-4333-8333-000000000106",
+    "text": "A is the brother of B. B is the mother of C. How is A related to C?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Father",
+      "Uncle",
+      "Brother",
+      "Grandfather"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The brother of one's mother is one's maternal uncle.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Blood Relations"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000112",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000019",
+    "topicId": "33333333-3333-4333-8333-000000000107",
+    "text": "Which article of the Indian Constitution guarantees equality before the law?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Article 14",
+      "Article 19",
+      "Article 21",
+      "Article 32"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "Article 14 guarantees equality before the law and equal protection of the laws.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Indian Polity"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000113",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000019",
+    "topicId": "33333333-3333-4333-8333-000000000108",
+    "text": "Which is the longest river entirely within India?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Ganga",
+      "Godavari",
+      "Krishna",
+      "Narmada"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The Godavari is the longest river flowing entirely within India.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Geography"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000114",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000019",
+    "topicId": "33333333-3333-4333-8333-000000000109",
+    "text": "Who founded the Mauryan Empire?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Ashoka",
+      "Bindusara",
+      "Chandragupta Maurya",
+      "Harsha"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Chandragupta Maurya founded the Mauryan Empire around 322 BCE.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "History"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000115",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000019",
+    "topicId": "33333333-3333-4333-8333-000000000110",
+    "text": "What is the chemical symbol for potassium?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "P",
+      "Pt",
+      "K",
+      "Po"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Potassium has the chemical symbol K, from the Latin word kalium.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Science"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000116",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000019",
+    "topicId": "33333333-3333-4333-8333-000000000107",
+    "text": "The Directive Principles of State Policy are found in which part of the Constitution?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Part II",
+      "Part III",
+      "Part IV",
+      "Part V"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Directive Principles of State Policy are contained in Part IV of the Indian Constitution.",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Indian Polity"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000117",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000019",
+    "topicId": "33333333-3333-4333-8333-000000000108",
+    "text": "The Tropic of Cancer passes through how many Indian states?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "6",
+      "7",
+      "8",
+      "9"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The Tropic of Cancer passes through eight Indian states.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Geography"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000118",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "subjectId": "22222222-2222-4222-8222-000000000019",
+    "topicId": "33333333-3333-4333-8333-000000000111",
+    "text": "Which mountain range is the oldest fold mountain system in India, stretching prominently across Rajasthan?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Vindhya Range",
+      "Aravalli Range",
+      "Satpura Range",
+      "Eastern Ghats"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The Aravalli Range is India's oldest fold mountain system, with Guru Shikhar (1,722 m) in Mount Abu, Rajasthan as its highest peak.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "State GK"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000119",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000020",
+    "topicId": "33333333-3333-4333-8333-000000000112",
+    "text": "If 25% of a number is 80, what is the number?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "240",
+      "300",
+      "320",
+      "400"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Let the number be x. 25% of x = 80, so x = 80 × 100 / 25 = 320.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Percentage"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000120",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000020",
+    "topicId": "33333333-3333-4333-8333-000000000112",
+    "text": "A price increases by 20% and then decreases by 20%. What is the net percentage change?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "No change",
+      "4% decrease",
+      "4% increase",
+      "2% decrease"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Starting at 100, after a 20% increase it becomes 120. A 20% decrease gives 96, a net 4% decrease.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Percentage"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000121",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000020",
+    "topicId": "33333333-3333-4333-8333-000000000113",
+    "text": "A shopkeeper buys an item for ₹800 and sells it for ₹920. What is the profit percentage?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "12%",
+      "15%",
+      "18%",
+      "20%"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Profit = 920 − 800 = 120. Profit percentage = (120 / 800) × 100 = 15%.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Profit & Loss"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000122",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000020",
+    "topicId": "33333333-3333-4333-8333-000000000114",
+    "text": "The ratio of boys to girls in a class is 3:2. If there are 30 boys, how many girls are there?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "15",
+      "20",
+      "25",
+      "45"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "3 parts represent 30 boys, so 1 part is 10. Girls = 2 × 10 = 20.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Ratio & Proportion"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000123",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000020",
+    "topicId": "33333333-3333-4333-8333-000000000115",
+    "text": "A can finish a work in 12 days and B in 18 days. How many days will they take together?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "6 days",
+      "7.2 days",
+      "8 days",
+      "9 days"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Combined rate = 1/12 + 1/18 = 5/36 per day. Time = 36/5 = 7.2 days.",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Time & Work"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000124",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000020",
+    "topicId": "33333333-3333-4333-8333-000000000116",
+    "text": "Find the simple interest on ₹5,000 at 8% per annum for 3 years.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "₹1,000",
+      "₹1,200",
+      "₹1,400",
+      "₹1,500"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Simple interest = (P × R × T) / 100 = (5000 × 8 × 3) / 100 = ₹1,200.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Simple Interest"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000125",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000020",
+    "topicId": "33333333-3333-4333-8333-000000000117",
+    "text": "The average of 12, 18, 24, and 30 is:",
+    "image": null,
+    "type": "single",
+    "options": [
+      "19",
+      "20",
+      "21",
+      "22"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Sum = 84. Average = 84 / 4 = 21.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Average"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000126",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000020",
+    "topicId": "33333333-3333-4333-8333-000000000118",
+    "text": "What is the least common multiple of 12 and 18?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "24",
+      "30",
+      "36",
+      "72"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "12 = 2² × 3 and 18 = 2 × 3². LCM = 2² × 3² = 36.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Number System"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000127",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000021",
+    "topicId": "33333333-3333-4333-8333-000000000119",
+    "text": "Find the next number in the series: 2, 6, 12, 20, 30, ?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "36",
+      "40",
+      "42",
+      "44"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The differences are 4, 6, 8, 10, then 12. Thus 30 + 12 = 42.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Series"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000128",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000021",
+    "topicId": "33333333-3333-4333-8333-000000000120",
+    "text": "Book is to Reading as Fork is to:",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Drawing",
+      "Writing",
+      "Eating",
+      "Cooking"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "A book is used for reading; a fork is used for eating.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Analogy"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000129",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000021",
+    "topicId": "33333333-3333-4333-8333-000000000121",
+    "text": "If CAT is coded as DBU, how is DOG coded?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "EPH",
+      "EOG",
+      "DPH",
+      "FPH"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "Each letter is shifted one place forward: D→E, O→P, G→H.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Coding-Decoding"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000130",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000021",
+    "topicId": "33333333-3333-4333-8333-000000000119",
+    "text": "Which letter comes next: A, C, F, J, O, ?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "S",
+      "T",
+      "U",
+      "V"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Letter positions increase by 2, 3, 4, 5, and then 6. O (15) + 6 = U (21).",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Series"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000131",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000021",
+    "topicId": "33333333-3333-4333-8333-000000000122",
+    "text": "A person walks 5 km north, then 3 km east. In which direction is the person from the starting point?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "North-West",
+      "North-East",
+      "South-East",
+      "South-West"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The final position is north and east of the starting point, i.e., North-East.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Direction Sense"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000132",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000021",
+    "topicId": "33333333-3333-4333-8333-000000000123",
+    "text": "A is the brother of B. B is the mother of C. How is A related to C?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Father",
+      "Uncle",
+      "Brother",
+      "Grandfather"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The brother of one's mother is one's maternal uncle.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Blood Relations"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000133",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000022",
+    "topicId": "33333333-3333-4333-8333-000000000124",
+    "text": "Choose the word most similar in meaning to 'ABUNDANT'.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Scarce",
+      "Plentiful",
+      "Limited",
+      "Rare"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Abundant means existing in large quantities; plentiful is its synonym.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Vocabulary"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000134",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000022",
+    "topicId": "33333333-3333-4333-8333-000000000125",
+    "text": "Choose the grammatically correct sentence.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "She don't like coffee.",
+      "She doesn't likes coffee.",
+      "She doesn't like coffee.",
+      "She not like coffee."
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The third-person singular negative uses 'doesn't' followed by the base form 'like'.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Grammar"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000135",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000022",
+    "topicId": "33333333-3333-4333-8333-000000000124",
+    "text": "Select the antonym of 'BENEVOLENT'.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Kind",
+      "Generous",
+      "Malevolent",
+      "Helpful"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Benevolent means kind and well-meaning; malevolent means wishing harm.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Vocabulary"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000136",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000022",
+    "topicId": "33333333-3333-4333-8333-000000000126",
+    "text": "She has been working here _____ 2019.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "for",
+      "since",
+      "from",
+      "by"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Use 'since' with a specific starting point in time, such as 2019.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Fill in the Blanks"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000137",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000022",
+    "topicId": "33333333-3333-4333-8333-000000000127",
+    "text": "What does the idiom 'break the ice' mean?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "To shatter something",
+      "To start a conversation",
+      "To feel cold",
+      "To end a friendship"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "To break the ice is to ease tension and initiate a conversation.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Idioms"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000138",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000022",
+    "topicId": "33333333-3333-4333-8333-000000000125",
+    "text": "Identify the correctly spelled word.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Accomodation",
+      "Accommodation",
+      "Acommodation",
+      "Accommondation"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Accommodation is spelled with double 'c' and double 'm'.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Grammar"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000139",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000023",
+    "topicId": "33333333-3333-4333-8333-000000000128",
+    "text": "What does RBI stand for?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Regional Bank of India",
+      "Reserve Bank of India",
+      "Rural Bank of India",
+      "Revenue Bank of India"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "RBI stands for Reserve Bank of India, the country's central bank.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Banking Basics"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000140",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000023",
+    "topicId": "33333333-3333-4333-8333-000000000128",
+    "text": "What is the full form of CRR in banking?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Cash Reserve Ratio",
+      "Credit Reserve Rate",
+      "Capital Return Ratio",
+      "Cash Return Rate"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "CRR stands for Cash Reserve Ratio, the share of deposits banks must keep with RBI.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Banking Basics"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000141",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000023",
+    "topicId": "33333333-3333-4333-8333-000000000129",
+    "text": "Which institution regulates the securities market in India?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "RBI",
+      "SEBI",
+      "NABARD",
+      "IRDAI"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The Securities and Exchange Board of India (SEBI) regulates the securities market.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Financial Terms"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000142",
+    "examId": "11111111-1111-4111-8111-000000000006",
+    "subjectId": "22222222-2222-4222-8222-000000000023",
+    "topicId": "33333333-3333-4333-8333-000000000129",
+    "text": "What is the maximum amount insured per depositor under DICGC?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "₹1 lakh",
+      "₹2 lakh",
+      "₹5 lakh",
+      "₹10 lakh"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "DICGC insures eligible bank deposits up to ₹5 lakh per depositor per bank.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Financial Terms"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000143",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000024",
+    "topicId": "33333333-3333-4333-8333-000000000130",
+    "text": "Which article of the Indian Constitution guarantees equality before the law?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Article 14",
+      "Article 19",
+      "Article 21",
+      "Article 32"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "Article 14 guarantees equality before the law and equal protection of the laws.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Indian Polity"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000144",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000024",
+    "topicId": "33333333-3333-4333-8333-000000000131",
+    "text": "Which is the longest river entirely within India?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Ganga",
+      "Godavari",
+      "Krishna",
+      "Narmada"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The Godavari is the longest river flowing entirely within India.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Geography"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000145",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000024",
+    "topicId": "33333333-3333-4333-8333-000000000132",
+    "text": "Who founded the Mauryan Empire?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Ashoka",
+      "Bindusara",
+      "Chandragupta Maurya",
+      "Harsha"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Chandragupta Maurya founded the Mauryan Empire around 322 BCE.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "History"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000146",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000024",
+    "topicId": "33333333-3333-4333-8333-000000000133",
+    "text": "What is the chemical symbol for potassium?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "P",
+      "Pt",
+      "K",
+      "Po"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Potassium has the chemical symbol K, from the Latin word kalium.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Science"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000147",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000024",
+    "topicId": "33333333-3333-4333-8333-000000000130",
+    "text": "The Directive Principles of State Policy are found in which part of the Constitution?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Part II",
+      "Part III",
+      "Part IV",
+      "Part V"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Directive Principles of State Policy are contained in Part IV of the Indian Constitution.",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Indian Polity"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000148",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000024",
+    "topicId": "33333333-3333-4333-8333-000000000131",
+    "text": "The Tropic of Cancer passes through how many Indian states?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "6",
+      "7",
+      "8",
+      "9"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The Tropic of Cancer passes through eight Indian states.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Geography"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000149",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000024",
+    "topicId": "33333333-3333-4333-8333-000000000134",
+    "text": "Which mountain range is the oldest fold mountain system in India, stretching prominently across Rajasthan?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Vindhya Range",
+      "Aravalli Range",
+      "Satpura Range",
+      "Eastern Ghats"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The Aravalli Range is India's oldest fold mountain system, with Guru Shikhar (1,722 m) in Mount Abu, Rajasthan as its highest peak.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "State GK"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000150",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000025",
+    "topicId": "33333333-3333-4333-8333-000000000135",
+    "text": "Find the next number in the series: 2, 6, 12, 20, 30, ?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "36",
+      "40",
+      "42",
+      "44"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The differences are 4, 6, 8, 10, then 12. Thus 30 + 12 = 42.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Series"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000151",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000025",
+    "topicId": "33333333-3333-4333-8333-000000000136",
+    "text": "Book is to Reading as Fork is to:",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Drawing",
+      "Writing",
+      "Eating",
+      "Cooking"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "A book is used for reading; a fork is used for eating.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Analogy"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000152",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000025",
+    "topicId": "33333333-3333-4333-8333-000000000137",
+    "text": "If CAT is coded as DBU, how is DOG coded?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "EPH",
+      "EOG",
+      "DPH",
+      "FPH"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "Each letter is shifted one place forward: D→E, O→P, G→H.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Coding-Decoding"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000153",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000025",
+    "topicId": "33333333-3333-4333-8333-000000000135",
+    "text": "Which letter comes next: A, C, F, J, O, ?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "S",
+      "T",
+      "U",
+      "V"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Letter positions increase by 2, 3, 4, 5, and then 6. O (15) + 6 = U (21).",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Series"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000154",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000025",
+    "topicId": "33333333-3333-4333-8333-000000000138",
+    "text": "A person walks 5 km north, then 3 km east. In which direction is the person from the starting point?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "North-West",
+      "North-East",
+      "South-East",
+      "South-West"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The final position is north and east of the starting point, i.e., North-East.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Direction Sense"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000155",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000025",
+    "topicId": "33333333-3333-4333-8333-000000000139",
+    "text": "A is the brother of B. B is the mother of C. How is A related to C?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Father",
+      "Uncle",
+      "Brother",
+      "Grandfather"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The brother of one's mother is one's maternal uncle.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Blood Relations"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000156",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000026",
+    "topicId": "33333333-3333-4333-8333-000000000140",
+    "text": "Choose the word most similar in meaning to 'ABUNDANT'.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Scarce",
+      "Plentiful",
+      "Limited",
+      "Rare"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Abundant means existing in large quantities; plentiful is its synonym.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Vocabulary"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000157",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000026",
+    "topicId": "33333333-3333-4333-8333-000000000141",
+    "text": "Choose the grammatically correct sentence.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "She don't like coffee.",
+      "She doesn't likes coffee.",
+      "She doesn't like coffee.",
+      "She not like coffee."
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The third-person singular negative uses 'doesn't' followed by the base form 'like'.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Grammar"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000158",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000026",
+    "topicId": "33333333-3333-4333-8333-000000000140",
+    "text": "Select the antonym of 'BENEVOLENT'.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Kind",
+      "Generous",
+      "Malevolent",
+      "Helpful"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Benevolent means kind and well-meaning; malevolent means wishing harm.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Vocabulary"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000159",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000026",
+    "topicId": "33333333-3333-4333-8333-000000000142",
+    "text": "She has been working here _____ 2019.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "for",
+      "since",
+      "from",
+      "by"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Use 'since' with a specific starting point in time, such as 2019.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Fill in the Blanks"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000160",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000026",
+    "topicId": "33333333-3333-4333-8333-000000000143",
+    "text": "What does the idiom 'break the ice' mean?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "To shatter something",
+      "To start a conversation",
+      "To feel cold",
+      "To end a friendship"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "To break the ice is to ease tension and initiate a conversation.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Idioms"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000161",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "subjectId": "22222222-2222-4222-8222-000000000026",
+    "topicId": "33333333-3333-4333-8333-000000000141",
+    "text": "Identify the correctly spelled word.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Accomodation",
+      "Accommodation",
+      "Acommodation",
+      "Accommondation"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Accommodation is spelled with double 'c' and double 'm'.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Grammar"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000162",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000027",
+    "topicId": "33333333-3333-4333-8333-000000000144",
+    "text": "If 25% of a number is 80, what is the number?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "240",
+      "300",
+      "320",
+      "400"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Let the number be x. 25% of x = 80, so x = 80 × 100 / 25 = 320.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Percentage"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000163",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000027",
+    "topicId": "33333333-3333-4333-8333-000000000144",
+    "text": "A price increases by 20% and then decreases by 20%. What is the net percentage change?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "No change",
+      "4% decrease",
+      "4% increase",
+      "2% decrease"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Starting at 100, after a 20% increase it becomes 120. A 20% decrease gives 96, a net 4% decrease.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Percentage"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000164",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000027",
+    "topicId": "33333333-3333-4333-8333-000000000145",
+    "text": "A shopkeeper buys an item for ₹800 and sells it for ₹920. What is the profit percentage?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "12%",
+      "15%",
+      "18%",
+      "20%"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Profit = 920 − 800 = 120. Profit percentage = (120 / 800) × 100 = 15%.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Profit & Loss"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000165",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000027",
+    "topicId": "33333333-3333-4333-8333-000000000146",
+    "text": "The ratio of boys to girls in a class is 3:2. If there are 30 boys, how many girls are there?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "15",
+      "20",
+      "25",
+      "45"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "3 parts represent 30 boys, so 1 part is 10. Girls = 2 × 10 = 20.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Ratio & Proportion"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000166",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000027",
+    "topicId": "33333333-3333-4333-8333-000000000147",
+    "text": "A can finish a work in 12 days and B in 18 days. How many days will they take together?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "6 days",
+      "7.2 days",
+      "8 days",
+      "9 days"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Combined rate = 1/12 + 1/18 = 5/36 per day. Time = 36/5 = 7.2 days.",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Time & Work"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000167",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000027",
+    "topicId": "33333333-3333-4333-8333-000000000148",
+    "text": "Find the simple interest on ₹5,000 at 8% per annum for 3 years.",
+    "image": null,
+    "type": "single",
+    "options": [
+      "₹1,000",
+      "₹1,200",
+      "₹1,400",
+      "₹1,500"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "Simple interest = (P × R × T) / 100 = (5000 × 8 × 3) / 100 = ₹1,200.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Simple Interest"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000168",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000027",
+    "topicId": "33333333-3333-4333-8333-000000000149",
+    "text": "The average of 12, 18, 24, and 30 is:",
+    "image": null,
+    "type": "single",
+    "options": [
+      "19",
+      "20",
+      "21",
+      "22"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Sum = 84. Average = 84 / 4 = 21.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Average"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000169",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000027",
+    "topicId": "33333333-3333-4333-8333-000000000150",
+    "text": "What is the least common multiple of 12 and 18?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "24",
+      "30",
+      "36",
+      "72"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "12 = 2² × 3 and 18 = 2 × 3². LCM = 2² × 3² = 36.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Number System"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000170",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000028",
+    "topicId": "33333333-3333-4333-8333-000000000151",
+    "text": "Find the next number in the series: 2, 6, 12, 20, 30, ?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "36",
+      "40",
+      "42",
+      "44"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The differences are 4, 6, 8, 10, then 12. Thus 30 + 12 = 42.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Series"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000171",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000028",
+    "topicId": "33333333-3333-4333-8333-000000000152",
+    "text": "Book is to Reading as Fork is to:",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Drawing",
+      "Writing",
+      "Eating",
+      "Cooking"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "A book is used for reading; a fork is used for eating.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Analogy"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000172",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000028",
+    "topicId": "33333333-3333-4333-8333-000000000153",
+    "text": "If CAT is coded as DBU, how is DOG coded?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "EPH",
+      "EOG",
+      "DPH",
+      "FPH"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "Each letter is shifted one place forward: D→E, O→P, G→H.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Coding-Decoding"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000173",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000028",
+    "topicId": "33333333-3333-4333-8333-000000000151",
+    "text": "Which letter comes next: A, C, F, J, O, ?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "S",
+      "T",
+      "U",
+      "V"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Letter positions increase by 2, 3, 4, 5, and then 6. O (15) + 6 = U (21).",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Series"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000174",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000028",
+    "topicId": "33333333-3333-4333-8333-000000000154",
+    "text": "A person walks 5 km north, then 3 km east. In which direction is the person from the starting point?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "North-West",
+      "North-East",
+      "South-East",
+      "South-West"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The final position is north and east of the starting point, i.e., North-East.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Direction Sense"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000175",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000028",
+    "topicId": "33333333-3333-4333-8333-000000000155",
+    "text": "A is the brother of B. B is the mother of C. How is A related to C?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Father",
+      "Uncle",
+      "Brother",
+      "Grandfather"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The brother of one's mother is one's maternal uncle.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Blood Relations"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000176",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000029",
+    "topicId": "33333333-3333-4333-8333-000000000156",
+    "text": "Which article of the Indian Constitution guarantees equality before the law?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Article 14",
+      "Article 19",
+      "Article 21",
+      "Article 32"
+    ],
+    "correctAnswers": [
+      0
+    ],
+    "explanation": "Article 14 guarantees equality before the law and equal protection of the laws.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Indian Polity"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000177",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000029",
+    "topicId": "33333333-3333-4333-8333-000000000157",
+    "text": "Which is the longest river entirely within India?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Ganga",
+      "Godavari",
+      "Krishna",
+      "Narmada"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The Godavari is the longest river flowing entirely within India.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Geography"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000178",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000029",
+    "topicId": "33333333-3333-4333-8333-000000000158",
+    "text": "Who founded the Mauryan Empire?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Ashoka",
+      "Bindusara",
+      "Chandragupta Maurya",
+      "Harsha"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Chandragupta Maurya founded the Mauryan Empire around 322 BCE.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "History"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000179",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000029",
+    "topicId": "33333333-3333-4333-8333-000000000159",
+    "text": "What is the chemical symbol for potassium?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "P",
+      "Pt",
+      "K",
+      "Po"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Potassium has the chemical symbol K, from the Latin word kalium.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Science"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000180",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000029",
+    "topicId": "33333333-3333-4333-8333-000000000156",
+    "text": "The Directive Principles of State Policy are found in which part of the Constitution?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Part II",
+      "Part III",
+      "Part IV",
+      "Part V"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "Directive Principles of State Policy are contained in Part IV of the Indian Constitution.",
+    "difficulty": "Hard",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Indian Polity"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000181",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000029",
+    "topicId": "33333333-3333-4333-8333-000000000157",
+    "text": "The Tropic of Cancer passes through how many Indian states?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "6",
+      "7",
+      "8",
+      "9"
+    ],
+    "correctAnswers": [
+      2
+    ],
+    "explanation": "The Tropic of Cancer passes through eight Indian states.",
+    "difficulty": "Medium",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "Geography"
+    ],
+    "active": true
+  },
+  {
+    "id": "44444444-4444-4444-8444-000000000182",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "subjectId": "22222222-2222-4222-8222-000000000029",
+    "topicId": "33333333-3333-4333-8333-000000000160",
+    "text": "Which mountain range is the oldest fold mountain system in India, stretching prominently across Rajasthan?",
+    "image": null,
+    "type": "single",
+    "options": [
+      "Vindhya Range",
+      "Aravalli Range",
+      "Satpura Range",
+      "Eastern Ghats"
+    ],
+    "correctAnswers": [
+      1
+    ],
+    "explanation": "The Aravalli Range is India's oldest fold mountain system, with Guru Shikhar (1,722 m) in Mount Abu, Rajasthan as its highest peak.",
+    "difficulty": "Easy",
+    "marks": 1,
+    "negativeMarks": 0,
+    "language": "Bilingual",
+    "source": "AllIndiamocktest curated practice",
+    "year": null,
+    "tags": [
+      "State GK"
+    ],
+    "active": true
+  }
+]

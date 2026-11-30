@@ -1,5 +1,4 @@
 import crypto from "crypto";
-import QRCode from "qrcode";
 import { db } from "@/db";
 import { paymentOrders, paymentSettings, users } from "@/db/schema";
 import { eq } from "drizzle-orm";
@@ -112,21 +111,26 @@ export function validateCustomQrInput(raw: unknown): { ok: true; value: string |
   }
 }
 
-export async function getPaymentSettings(): Promise<UpiSettings> {
+export function getDefaultPaymentSettings(): UpiSettings {
   const fallbackVpa = (process.env.YOUPI_PG_UPI_VPA || "allindiamocktest@upi").trim();
   const fallbackPayee = (process.env.YOUPI_PG_PAYEE_NAME || "AllIndiamocktest").trim();
+  return { upiVpa: fallbackVpa, payeeName: fallbackPayee, customQrDataUrl: null };
+}
+
+export async function getPaymentSettings(): Promise<UpiSettings> {
+  const defaults = getDefaultPaymentSettings();
   try {
     const [row] = await db.select().from(paymentSettings).where(eq(paymentSettings.key, "default")).limit(1);
     if (!row) {
-      return { upiVpa: fallbackVpa, payeeName: fallbackPayee, customQrDataUrl: null };
+      return defaults;
     }
     return {
-      upiVpa: row.upiVpa || fallbackVpa,
-      payeeName: row.payeeName || fallbackPayee,
+      upiVpa: row.upiVpa || defaults.upiVpa,
+      payeeName: row.payeeName || defaults.payeeName,
       customQrDataUrl: row.customQrDataUrl ?? null,
     };
   } catch {
-    return { upiVpa: fallbackVpa, payeeName: fallbackPayee, customQrDataUrl: null };
+    return defaults;
   }
 }
 
@@ -198,6 +202,7 @@ export function buildUpiIntentUrl({
 }
 
 export async function generateUpiQrDataUrl(upiIntentUrl: string): Promise<string> {
+  const QRCode = await import("qrcode");
   return QRCode.toDataURL(upiIntentUrl, {
     width: 240,
     margin: 2,
@@ -272,7 +277,7 @@ export async function createYoupiPaymentSession({
     };
 
     const intent = payload.upiIntentUrl || fallbackIntent;
-    const qrDataUrl = settings.customQrDataUrl || payload.qrDataUrl || (await generateUpiQrDataUrl(intent));
+    const qrDataUrl = settings.customQrDataUrl || payload.qrDataUrl || "";
     return {
       gatewayMode: "external",
       sessionId: payload.sessionId || payload.id || orderCode,
@@ -283,13 +288,12 @@ export async function createYoupiPaymentSession({
     };
   }
 
-  const qrDataUrl = settings.customQrDataUrl || (await generateUpiQrDataUrl(fallbackIntent));
   return {
     gatewayMode: "standalone",
     sessionId: `YOUPI-${orderCode}`,
     checkoutUrl: null,
     upiIntentUrl: fallbackIntent,
-    qrDataUrl,
+    qrDataUrl: settings.customQrDataUrl || "",
     vpa,
   };
 }

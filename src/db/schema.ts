@@ -32,9 +32,9 @@ export const topics = pgTable("topics", {
   name: text("name").notNull(),
 });
 export const questions = pgTable("questions", {
-  id: uuid("id").primaryKey().defaultRandom(), examId: uuid("exam_id").notNull().references(() => exams.id, { onDelete: "cascade" }),
-  subjectId: uuid("subject_id").notNull().references(() => subjects.id, { onDelete: "cascade" }),
-  topicId: uuid("topic_id").references(() => topics.id, { onDelete: "set null" }),
+  id: uuid("id").primaryKey().defaultRandom(), examId: uuid("exam_id").notNull(),
+  subjectId: uuid("subject_id").notNull(),
+  topicId: uuid("topic_id"),
   text: text("text").notNull(), textHi: text("text_hi"), image: text("image"), type: text("type").notNull().default("single"),
   options: jsonb("options").$type<string[]>().notNull(), optionsHi: jsonb("options_hi").$type<string[]>(),
   correctAnswers: jsonb("correct_answers").$type<number[]>().notNull(),
@@ -46,7 +46,7 @@ export const questions = pgTable("questions", {
 });
 export const attempts = pgTable("attempts", {
   id: uuid("id").primaryKey().defaultRandom(), userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  examId: uuid("exam_id").references(() => exams.id, { onDelete: "set null" }), title: text("title").notNull(),
+  examId: uuid("exam_id"), title: text("title").notNull(),
   mode: text("mode").notNull().default("practice"), status: text("status").notNull().default("in_progress"),
   questionIds: jsonb("question_ids").$type<string[]>().notNull(),
   responses: jsonb("responses").$type<Record<string, { selected: number[]; review: boolean; time: number }>>().notNull().default({}),
@@ -57,7 +57,7 @@ export const attempts = pgTable("attempts", {
 });
 export const bookmarks = pgTable("bookmarks", {
   id: uuid("id").primaryKey().defaultRandom(), userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  questionId: uuid("question_id").notNull().references(() => questions.id, { onDelete: "cascade" }),
+  questionId: uuid("question_id").notNull(),
   note: text("note"), collection: text("collection").notNull().default("Saved questions"), createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => [uniqueIndex("bookmark_user_question_idx").on(table.userId, table.questionId)]);
 
@@ -68,7 +68,7 @@ export type SyllabusSection = { stageEn: string; stageHi: string; subjects: Arra
 export const examPosts = pgTable("exam_posts", {
   id: uuid("id").primaryKey().defaultRandom(),
   slug: text("slug"),
-  examId: uuid("exam_id").references(() => exams.id, { onDelete: "set null" }),
+  examId: uuid("exam_id"),
   category: text("category").notNull().default("latest_jobs"), // latest_jobs | admit_card | result | answer_key | syllabus
   organizationEn: text("organization_en").notNull(),
   organizationHi: text("organization_hi").notNull(),

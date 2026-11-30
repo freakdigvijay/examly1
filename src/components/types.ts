@@ -1,0 +1,240 @@
+import type { ExamDateItem, VacancyRow, SyllabusSection } from "@/db/schema";
+import type { dict, Lang } from "@/lib/i18n";
+
+export type Dict = (typeof dict)[Lang];
+
+export type User = {
+  id: string;
+  name: string;
+  email: string;
+  mobile: string | null;
+  avatar: string | null;
+  role: string;
+  theme?: "light" | "dark";
+  membershipTier?: string;
+  membershipExpiresAt?: string | null;
+  isAdFree?: boolean;
+};
+
+export type Exam = {
+  id: string;
+  name: string;
+  slug: string;
+  category: string;
+  description: string | null;
+  icon: string;
+  color: string;
+  active: boolean;
+};
+
+export type Subject = { id: string; examId: string; name: string };
+export type Topic = { id: string; subjectId: string; name: string };
+
+export type Question = {
+  id: string;
+  examId: string;
+  subjectId: string;
+  topicId: string | null;
+  text: string;
+  textHi?: string | null;
+  image?: string | null;
+  options: string[];
+  optionsHi?: string[] | null;
+  difficulty: string;
+  marks: number;
+  negativeMarks: number;
+  language: string;
+  type: string;
+  correctAnswers?: number[];
+  explanation?: string;
+  explanationHi?: string | null;
+};
+
+export type Response = { selected: number[]; review: boolean; time: number };
+
+export type Attempt = {
+  id: string;
+  examId: string | null;
+  title: string;
+  mode: string;
+  status: string;
+  questionIds: string[];
+  responses: Record<string, Response>;
+  duration: number;
+  negativeMarking?: boolean;
+  score: number | null;
+  maxScore: number | null;
+  correct: number | null;
+  incorrect: number | null;
+  timeSpent: number;
+  startedAt: string;
+  completedAt: string | null;
+};
+
+export type MistakeQuestion = Question & {
+  examName?: string;
+  subjectName?: string;
+  topicName?: string;
+  wrongCount?: number;
+  lastWrongAt?: string;
+};
+
+export type AiQuota = { used: number; remaining: number; limit: number };
+
+export type AiExplanation = {
+  steps: string[];
+  shortcutTrick: string;
+  memoryMnemonic: string;
+  commonTrap: string;
+};
+
+export type AiStudyPlan = {
+  headline: string;
+  summary: string;
+  priorityTopics: Array<{ topic: string; reason: string; dailyMinutes: number; targetAccuracy: number }>;
+  weeklySchedule: Array<{ day: string; focus: string; task: string }>;
+};
+
+export type BookmarkItem = { id: string; questionId: string; note: string | null; collection: string };
+
+export type ExamPost = {
+  id: string;
+  slug: string;
+  examId: string | null;
+  category: string;
+  organizationEn: string;
+  organizationHi: string;
+  titleEn: string;
+  titleHi: string;
+  summaryEn: string;
+  summaryHi: string;
+  bodyEn: string;
+  bodyHi: string;
+  vacancies: string;
+  eligibilityEn: string;
+  eligibilityHi: string;
+  applicationFeeEn?: string | null;
+  applicationFeeHi?: string | null;
+  ageLimitEn?: string | null;
+  ageLimitHi?: string | null;
+  selectionProcessEn?: string | null;
+  selectionProcessHi?: string | null;
+  officialUrl?: string | null;
+  statusBadgeEn?: string | null;
+  statusBadgeHi?: string | null;
+  applyDeadline: string;
+  examDateLabel: string;
+  importantDates: ExamDateItem[];
+  vacancyBreakdown: VacancyRow[];
+  syllabus: SyllabusSection[];
+  featured: boolean;
+  publishedAt: string;
+};
+
+export type PaymentOrder = {
+  id: string;
+  orderCode: string;
+  planId: string;
+  amountInr: number;
+  currency: string;
+  provider: string;
+  gatewaySessionId?: string | null;
+  checkoutUrl?: string | null;
+  upiIntentUrl: string;
+  utrNumber?: string | null;
+  settlementState: string;
+  status: string;
+  createdAt: string;
+  paidAt?: string | null;
+};
+
+export type WorkspaceData = {
+  authOptions?: { google: boolean };
+  youpiConfigured?: boolean;
+  upiSettings?: {
+    upiVpa: string;
+    payeeName: string;
+    customQrDataUrl: string | null;
+    previewQrDataUrl: string;
+  };
+  aiQuota?: AiQuota;
+  dailyCaCount?: number;
+  todayTopicCount?: number;
+  mockCategoriesUsed?: string[];
+  isAdFree?: boolean;
+  user: User | null;
+  previewUser: User | null;
+  exams: Exam[];
+  subjects: Subject[];
+  topics: Topic[];
+  posts: ExamPost[];
+  newsletter?: { subscribers: number; subscribed: boolean };
+  paymentOrders?: PaymentOrder[];
+  attempts: Attempt[];
+  bookmarks: BookmarkItem[];
+  bookmarkQuestions: Question[];
+  mistakeQuestions?: MistakeQuestion[];
+  summary: { totalTests: number; totalQuestions: number; accuracy: number; averageScore: number; studyMinutes: number; streak: number };
+  admin: { users: number; questions: Question[]; activeUsers: number } | null;
+  counts: { questions: number; users: number };
+};
+
+export type YoupiCheckoutSession = {
+  order: PaymentOrder;
+  qrDataUrl: string;
+  upiIntentUrl: string;
+  checkoutUrl: string | null;
+  vpa: string;
+  gatewayMode: "external" | "standalone";
+};
+
+export const MEMBERSHIP_PLANS = [
+  {
+    id: "adfree_monthly",
+    tier: "monthly",
+    nameEn: "Pro Monthly Pass",
+    nameHi: "मासिक प्रो पास",
+    amountInr: 29,
+    durationEn: "30 Days",
+    durationHi: "30 दिन",
+    descEn: "Zero ads, unlimited TCS iON full-length mocks, AI shortcut explanations & Mistake Notebook for 30 days.",
+    descHi: "30 दिनों तक विज्ञापन-मुक्त तैयारी, असीमित TCS iON मॉक टेस्ट, AI समाधान व मिस्टेक नोटबुक।",
+    popular: false,
+  },
+  {
+    id: "adfree_halfyearly",
+    tier: "halfyearly",
+    nameEn: "Pro 6-Month Pass",
+    nameHi: "6-माह प्रो पास",
+    amountInr: 179,
+    durationEn: "6 Months",
+    durationHi: "6 माह",
+    descEn: "6 months of unlimited mocks, Custom AI Weak-Topic Quiz Generator, percentile analytics & AI Study Plan.",
+    descHi: "6 महीनों के लिए सभी मॉक टेस्ट, कस्टम AI क्विज़ जनरेटर, पर्सेंटाइल विश्लेषण व AI स्टडी प्लान।",
+    popular: false,
+  },
+  {
+    id: "adfree_yearly",
+    tier: "yearly",
+    nameEn: "Pro Annual Pass",
+    nameHi: "वार्षिक प्रो पास",
+    amountInr: 299,
+    durationEn: "1 Year",
+    durationHi: "1 वर्ष",
+    descEn: "Best value for 1 full year across SSC, Banking, Railways, UPSC & State PSC with AI mentor & ad-free prep.",
+    descHi: "पूरे 1 वर्ष के लिए SSC, बैंकिंग, रेलवे, UPSC व राज्य परीक्षाओं हेतु सर्वश्रेष्ठ प्लान।",
+    popular: true,
+  },
+] as const;
+
+export const fmtDate = (s: string, lang: Lang) =>
+  new Date(s).toLocaleDateString(lang === "hi" ? "hi-IN" : "en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+
+export const mins = (n: number, lang: Lang) => {
+  if (lang === "hi") return n >= 60 ? `${Math.floor(n / 60)} घं ${n % 60} मि` : `${n} मि`;
+  return n >= 60 ? `${Math.floor(n / 60)}h ${n % 60}m` : `${n}m`;
+};

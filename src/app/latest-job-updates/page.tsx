@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import ExamlyApp from "@/components/ExamlyApp";
 import { getWorkspaceData } from "@/lib/workspace";
+import { getStaticUpdates } from "@/lib/static-data";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +22,8 @@ export const metadata: Metadata = {
 };
 
 export default async function LatestJobUpdatesPage() {
-  const initialData = await getWorkspaceData();
+  const [initialData, staticPosts] = await Promise.all([getWorkspaceData(), getStaticUpdates()]);
+  const seoPosts = initialData.posts.length ? initialData.posts : staticPosts;
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -31,7 +33,7 @@ export default async function LatestJobUpdatesPage() {
     description: "Tayari-style bilingual government job alerts, admit cards, results, answer keys, and syllabus.",
     mainEntity: {
       "@type": "ItemList",
-      itemListElement: initialData.posts.map((p, index) => ({
+      itemListElement: seoPosts.map((p, index) => ({
         "@type": "ListItem",
         position: index + 1,
         url: `${siteUrl}/latest-job-updates/${p.slug}`,
@@ -46,7 +48,7 @@ export default async function LatestJobUpdatesPage() {
       <article className="sr-only" aria-label="Latest Sarkari job updates index">
         <h1>Latest Job Updates, Admit Cards, Results & Answer Keys — AllIndiamocktest</h1>
         <ul>
-          {initialData.posts.map((post) => (
+          {seoPosts.map((post) => (
             <li key={post.id}>
               <Link href={`/latest-job-updates/${post.slug}`}>
                 {post.titleEn} ({post.vacancies}) — Apply / Status: {post.applyDeadline}

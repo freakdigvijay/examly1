@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import ExamlyApp from "@/components/ExamlyApp";
 import { getExamBySlug, getWorkspaceData, slugify } from "@/lib/workspace";
+import { getStaticCatalog } from "@/lib/static-data";
 
 export const dynamic = "force-dynamic";
 
@@ -35,8 +36,9 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ slu
   const exam = await getExamBySlug(slug);
   if (!exam) notFound();
 
-  const initialData = await getWorkspaceData();
-  const examSubjects = initialData.subjects.filter((s) => s.examId === exam.id);
+  const [initialData, catalog] = await Promise.all([getWorkspaceData(), getStaticCatalog()]);
+  const allSubjects = initialData.subjects.length ? initialData.subjects : catalog.subjects;
+  const examSubjects = allSubjects.filter((s) => s.examId === exam.id);
   const canonicalSlug = exam.slug || slugify(exam.name);
 
   const jsonLd = {

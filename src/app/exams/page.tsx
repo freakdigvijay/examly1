@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import ExamlyApp from "@/components/ExamlyApp";
 import { getWorkspaceData } from "@/lib/workspace";
+import { getStaticCatalog } from "@/lib/static-data";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +22,8 @@ export const metadata: Metadata = {
 };
 
 export default async function ExamsPage() {
-  const initialData = await getWorkspaceData();
+  const [initialData, catalog] = await Promise.all([getWorkspaceData(), getStaticCatalog()]);
+  const seoExams = initialData.exams.length ? initialData.exams : catalog.exams.filter((e) => e.active);
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -29,7 +31,7 @@ export default async function ExamsPage() {
     name: "Explore Competitive & Government Exams",
     url: `${siteUrl}/exams`,
     description: "Directory of central and state competitive exam mock tests on AllIndiamocktest.",
-    hasPart: initialData.exams.map((e) => ({
+    hasPart: seoExams.map((e) => ({
       "@type": "Course",
       name: `${e.name} Bilingual Mock Test Series`,
       description: e.description ?? e.category,
@@ -44,7 +46,7 @@ export default async function ExamsPage() {
       <article className="sr-only" aria-label="Competitive exams catalog">
         <h1>Competitive Government Examinations — AllIndiamocktest</h1>
         <ul>
-          {initialData.exams.map((exam) => (
+          {seoExams.map((exam) => (
             <li key={exam.id}>
               <Link href={`/exams/${exam.slug}`}>{exam.name} ({exam.category}) — {exam.description}</Link>
             </li>

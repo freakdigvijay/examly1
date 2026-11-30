@@ -1,16 +1,15 @@
 import { randomUUID } from "crypto";
 import { Column, getTableColumns, getTableName, is, Param, SQL, StringChunk, Table } from "drizzle-orm";
-import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
+import { drizzle, type NeonHttpDatabase } from "drizzle-orm/neon-http";
+import { neon } from "@neondatabase/serverless";
 import * as schema from "./schema";
 
-type Database = NodePgDatabase;
+type Database = NeonHttpDatabase;
 type Row = Record<string, unknown>;
 type ColumnWithTable = Column & { table?: Table };
 
 const globalForDb = globalThis as typeof globalThis & {
   __examlyDb?: Database;
-  __examlyPool?: Pool;
   __examlyMemoryStore?: Map<string, Row[]>;
 };
 
@@ -497,10 +496,10 @@ function getDb(): Database {
   if (!globalForDb.__examlyDb) {
     const connectionString = process.env.DATABASE_URL;
     if (connectionString) {
-      globalForDb.__examlyPool = new Pool({ connectionString });
-      globalForDb.__examlyDb = drizzle({ client: globalForDb.__examlyPool });
+      const sqlClient = neon(connectionString);
+      globalForDb.__examlyDb = drizzle({ client: sqlClient });
     } else {
-      console.warn("[AI Studio] DATABASE_URL not configured — using in-memory Examly database");
+      console.warn("[AI Studio] DATABASE_URL not configured — using in-memory AllIndiamocktest database");
       globalForDb.__examlyDb = createMemoryDb();
     }
   }

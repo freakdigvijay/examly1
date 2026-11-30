@@ -1,0 +1,670 @@
+[
+  {
+    "id": "66666666-6666-4666-8666-000000000001",
+    "slug": "ssc-cgl-2026-27-notification",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "category": "latest_jobs",
+    "organizationEn": "Staff Selection Commission (SSC)",
+    "titleEn": "SSC CGL 2026–27 Online Form: 17,727+ Group B & C Posts, Fee, Age Limit & Tier Syllabus",
+    "summaryEn": "Complete Tayari-style notification for SSC CGL across Income Tax, CBI, MEA, and GST Inspector posts including application fee, age criteria, and Tier-I & II syllabus.",
+    "bodyEn": "The Staff Selection Commission has invited online applications for Combined Graduate Level (CGL) recruitment across Group B Gazetted, Non-Gazetted, and Group C central ministries. Graduates aged 18–32 years can submit forms on ssc.gov.in. Selection consists of Tier-I (qualifying CBT) and Tier-II (merit-deciding CBT + Computer Knowledge & DEST Skill Test).",
+    "vacancies": "17,727 Posts",
+    "eligibilityEn": "Bachelor's Degree in any discipline from a recognized University",
+    "applicationFeeEn": "Gen / OBC / EWS: ₹100 · SC / ST / PwBD / Female: ₹0 (Exempted)",
+    "ageLimitEn": "18–32 Years (Post-wise · Relaxation as per Govt Rules)",
+    "selectionProcessEn": "Tier-I CBT → Tier-II CBT + DEST → Document Verification",
+    "officialUrl": "https://ssc.gov.in",
+    "statusBadgeEn": "Apply Online Open",
+    "applyDeadline": "15 Jan 2027",
+    "examDateLabel": "Mar–Apr 2027 (Tier-I)",
+    "importantDates": [
+      {
+        "labelEn": "Online Application Starts",
+        "dateEn": "10 Dec 2026"
+      },
+      {
+        "labelEn": "Last Date to Apply",
+        "dateEn": "15 Jan 2027"
+      },
+      {
+        "labelEn": "Tier-I CBT Exam",
+        "dateEn": "Mar–Apr 2027"
+      },
+      {
+        "labelEn": "Tier-II Main Exam",
+        "dateEn": "Jul 2027 (Tentative)"
+      }
+    ],
+    "vacancyBreakdown": [
+      {
+        "postEn": "Assistant Section Officer (MEA / CSS)",
+        "count": "1,480",
+        "eligibilityEn": "Any Graduate (20–30 yrs)"
+      },
+      {
+        "postEn": "Inspector of Income Tax / GST & Excise",
+        "count": "3,620",
+        "eligibilityEn": "Any Graduate (18–30 yrs)"
+      },
+      {
+        "postEn": "Junior Statistical Officer (JSO)",
+        "count": "640",
+        "eligibilityEn": "Graduate with 60% in Maths / Stats"
+      },
+      {
+        "postEn": "Tax Assistant & Auditor (CAG / CBIC)",
+        "count": "11,987",
+        "eligibilityEn": "Any Graduate + Skill Test"
+      }
+    ],
+    "syllabus": [
+      {
+        "stageEn": "Tier-I Examination (60 Minutes · 200 Marks)",
+        "subjects": [
+          {
+            "nameEn": "General Intelligence & Reasoning",
+            "marks": "50 Marks (25 Qs)",
+            "topicsEn": [
+              "Analogy & Classification",
+              "Number & Alphabet Series",
+              "Coding-Decoding",
+              "Syllogism & Venn Diagrams",
+              "Blood Relations & Direction Sense"
+            ]
+          },
+          {
+            "nameEn": "Quantitative Aptitude",
+            "marks": "50 Marks (25 Qs)",
+            "topicsEn": [
+              "Percentage, Profit & Loss",
+              "Ratio, Proportion & Averages",
+              "Time, Work & Speed-Distance",
+              "Trigonometry, Geometry & Mensuration",
+              "Data Interpretation"
+            ]
+          },
+          {
+            "nameEn": "General Awareness",
+            "marks": "50 Marks (25 Qs)",
+            "topicsEn": [
+              "Indian History & Polity",
+              "Geography & Environment",
+              "Indian Economy & Budget",
+              "General Science (Physics, Chemistry, Biology)",
+              "Current Affairs & Sports"
+            ]
+          },
+          {
+            "nameEn": "English Comprehension",
+            "marks": "50 Marks (25 Qs)",
+            "topicsEn": [
+              "Reading Comprehension",
+              "Error Spotting & Sentence Improvement",
+              "Synonyms, Antonyms & Idioms",
+              "Active/Passive & Direct/Indirect"
+            ]
+          }
+        ]
+      },
+      {
+        "stageEn": "Tier-II Merit Paper (2 Hours 15 Minutes · 390 Marks)",
+        "subjects": [
+          {
+            "nameEn": "Mathematical Abilities & Reasoning",
+            "marks": "180 Marks (60 Qs)",
+            "topicsEn": [
+              "Advanced Algebra & Number System",
+              "Mensuration 2D/3D & Coordinate Geometry",
+              "Probability & Statistics",
+              "Statement-Assumption & Puzzles"
+            ]
+          },
+          {
+            "nameEn": "English Language & General Awareness",
+            "marks": "210 Marks (70 Qs)",
+            "topicsEn": [
+              "Cloze Test & Para Jumbles",
+              "Vocabulary & Grammar Usage",
+              "Constitutional Governance & Science Tech"
+            ]
+          }
+        ]
+      }
+    ],
+    "featured": true,
+    "publishedAt": "2026-11-27T09:00:00.000Z"
+  },
+  {
+    "id": "66666666-6666-4666-8666-000000000002",
+    "slug": "rrb-ntpc-11558-posts-recruitment",
+    "examId": "11111111-1111-4111-8111-000000000005",
+    "category": "latest_jobs",
+    "organizationEn": "Railway Recruitment Board (RRB)",
+    "titleEn": "RRB NTPC Mega Recruitment 2027: 11,558 Graduate & 12th-Pass Railway Posts, Fee & CBT Pattern",
+    "summaryEn": "Station Master, Goods Train Manager, Commercial Apprentice, and Junior Clerk openings across Indian Railways with zone-wise vacancies and CBT-1/CBT-2 syllabus.",
+    "bodyEn": "The Railway Recruitment Boards have announced 11,558 Non-Technical Popular Categories (NTPC) vacancies split between Graduate Level (8,113 posts) and 10+2 Undergraduate Level (3,445 posts). Both stages feature 1/3rd negative marking, followed by CBAT (for Station Master) or Typing Skill Test (for Clerk/Typist posts).",
+    "vacancies": "11,558 Posts",
+    "eligibilityEn": "12th Pass (UG Level) / Bachelor's Degree (Graduate Level)",
+    "applicationFeeEn": "Gen / OBC / EWS: ₹500 (₹400 Refundable) · SC / ST / Female: ₹250 (Full Refund)",
+    "ageLimitEn": "18–33 Years (12th Level) · 18–36 Years (Graduate Level)",
+    "selectionProcessEn": "CBT-1 → CBT-2 → CBAT / Typing Skill Test → DV & Medical",
+    "officialUrl": "https://www.rrbcdg.gov.in",
+    "statusBadgeEn": "Form Live",
+    "applyDeadline": "28 Jan 2027",
+    "examDateLabel": "Apr–May 2027 (CBT-1)",
+    "importantDates": [
+      {
+        "labelEn": "Application Window Opens",
+        "dateEn": "20 Dec 2026"
+      },
+      {
+        "labelEn": "Last Date for Fee & Form",
+        "dateEn": "28 Jan 2027"
+      },
+      {
+        "labelEn": "CBT-1 Exam Schedule",
+        "dateEn": "Apr–May 2027"
+      }
+    ],
+    "vacancyBreakdown": [
+      {
+        "postEn": "Station Master & Goods Train Manager",
+        "count": "4,134",
+        "eligibilityEn": "Graduate (18–36 yrs)"
+      },
+      {
+        "postEn": "Chief Commercial cum Ticket Supervisor",
+        "count": "1,736",
+        "eligibilityEn": "Graduate (18–36 yrs)"
+      },
+      {
+        "postEn": "Junior Clerk cum Typist / Accounts Clerk",
+        "count": "5,688",
+        "eligibilityEn": "12th Pass (18–33 yrs)"
+      }
+    ],
+    "syllabus": [
+      {
+        "stageEn": "CBT-1 Exam Pattern (90 Minutes · 100 Questions)",
+        "subjects": [
+          {
+            "nameEn": "Mathematics",
+            "marks": "30 Marks (30 Qs)",
+            "topicsEn": [
+              "Number System, Decimals & Fractions",
+              "LCM/HCF, Ratio, Percentage",
+              "Mensuration, Time & Work, SI/CI",
+              "Elementary Algebra & Geometry"
+            ]
+          },
+          {
+            "nameEn": "General Intelligence & Reasoning",
+            "marks": "30 Marks (30 Qs)",
+            "topicsEn": [
+              "Analogies & Coding-Decoding",
+              "Mathematical Operations & Venn Diagrams",
+              "Puzzles, Data Sufficiency & Syllogism"
+            ]
+          },
+          {
+            "nameEn": "General Awareness",
+            "marks": "40 Marks (40 Qs)",
+            "topicsEn": [
+              "Current Events & Indian Railways Facts",
+              "History, Polity & Indian Geography",
+              "General Science & Life Sciences (10th CBSE level)",
+              "UN, Space & Nuclear Programs of India"
+            ]
+          }
+        ]
+      }
+    ],
+    "featured": true,
+    "publishedAt": "2026-11-26T09:00:00.000Z"
+  },
+  {
+    "id": "66666666-6666-4666-8666-000000000003",
+    "slug": "rajasthan-cet-ras-police-bharti-2027",
+    "examId": "11111111-1111-4111-8111-000000000007",
+    "category": "latest_jobs",
+    "organizationEn": "RSMSSB, RPSC & State PSC Boards",
+    "titleEn": "Rajasthan CET, Patwari & State PSC Bharti 2027: 25,000+ State Govt Posts, Eligibility & Fee",
+    "summaryEn": "Latest job notification board for Rajasthan CET (12th & Graduation Level), Patwari, VDO, RAS, UPPSC & State PSC cycles with OTR fee details and State GK syllabus.",
+    "bodyEn": "State Staff Selection Boards (RSMSSB / UPSSSC / BSSC) and Public Service Commissions (RPSC / UPPSC / BPSC) have opened One-Time Registration (OTR) and upcoming recruitment cycles covering Patwari, Village Development Officer (VDO), LDC, and State Civil Services. Candidates can use bilingual mock tests on AllIndiamocktest to prepare State Polity, History, General Hindi, and Reasoning.",
+    "vacancies": "25,000+ State Posts",
+    "eligibilityEn": "12th Pass (CET Senior Secondary / LDC) · Graduate (CET Grad / RAS / PCS)",
+    "applicationFeeEn": "OTR One-Time Fee — Gen/OBC: ₹600 · SC/ST/EWS/PwBD: ₹400",
+    "ageLimitEn": "18–40 Years (State Govt Relaxation Applicable)",
+    "selectionProcessEn": "CET Qualifying Exam → Mains Written CBT / OMR → Document Verification",
+    "officialUrl": "https://rssb.rajasthan.gov.in",
+    "statusBadgeEn": "OTR & Form Active",
+    "applyDeadline": "18 Feb 2027",
+    "examDateLabel": "May–Jul 2027",
+    "importantDates": [
+      {
+        "labelEn": "OTR & Online Form Start",
+        "dateEn": "15 Jan 2027"
+      },
+      {
+        "labelEn": "Form Correction & Last Date",
+        "dateEn": "18 Feb 2027"
+      },
+      {
+        "labelEn": "State CET & PCS Prelims",
+        "dateEn": "May–Jul 2027"
+      }
+    ],
+    "vacancyBreakdown": [
+      {
+        "postEn": "Patwari, VDO & Junior Accountant (CET Grad)",
+        "count": "11,200+",
+        "eligibilityEn": "Graduate + RS-CIT / Computer Cert"
+      },
+      {
+        "postEn": "LDC, Hostel Superintendent & Clerk (10+2 CET)",
+        "count": "11,600+",
+        "eligibilityEn": "12th Pass + CET 10+2 Qualified"
+      },
+      {
+        "postEn": "State PCS / RAS Officers (SDM, DSP, Tehsildar)",
+        "count": "2,200+",
+        "eligibilityEn": "Any Graduate (21–40 yrs)"
+      }
+    ],
+    "syllabus": [
+      {
+        "stageEn": "State CET & PCS Prelims Pattern (300 Marks · 150 Qs)",
+        "subjects": [
+          {
+            "nameEn": "History, Art, Culture & State GK",
+            "marks": "100 Marks",
+            "topicsEn": [
+              "Ancient Civilizations, Forts, Temples & Folk Arts",
+              "State Geography, Rivers, Wildlife & Minerals",
+              "Indian Constitution, Governor, Vidhan Sabha & Panchayati Raj"
+            ]
+          },
+          {
+            "nameEn": "General Hindi, English, Maths & Reasoning",
+            "marks": "120 Marks",
+            "topicsEn": [
+              "Hindi Sandhi, Samas, Upsarg-Pratyay & Muhavare",
+              "Percentage, Ratio, Profit-Loss & Mensuration",
+              "Computer Fundamentals (MS Office, Internet & Memory)"
+            ]
+          }
+        ]
+      }
+    ],
+    "featured": true,
+    "publishedAt": "2026-11-25T09:00:00.000Z"
+  },
+  {
+    "id": "66666666-6666-4666-8666-000000000004",
+    "slug": "ssc-chsl-10-plus-2-tier-1-admit-card",
+    "examId": "11111111-1111-4111-8111-000000000002",
+    "category": "admit_card",
+    "organizationEn": "Staff Selection Commission (SSC)",
+    "titleEn": "SSC CHSL (10+2) Tier-I Admit Card & Exam City Intimation Slip 2027 Out — Download Direct Link",
+    "summaryEn": "Download SSC CHSL Tier-I regional admit card, check exam city, shift timing, and exam day guidelines for 3,712 LDC, JSA & DEO vacancies.",
+    "bodyEn": "Staff Selection Commission regional portals (CR, NR, MPR, ER, SR, WR, KKR, NER, NWR) have activated the Exam City Intimation Slip and Tier-I E-Admit Card download link 4 days before each candidate's shift. Log in using your Registration Number and Date of Birth on ssc.gov.in and carry a valid Photo ID with two passport photographs.",
+    "vacancies": "3,712 Posts",
+    "eligibilityEn": "Registered SSC CHSL (10+2) 2027 Applicants",
+    "applicationFeeEn": "No Fee for Admit Card Download",
+    "ageLimitEn": "18–27 Years (As per Notification)",
+    "selectionProcessEn": "Tier-I CBT → Tier-II CBT + Typing / Skill Test",
+    "officialUrl": "https://ssc.gov.in",
+    "statusBadgeEn": "Admit Card Out",
+    "applyDeadline": "Exam Shift Active",
+    "examDateLabel": "Jun 2027 (Tier-I)",
+    "importantDates": [
+      {
+        "labelEn": "Exam City & Shift Status",
+        "dateEn": "10 Days Before Exam"
+      },
+      {
+        "labelEn": "E-Admit Card Download",
+        "dateEn": "4 Days Before Shift"
+      },
+      {
+        "labelEn": "Tier-I CBT Window",
+        "dateEn": "Jun 2027"
+      }
+    ],
+    "vacancyBreakdown": [
+      {
+        "postEn": "Lower Division Clerk (LDC) / JSA",
+        "count": "3,180",
+        "eligibilityEn": "12th Pass + Typing (35 WPM Eng / 30 Hindi)"
+      },
+      {
+        "postEn": "Data Entry Operator (DEO / Grade A)",
+        "count": "532",
+        "eligibilityEn": "12th Pass (Science/Maths for CAG)"
+      }
+    ],
+    "syllabus": [
+      {
+        "stageEn": "Tier-I Exam Pattern (60 Minutes · 100 Questions)",
+        "subjects": [
+          {
+            "nameEn": "English & Quantitative Aptitude",
+            "marks": "50 + 50 Marks",
+            "topicsEn": [
+              "Spot the Error, Fill in the Blanks, Idioms",
+              "Percentage, Ratio, Profit-Loss, Mensuration",
+              "Algebraic Identities & Trigonometry"
+            ]
+          },
+          {
+            "nameEn": "General Intelligence & Awareness",
+            "marks": "50 + 50 Marks",
+            "topicsEn": [
+              "Symbolic Operations, Paper Folding & Mirror Images",
+              "History, Culture, Geography & Economic Scene",
+              "Scientific Research & Static GK"
+            ]
+          }
+        ]
+      }
+    ],
+    "featured": false,
+    "publishedAt": "2026-11-24T09:00:00.000Z"
+  },
+  {
+    "id": "66666666-6666-4666-8666-000000000005",
+    "slug": "state-police-constable-pet-admit-card",
+    "examId": "11111111-1111-4111-8111-000000000008",
+    "category": "admit_card",
+    "organizationEn": "State Police Recruitment & Promotion Board",
+    "titleEn": "Police Constable 2027 Written Exam & PET/PST Admit Card Out — District Slip & Dress Code",
+    "summaryEn": "Download District Information & Hall Ticket for 23,000+ Police Constable and SI posts, including OMR exam instructions and PET running standards.",
+    "bodyEn": "State Police Recruitment Boards have published the Written Examination and Physical Efficiency Test (PET/PST) Admit Cards. Candidates must check their allotted exam district, reporting time, and biometric verification rules. Qualifying candidates from the written test will advance to 5 km / 1.6 km Physical Efficiency and Document Verification.",
+    "vacancies": "23,000+ Posts",
+    "eligibilityEn": "12th Pass (Constable) · Graduate (Sub-Inspector) + Physical Standards",
+    "applicationFeeEn": "Gen/OBC: ₹400–₹600 · SC/ST: Exempted / Reduced Fee",
+    "ageLimitEn": "18–25 Years (Constable) · 20–28 Years (SI)",
+    "selectionProcessEn": "Written OMR / CBT Exam → Physical Standard & Running (PET/PST) → Medical",
+    "officialUrl": "https://police.rajasthan.gov.in",
+    "statusBadgeEn": "Hall Ticket Live",
+    "applyDeadline": "Download Now",
+    "examDateLabel": "Apr–Aug 2027",
+    "importantDates": [
+      {
+        "labelEn": "Exam District Intimation",
+        "dateEn": "7 Days Prior"
+      },
+      {
+        "labelEn": "Admit Card Download",
+        "dateEn": "Available Now"
+      },
+      {
+        "labelEn": "PET / Running Schedule",
+        "dateEn": "Post Written Result"
+      }
+    ],
+    "vacancyBreakdown": [
+      {
+        "postEn": "Police Constable (GD / District / RAC)",
+        "count": "21,200",
+        "eligibilityEn": "12th Pass + Height 168cm (M) / 152cm (F)"
+      },
+      {
+        "postEn": "Police Sub-Inspector (SI)",
+        "count": "1,800+",
+        "eligibilityEn": "Graduate + PET/PST + Interview"
+      }
+    ],
+    "syllabus": [
+      {
+        "stageEn": "Police Written Exam Pattern (150 Marks)",
+        "subjects": [
+          {
+            "nameEn": "Reasoning, Logic & Basic Computer",
+            "marks": "60 Marks",
+            "topicsEn": [
+              "Series, Coding-Decoding, Direction Sense",
+              "Syllogism, Blood Relations, Venn Diagram",
+              "Computer Hardware, MS Office & Internet"
+            ]
+          },
+          {
+            "nameEn": "General Awareness, Science & State GK",
+            "marks": "90 Marks",
+            "topicsEn": [
+              "Indian Constitution, Polity & Current Affairs",
+              "General Science & Environmental Studies",
+              "Women & Child Rights Laws & State History"
+            ]
+          }
+        ]
+      }
+    ],
+    "featured": false,
+    "publishedAt": "2026-11-23T09:00:00.000Z"
+  },
+  {
+    "id": "66666666-6666-4666-8666-000000000006",
+    "slug": "ibps-po-sbi-po-prelims-result-scorecard",
+    "examId": "11111111-1111-4111-8111-000000000004",
+    "category": "result",
+    "organizationEn": "Institute of Banking Personnel Selection (IBPS)",
+    "titleEn": "IBPS PO & SBI PO Prelims Result 2027 Out — Check Scorecard, Category Cut-off & Mains Dates",
+    "summaryEn": "IBPS & SBI Probationary Officer Prelims qualifying status and normalized scorecard link with expected category-wise cut-off and Mains 225-mark syllabus.",
+    "bodyEn": "The Institute of Banking Personnel Selection (IBPS) and State Bank of India have declared the Preliminary Examination Result for Probationary Officers (CRP PO/MT). Candidates who clear both sectional and overall cut-offs are shortlisted for the Mains Examination (Objective + Descriptive Letter/Essay). Download your scorecard using Registration No. and Password/DOB.",
+    "vacancies": "6,055 Posts",
+    "eligibilityEn": "Graduate in any discipline; Age 20–30 years",
+    "applicationFeeEn": "Gen / OBC / EWS: ₹850 · SC / ST / PwBD: ₹175",
+    "ageLimitEn": "20–30 Years (IBPS) · 21–30 Years (SBI)",
+    "selectionProcessEn": "Prelims Exam (Result Out) → Mains + Descriptive → Interview",
+    "officialUrl": "https://www.ibps.in",
+    "statusBadgeEn": "Result Declared",
+    "applyDeadline": "Mains Next",
+    "examDateLabel": "Mains: Jun 2027",
+    "importantDates": [
+      {
+        "labelEn": "Prelims Result Declared",
+        "dateEn": "Available Now"
+      },
+      {
+        "labelEn": "Scorecard & Cut-off Release",
+        "dateEn": "Within 7 Days"
+      },
+      {
+        "labelEn": "Mains Exam Date",
+        "dateEn": "Jun 2027"
+      }
+    ],
+    "vacancyBreakdown": [
+      {
+        "postEn": "IBPS Probationary Officer (11 Public Banks)",
+        "count": "4,455",
+        "eligibilityEn": "Any Graduate (20–30 yrs)"
+      },
+      {
+        "postEn": "SBI Probationary Officer (PO)",
+        "count": "1,600",
+        "eligibilityEn": "Any Graduate (21–30 yrs)"
+      }
+    ],
+    "syllabus": [
+      {
+        "stageEn": "Mains & Interview Preparation Topics (225 Marks)",
+        "subjects": [
+          {
+            "nameEn": "Reasoning & Computer Aptitude",
+            "marks": "60 Marks",
+            "topicsEn": [
+              "Floor, Box & Circular Seating Puzzles",
+              "Input-Output & Coded Inequalities",
+              "Critical Reasoning & Course of Action",
+              "Computer Networking & DBMS Basics"
+            ]
+          },
+          {
+            "nameEn": "Data Analysis & Interpretation",
+            "marks": "60 Marks",
+            "topicsEn": [
+              "Caselet, Radar & Funnel DI",
+              "Probability & Permutation-Combination",
+              "Quadratic Equations & Quantity Comparison"
+            ]
+          },
+          {
+            "nameEn": "General, Economy & Banking Awareness",
+            "marks": "40 Marks",
+            "topicsEn": [
+              "RBI Monetary Policy, Repo/CRR/SLR",
+              "Union Budget, Economic Survey & Schemes",
+              "SEBI, NABARD, Basel Norms & NPAs",
+              "Last 6 Months Financial Current Affairs"
+            ]
+          }
+        ]
+      }
+    ],
+    "featured": true,
+    "publishedAt": "2026-11-22T09:00:00.000Z"
+  },
+  {
+    "id": "66666666-6666-4666-8666-000000000007",
+    "slug": "ssc-gd-constable-answer-key-objection",
+    "examId": "11111111-1111-4111-8111-000000000001",
+    "category": "answer_key",
+    "organizationEn": "Staff Selection Commission (SSC)",
+    "titleEn": "SSC GD & Selection Post Provisional Answer Key 2027 Out — Check Response Sheet & Raise Objection",
+    "summaryEn": "Download official shift-wise response sheet, calculate raw score with negative marking, and submit online question objections before the closing window.",
+    "bodyEn": "SSC has uploaded the provisional Answer Keys along with Candidates' Response Sheets for the recently concluded Computer-Based Examination. Aspirants can match their marked options against official correct answers and challenge any doubtful question online by paying ₹100 per question challenge within the stipulated window.",
+    "vacancies": "39,481 Posts",
+    "eligibilityEn": "10th / 12th / Graduate Exam Appeared Candidates",
+    "applicationFeeEn": "Objection Fee: ₹100 per Question Challenge",
+    "ageLimitEn": "18–23 Years (GD) · 18–30 Years (Selection Post)",
+    "selectionProcessEn": "CBT Exam → Answer Key Challenge → Final Result & PET/PST",
+    "officialUrl": "https://ssc.gov.in",
+    "statusBadgeEn": "Answer Key Out",
+    "applyDeadline": "Objection Window Open",
+    "examDateLabel": "Final Key Soon",
+    "importantDates": [
+      {
+        "labelEn": "Provisional Answer Key Release",
+        "dateEn": "Released Today"
+      },
+      {
+        "labelEn": "Objection Submission Deadline",
+        "dateEn": "5 Days Window"
+      },
+      {
+        "labelEn": "Final Result & Normalized Marks",
+        "dateEn": "Next Month"
+      }
+    ],
+    "vacancyBreakdown": [
+      {
+        "postEn": "BSF, CISF, CRPF, SSB, ITBP, AR & SSF",
+        "count": "39,481",
+        "eligibilityEn": "10th Pass + CBT Qualified + PET"
+      }
+    ],
+    "syllabus": [
+      {
+        "stageEn": "Score Calculation & Normalization Guide",
+        "subjects": [
+          {
+            "nameEn": "Marking Scheme & Cut-off Formula",
+            "marks": "160 Marks (80 Qs)",
+            "topicsEn": [
+              "+2 Marks per Correct Answer",
+              "-0.25 Marks Negative Marking per Wrong Answer",
+              "Equipercentile Shift Normalization Applied"
+            ]
+          }
+        ]
+      }
+    ],
+    "featured": false,
+    "publishedAt": "2026-11-21T09:00:00.000Z"
+  },
+  {
+    "id": "66666666-6666-4666-8666-000000000008",
+    "slug": "upsc-cse-2027-prelims-mains-syllabus",
+    "examId": "11111111-1111-4111-8111-000000000003",
+    "category": "syllabus",
+    "organizationEn": "Union Public Service Commission (UPSC)",
+    "titleEn": "UPSC Civil Services (IAS / IPS / IFS) 2027: Exam Calendar, 1,056 Vacancies & Complete Prelims-Mains Syllabus",
+    "summaryEn": "Stay ahead of the UPSC CSE 2027 cycle with Prelims GS-I & CSAT syllabus, Mains 9-paper structure, eligibility rules, fee details, and preparation timeline.",
+    "bodyEn": "The Union Public Service Commission conducts the Civil Services Examination annually across three stages: Preliminary (Objective), Mains (Written Descriptive), and Personality Test (Interview). Prelims consists of General Studies Paper-I (merit for Mains cutoff) and CSAT Paper-II (33% qualifying). Aspirants should build strong NCERT fundamentals alongside daily current affairs and answer writing.",
+    "vacancies": "1,056 Posts",
+    "eligibilityEn": "Graduate from recognized University; Age 21–32 years",
+    "applicationFeeEn": "Gen / OBC / EWS (Male): ₹100 · Female / SC / ST / PwBD: ₹0 (Free)",
+    "ageLimitEn": "21–32 Years (Gen) · 35 Yrs (OBC) · 37 Yrs (SC/ST)",
+    "selectionProcessEn": "Prelims (GS-I + CSAT) → Mains (9 Descriptive Papers) → Personality Interview",
+    "officialUrl": "https://upsc.gov.in",
+    "statusBadgeEn": "Official Syllabus",
+    "applyDeadline": "05 Mar 2027",
+    "examDateLabel": "23 May 2027 (Prelims)",
+    "importantDates": [
+      {
+        "labelEn": "Official Notification Release",
+        "dateEn": "12 Feb 2027"
+      },
+      {
+        "labelEn": "Online Form Deadline",
+        "dateEn": "05 Mar 2027"
+      },
+      {
+        "labelEn": "Civil Services Prelims Exam",
+        "dateEn": "23 May 2027"
+      },
+      {
+        "labelEn": "Civil Services Mains Exam",
+        "dateEn": "Sep 2027"
+      }
+    ],
+    "vacancyBreakdown": [
+      {
+        "postEn": "Indian Administrative Service (IAS)",
+        "count": "180",
+        "eligibilityEn": "Graduate, Age 21–32"
+      },
+      {
+        "postEn": "Indian Police Service (IPS)",
+        "count": "200",
+        "eligibilityEn": "Graduate + Physical Standards"
+      },
+      {
+        "postEn": "Indian Foreign & Revenue Services (IFS / IRS)",
+        "count": "676",
+        "eligibilityEn": "Graduate, 6 Attempts (Gen)"
+      }
+    ],
+    "syllabus": [
+      {
+        "stageEn": "Prelims Stage (GS Paper-I & CSAT Paper-II · 400 Marks)",
+        "subjects": [
+          {
+            "nameEn": "General Studies Paper-I",
+            "marks": "200 Marks (100 Qs)",
+            "topicsEn": [
+              "Current Events of National & International Importance",
+              "History of India & Indian National Movement",
+              "Indian & World Geography",
+              "Indian Polity, Constitution & Panchayati Raj",
+              "Economic & Social Development, Ecology & Science"
+            ]
+          },
+          {
+            "nameEn": "CSAT Paper-II (33% Qualifying)",
+            "marks": "200 Marks (80 Qs)",
+            "topicsEn": [
+              "Comprehension & Interpersonal Skills",
+              "Logical Reasoning & Analytical Ability",
+              "Basic Numeracy & Data Interpretation (Class X level)"
+            ]
+          }
+        ]
+      }
+    ],
+    "featured": true,
+    "publishedAt": "2026-11-20T09:00:00.000Z"
+  }
+]

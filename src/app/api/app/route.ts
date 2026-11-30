@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { users, exams, subjects, topics, questions, attempts, bookmarks, examPosts, newsletterSubscribers } from "@/db/schema";
-import { eq, and, inArray } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import { ensureSeed, slugify } from "@/lib/seed";
 import { getUser, createSession, clearSession, hashPassword, verifyPassword, createPasswordReset, resetPassword } from "@/lib/auth";
-import { getWorkspaceData, safeUser, safeQuestion } from "@/lib/workspace";
-import { buildUpiIntentUrl, generateUpiQrDataUrl, savePaymentSettings, validateCustomQrInput, validateUpiVpa } from "@/lib/youpi";
+import { getWorkspaceData, safeUser, safeQuestion, type QuestionLike } from "@/lib/workspace";
+import { savePaymentSettings, validateCustomQrInput, validateUpiVpa } from "@/lib/youpi";
+import { getStaticAllQuestions, getStaticCatalog, getStaticDailyCa } from "@/lib/static-data";
 
 export const dynamic = "force-dynamic";
 const error = (message: string, status = 400) => NextResponse.json({ error: message }, { status });
@@ -31,6 +32,14 @@ export async function GET() {
     console.error(e);
     return error("Unable to load workspace", 500);
   }
+}
+
+async function getCombinedQuestions(): Promise<QuestionLike[]> {
+  const [staticAll, dbAll] = await Promise.all([
+    getStaticAllQuestions(),
+    db.select().from(questions).where(eq(questions.active, true)),
+  ]);
+  return [...staticAll, ...dbAll];
 }
 
 export async function POST(request: NextRequest) {
@@ -132,9 +141,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "startDailyCA") {
-      const all = await db.select().from(questions).where(eq(questions.active, true));
-      const caPool = all.filter(q => q.source === "Daily Current Affairs" || q.tags?.includes("daily-ca"));
-      const picked = (caPool.length ? caPool : all).slice(0, 20);
+      const picked = (await getStaticDailyCa()).slice(0, 20);
       if (!picked.length) return error("Daily Current Affairs quiz is currently unavailable.");
       const [attempt] = await db.insert(attempts).values({
         userId: user.id,
@@ -150,7 +157,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "startWeeklyMock") {
-      const all = await db.select().from(questions).where(eq(questions.active, true));
+      const all = await getCombinedQuestions();
       const picked = [...all].sort(() => Math.random() - 0.5).slice(0, 25);
       if (!picked.length) return error("Weekly mock questions are unavailable.");
       const [attempt] = await db.insert(attempts).values({
@@ -167,7 +174,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "startWrongQuestions") {
-      const all = await db.select().from(questions).where(eq(questions.active, true));
+      const all = await getCombinedQuestions();
       const requestedIds = Array.isArray(body.questionIds) ? body.questionIds.map(String) : [];
       let picked = requestedIds.length ? all.filter(q => requestedIds.includes(q.id)) : [];
       if (!picked.length) {
@@ -194,11 +201,15 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "start") {
-      const all = await db.select().from(questions).where(eq(questions.active, true));
-      const previous = await db.select().from(attempts).where(eq(attempts.userId, user.id));
-      const saved = await db.select().from(bookmarks).where(eq(bookmarks.userId, user.id));
+      const [all, staticCatalog, dbExams, previous, saved] = await Promise.all([
+        getCombinedQuestions(),
+        getStaticCatalog(),
+        db.select().from(exams),
+        db.select().from(attempts).where(eq(attempts.userId, user.id)),
+        db.select().from(bookmarks).where(eq(bookmarks.userId, user.id)),
+      ]);
       const attemptedIds = new Set(previous.flatMap(a => a.questionIds));
-      const wrongIds = new Set(previous.flatMap(a => Object.entries(a.responses).filter(([id, r]) => { const q = all.find(q => q.id === id); return q && r.selected.length && JSON.stringify([...r.selected].sort()) !== JSON.stringify([...q.correctAnswers].sort()); }).map(([id]) => id)));
+      const wrongIds = new Set(previous.flatMap(a => Object.entries(a.responses).filter(([id, r]) => { const q = all.find(item => item.id === id); return q && r.selected.length && JSON.stringify([...r.selected].sort()) !== JSON.stringify([...q.correctAnswers].sort()); }).map(([id]) => id)));
       const subjectIds = Array.isArray(body.subjectIds) ? body.subjectIds : [];
       const topicIds = Array.isArray(body.topicIds) ? body.topicIds : [];
       let available = all.filter(q =>
@@ -222,7 +233,8 @@ export async function POST(request: NextRequest) {
       else if (body.order !== "sequential") available = available.sort(() => Math.random() - 0.5);
       const picked = available.slice(0, requestedCount);
       if (!picked.length) return error("No questions match these filters. Try broadening your selection.");
-      const exam = (await db.select().from(exams).where(eq(exams.id, String(body.examId ?? picked[0].examId))).limit(1))[0];
+      const allExams = [...staticCatalog.exams, ...dbExams];
+      const exam = allExams.find((e) => e.id === String(body.examId ?? picked[0].examId));
       const duration = Math.min(180, Math.max(0, Number(body.duration) || 0));
       const negativeMarking = body.negativeMarking !== false;
       const [attempt] = await db.insert(attempts).values({ userId: user.id, examId: exam?.id, title: String(body.customTitle || `${exam?.name ?? "Custom"} ${body.mode === "mock" ? "Full Mock Test" : "Practice"}`), mode: body.mode === "mock" ? "mock" : body.mode === "speed" ? "speed" : "practice", questionIds: picked.map(q => q.id), duration, negativeMarking, maxScore: picked.reduce((n, q) => n + q.marks, 0) }).returning();
@@ -233,7 +245,9 @@ export async function POST(request: NextRequest) {
       const [attempt] = await db.select().from(attempts).where(and(eq(attempts.id, String(body.attemptId)), eq(attempts.userId, user.id))).limit(1);
       if (!attempt) return error("Test not found.", 404);
       if (attempt.status === "completed") return error("This test has already been submitted.");
-      const selectedQuestions = await db.select().from(questions).where(inArray(questions.id, attempt.questionIds));
+      const combined = await getCombinedQuestions();
+      const qMap = new Map(combined.map((q) => [q.id, q]));
+      const selectedQuestions = attempt.questionIds.map((id) => qMap.get(id)).filter((q): q is QuestionLike => Boolean(q));
       const incoming = typeof body.responses === "object" && body.responses !== null ? body.responses as Record<string, { selected?: number[]; review?: boolean; time?: number }> : {};
       const responses: Record<string, { selected: number[]; review: boolean; time: number }> = {};
       const useNegativeMarking = typeof body.negativeMarking === "boolean" ? body.negativeMarking : attempt.negativeMarking;
@@ -361,20 +375,21 @@ export async function POST(request: NextRequest) {
           payeeName,
           customQrDataUrl: qrValidation.value,
         });
-        const previewQrDataUrl = saved.customQrDataUrl || (await generateUpiQrDataUrl(buildUpiIntentUrl({
-          orderCode: "PREVIEW",
-          amountInr: 299,
-          note: "AllIndiamocktest Membership",
-          vpa: saved.upiVpa,
-          payeeName: saved.payeeName,
-        })));
-        return NextResponse.json({ ok: true, upiSettings: { ...saved, previewQrDataUrl } });
+        return NextResponse.json({
+          ok: true,
+          upiSettings: { ...saved, previewQrDataUrl: saved.customQrDataUrl || "" },
+        });
       }
     }
 
     return error("Unknown action.");
   } catch (e) {
     console.error(e);
+    const causeText = e instanceof Error && e.cause ? String((e.cause as Error).message ?? e.cause) : "";
+    const msgText = e instanceof Error ? e.message : "";
+    if (`${msgText} ${causeText}`.toLowerCase().includes("endpoint has been disabled")) {
+      return error("Database endpoint is disabled in Neon. Please enable the Neon endpoint and retry.", 503);
+    }
     return error("Something went wrong. Please check your input and try again.", 500);
   }
 }
