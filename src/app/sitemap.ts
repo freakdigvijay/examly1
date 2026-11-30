@@ -3,7 +3,8 @@ import { getStaticCatalog, getStaticUpdates, slugify } from "@/lib/static-data";
 
 export const dynamic = "force-dynamic";
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://allindiamocktest.com";
+const rawSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+const siteUrl = rawSiteUrl && /^https?:\/\//i.test(rawSiteUrl) ? rawSiteUrl.replace(/\/+$/, "") : "https://allindiamocktest.com";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const [{ exams: allExams }, allPosts] = await Promise.all([

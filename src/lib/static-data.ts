@@ -1,4 +1,4 @@
-import fs from "node:fs/promises";
+import fs from "node:fs";
 import path from "node:path";
 import type { ExamDateItem, VacancyRow, SyllabusSection } from "@/db/schema";
 
@@ -132,14 +132,19 @@ type RawPostHiMap = Record<
 >;
 
 const dataDir = path.join(process.cwd(), "public", "data");
-const cache = new Map<string, Promise<unknown>>();
+const cache = new Map<string, unknown>();
 
-function readJson<T>(filename: string): Promise<T> {
-  const existing = cache.get(filename);
-  if (existing) return existing as Promise<T>;
-  const promise = fs.readFile(path.join(dataDir, filename), "utf8").then((raw) => JSON.parse(raw) as T);
-  cache.set(filename, promise);
-  return promise;
+function readJson<T>(filename: string, fallback: T): T {
+  if (cache.has(filename)) return cache.get(filename) as T;
+  try {
+    const raw = fs.readFileSync(path.join(dataDir, filename), "utf8");
+    const parsed = JSON.parse(raw) as T;
+    cache.set(filename, parsed);
+    return parsed;
+  } catch (err) {
+    console.warn(`[static-data] Failed reading ${filename}:`, err instanceof Error ? err.message : err);
+    return fallback;
+  }
 }
 
 export function slugify(value: string): string {
@@ -155,7 +160,7 @@ export function slugify(value: string): string {
 }
 
 export async function getStaticCatalog(): Promise<RawExamsEn> {
-  return readJson<RawExamsEn>("exams-en.json");
+  return readJson<RawExamsEn>("exams-en.json", { exams: [], subjects: [], topics: [] });
 }
 
 function mergeQuestions(enList: RawQuestionEn[], hiMap: RawQuestionHiMap): StaticQuestion[] {
@@ -171,18 +176,14 @@ function mergeQuestions(enList: RawQuestionEn[], hiMap: RawQuestionHiMap): Stati
 }
 
 export async function getStaticQuestions(): Promise<StaticQuestion[]> {
-  const [enList, hiMap] = await Promise.all([
-    readJson<RawQuestionEn[]>("questions-en.json"),
-    readJson<RawQuestionHiMap>("questions-hi.json"),
-  ]);
+  const enList = readJson<RawQuestionEn[]>("questions-en.json", []);
+  const hiMap = readJson<RawQuestionHiMap>("questions-hi.json", {});
   return mergeQuestions(enList, hiMap);
 }
 
 export async function getStaticDailyCa(): Promise<StaticQuestion[]> {
-  const [enList, hiMap] = await Promise.all([
-    readJson<RawQuestionEn[]>("daily-ca-en.json"),
-    readJson<RawQuestionHiMap>("daily-ca-hi.json"),
-  ]);
+  const enList = readJson<RawQuestionEn[]>("daily-ca-en.json", []);
+  const hiMap = readJson<RawQuestionHiMap>("daily-ca-hi.json", {});
   return mergeQuestions(enList, hiMap);
 }
 
@@ -192,10 +193,8 @@ export async function getStaticAllQuestions(): Promise<StaticQuestion[]> {
 }
 
 export async function getStaticUpdates(): Promise<StaticExamPost[]> {
-  const [enList, hiMap] = await Promise.all([
-    readJson<RawPostEn[]>("updates-en.json"),
-    readJson<RawPostHiMap>("updates-hi.json"),
-  ]);
+  const enList = readJson<RawPostEn[]>("updates-en.json", []);
+  const hiMap = readJson<RawPostHiMap>("updates-hi.json", {});
   return enList.map((p) => {
     const hi = hiMap[p.id];
     return {

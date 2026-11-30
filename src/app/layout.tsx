@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://allindiamocktest.com";
+const rawSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+const siteUrl = rawSiteUrl && /^https?:\/\//i.test(rawSiteUrl) ? rawSiteUrl.replace(/\/+$/, "") : "https://allindiamocktest.com";
 const title = "AllIndiamocktest — Bilingual Mock Tests & Latest Job Updates";
 const description = "Prepare smarter for SSC CGL, CHSL, UPSC, IBPS PO, RRB NTPC, Rajasthan CET & State PSC exams with bilingual Hindi-English mock tests, Latest Job Updates, Admit Cards, Results & Ad-Free UPI membership.";
 

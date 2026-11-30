@@ -16,6 +16,60 @@ export type User = {
   isAdFree?: boolean;
 };
 
+export type CategoryItem = {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  active: boolean;
+  deleted?: boolean;
+};
+
+export const DEFAULT_EXAM_CATEGORIES: CategoryItem[] = [
+  { id: "55555555-5555-4555-8555-000000000001", name: "SSC Exams", slug: "ssc-exams", description: "Staff Selection Commission CGL, CHSL, MTS & GD", active: true },
+  { id: "55555555-5555-4555-8555-000000000002", name: "Banking Exams", slug: "banking-exams", description: "IBPS PO, SBI Clerk, RRB Officer & RBI", active: true },
+  { id: "55555555-5555-4555-8555-000000000003", name: "Civil Services", slug: "civil-services", description: "UPSC CSE & State Administrative Prelims/Mains", active: true },
+  { id: "55555555-5555-4555-8555-000000000004", name: "Railway Exams", slug: "railway-exams", description: "RRB NTPC, Group D, ALP & Technician", active: true },
+  { id: "55555555-5555-4555-8555-000000000005", name: "Defence Exams", slug: "defence-exams", description: "NDA, CDS, AFCAT & Agniveer", active: true },
+  { id: "55555555-5555-4555-8555-000000000006", name: "Teaching Exams", slug: "teaching-exams", description: "CTET, UPTET, KVS & DSSSB", active: true },
+  { id: "55555555-5555-4555-8555-000000000007", name: "Other Exams", slug: "other-exams", description: "Police, State PSC & other competitive exams", active: true },
+];
+
+export function mergeCategoryLists(
+  dbCategories: CategoryItem[] = [],
+  examCategoriesFromExams: string[] = []
+): CategoryItem[] {
+  const byId = new Map<string, CategoryItem>();
+  for (const cat of DEFAULT_EXAM_CATEGORIES) {
+    byId.set(cat.id, cat);
+  }
+  for (const rawName of examCategoriesFromExams) {
+    const trimmed = rawName.trim();
+    if (!trimmed) continue;
+    const exists = Array.from(byId.values()).some((c) => c.name.toLowerCase() === trimmed.toLowerCase());
+    if (!exists) {
+      const slug = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "category";
+      byId.set(`dynamic:${slug}`, {
+        id: `dynamic:${slug}`,
+        name: trimmed,
+        slug,
+        description: null,
+        active: true,
+      });
+    }
+  }
+  for (const dbCat of dbCategories) {
+    const existingBySlugOrId = Array.from(byId.values()).find(
+      (c) => c.id === dbCat.id || c.slug === dbCat.slug || c.name.toLowerCase() === dbCat.name.toLowerCase()
+    );
+    if (existingBySlugOrId && existingBySlugOrId.id !== dbCat.id) {
+      byId.delete(existingBySlugOrId.id);
+    }
+    byId.set(dbCat.id, dbCat);
+  }
+  return Array.from(byId.values()).filter((c) => !c.deleted);
+}
+
 export type Exam = {
   id: string;
   name: string;
@@ -25,10 +79,11 @@ export type Exam = {
   icon: string;
   color: string;
   active: boolean;
+  deleted?: boolean;
 };
 
-export type Subject = { id: string; examId: string; name: string };
-export type Topic = { id: string; subjectId: string; name: string };
+export type Subject = { id: string; examId: string; name: string; deleted?: boolean };
+export type Topic = { id: string; subjectId: string; name: string; deleted?: boolean };
 
 export type Question = {
   id: string;
@@ -48,6 +103,8 @@ export type Question = {
   correctAnswers?: number[];
   explanation?: string;
   explanationHi?: string | null;
+  active?: boolean;
+  deleted?: boolean;
 };
 
 export type Response = { selected: number[]; review: boolean; time: number };
@@ -164,6 +221,7 @@ export type WorkspaceData = {
   isAdFree?: boolean;
   user: User | null;
   previewUser: User | null;
+  categories?: CategoryItem[];
   exams: Exam[];
   subjects: Subject[];
   topics: Topic[];

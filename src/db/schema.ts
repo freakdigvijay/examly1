@@ -18,18 +18,27 @@ export const passwordResets = pgTable("password_resets", {
   tokenHash: text("token_hash").notNull().unique(), expiresAt: timestamp("expires_at").notNull(), usedAt: timestamp("used_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+export const examCategories = pgTable("exam_categories", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull().unique(),
+  slug: text("slug"),
+  description: text("description"),
+  active: boolean("active").notNull().default(true),
+  deleted: boolean("deleted").notNull().default(false),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
 export const exams = pgTable("exams", {
   id: uuid("id").primaryKey().defaultRandom(), name: text("name").notNull().unique(), slug: text("slug"), category: text("category").notNull(),
   description: text("description"), icon: text("icon").notNull().default("book"), color: text("color").notNull().default("blue"),
-  active: boolean("active").notNull().default(true), createdAt: timestamp("created_at").notNull().defaultNow(),
+  active: boolean("active").notNull().default(true), deleted: boolean("deleted").notNull().default(false), createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 export const subjects = pgTable("subjects", {
-  id: uuid("id").primaryKey().defaultRandom(), examId: uuid("exam_id").notNull().references(() => exams.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
+  id: uuid("id").primaryKey().defaultRandom(), examId: uuid("exam_id").notNull(),
+  name: text("name").notNull(), deleted: boolean("deleted").notNull().default(false),
 });
 export const topics = pgTable("topics", {
-  id: uuid("id").primaryKey().defaultRandom(), subjectId: uuid("subject_id").notNull().references(() => subjects.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
+  id: uuid("id").primaryKey().defaultRandom(), subjectId: uuid("subject_id").notNull(),
+  name: text("name").notNull(), deleted: boolean("deleted").notNull().default(false),
 });
 export const questions = pgTable("questions", {
   id: uuid("id").primaryKey().defaultRandom(), examId: uuid("exam_id").notNull(),
@@ -41,7 +50,7 @@ export const questions = pgTable("questions", {
   explanation: text("explanation").notNull(), explanationHi: text("explanation_hi"), solutionImage: text("solution_image"), difficulty: text("difficulty").notNull().default("Medium"),
   marks: integer("marks").notNull().default(1), negativeMarks: integer("negative_marks").notNull().default(0),
   language: text("language").notNull().default("English"), source: text("source"), year: integer("year"),
-  tags: jsonb("tags").$type<string[]>().notNull().default([]), active: boolean("active").notNull().default(true),
+  tags: jsonb("tags").$type<string[]>().notNull().default([]), active: boolean("active").notNull().default(true), deleted: boolean("deleted").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(), updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 export const attempts = pgTable("attempts", {

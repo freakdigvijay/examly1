@@ -82,7 +82,7 @@ import type {
   WorkspaceData,
   YoupiCheckoutSession,
 } from "./types";
-import { fmtDate, mins } from "./types";
+import { fmtDate, mergeCategoryLists, mins } from "./types";
 import type { AdminFormState, PostFormState } from "./views/AdminView";
 
 const AnalyticsView = dynamic(() => import("./views/AnalyticsView"), {
@@ -583,28 +583,39 @@ export default function ExamlyApp({
     const map = new Map<string, Exam>();
     for (const e of staticCatalogEn?.exams ?? []) map.set(e.id, e);
     for (const e of data?.exams ?? []) map.set(e.id, e);
-    return Array.from(map.values());
+    return Array.from(map.values()).filter((e) => !e.deleted);
   }, [staticCatalogEn, data?.exams]);
 
   const mergedSubjects = useMemo(() => {
+    const validExamIds = new Set(mergedExams.map((e) => e.id));
     const map = new Map<string, Subject>();
     for (const s of staticCatalogEn?.subjects ?? []) map.set(s.id, s);
     for (const s of data?.subjects ?? []) map.set(s.id, s);
-    return Array.from(map.values()).map((s) => {
-      const hiName = lang === "hi" ? hiExamsDict?.subjects?.[s.id] : undefined;
-      return hiName ? { ...s, name: hiName } : s;
-    });
-  }, [staticCatalogEn, data?.subjects, lang, hiExamsDict]);
+    return Array.from(map.values())
+      .filter((s) => !s.deleted && (!validExamIds.size || validExamIds.has(s.examId)))
+      .map((s) => {
+        const hiName = lang === "hi" ? hiExamsDict?.subjects?.[s.id] : undefined;
+        return hiName ? { ...s, name: hiName } : s;
+      });
+  }, [staticCatalogEn, data?.subjects, mergedExams, lang, hiExamsDict]);
 
   const mergedTopics = useMemo(() => {
+    const validSubjectIds = new Set(mergedSubjects.map((s) => s.id));
     const map = new Map<string, Topic>();
     for (const tp of staticCatalogEn?.topics ?? []) map.set(tp.id, tp);
     for (const tp of data?.topics ?? []) map.set(tp.id, tp);
-    return Array.from(map.values()).map((tp) => {
-      const hiName = lang === "hi" ? hiExamsDict?.topics?.[tp.id] : undefined;
-      return hiName ? { ...tp, name: hiName } : tp;
-    });
-  }, [staticCatalogEn, data?.topics, lang, hiExamsDict]);
+    return Array.from(map.values())
+      .filter((tp) => !tp.deleted && (!validSubjectIds.size || validSubjectIds.has(tp.subjectId)))
+      .map((tp) => {
+        const hiName = lang === "hi" ? hiExamsDict?.topics?.[tp.id] : undefined;
+        return hiName ? { ...tp, name: hiName } : tp;
+      });
+  }, [staticCatalogEn, data?.topics, mergedSubjects, lang, hiExamsDict]);
+
+  const mergedCategories = useMemo(
+    () => mergeCategoryLists(data?.categories ?? [], mergedExams.map((e) => e.category)),
+    [data?.categories, mergedExams]
+  );
 
   const mergedPosts = useMemo(() => {
     const map = new Map<string, ExamPost>();
@@ -1117,7 +1128,11 @@ export default function ExamlyApp({
     return () => window.removeEventListener("keydown", keydown);
   }, [activeAttempt, confirmSubmit, questionIndex, hydratedTestQuestions]);
 
-  const allExams = mergedExams.filter((e) => e.active);
+  const inactiveCategoryNames = useMemo(
+    () => new Set(mergedCategories.filter((c) => !c.active).map((c) => c.name.toLowerCase())),
+    [mergedCategories]
+  );
+  const allExams = mergedExams.filter((e) => e.active && !inactiveCategoryNames.has(e.category.toLowerCase()));
   const matchedExamDetail = initialExamSlug ? allExams.find((e) => e.slug === initialExamSlug) : undefined;
   const selectedExamSubjects = mergedSubjects.filter((s) => s.examId === config.examId);
   const selectedTopics = mergedTopics.filter((tp) =>
@@ -2330,7 +2345,7 @@ export default function ExamlyApp({
           {page === "Admin" && data.user?.role === "admin" && (
             <AdminView
               t={t}
-              data={{ ...data, exams: mergedExams, subjects: mergedSubjects, topics: mergedTopics }}
+              data={{ ...data, categories: mergedCategories, exams: mergedExams, subjects: mergedSubjects, topics: mergedTopics }}
               allPosts={mergedPosts}
               adminTab={adminTab}
               setAdminTab={setAdminTab}

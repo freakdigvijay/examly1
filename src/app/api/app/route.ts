@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { users, exams, subjects, topics, questions, attempts, bookmarks, examPosts, newsletterSubscribers } from "@/db/schema";
+import { users, examCategories, exams, subjects, topics, questions, attempts, bookmarks, examPosts, newsletterSubscribers } from "@/db/schema";
 import { eq, and } from "drizzle-orm";
 import { ensureSeed, slugify } from "@/lib/seed";
 import { getUser, createSession, clearSession, hashPassword, verifyPassword, createPasswordReset, resetPassword } from "@/lib/auth";
 import { getWorkspaceData, safeUser, safeQuestion, type QuestionLike } from "@/lib/workspace";
 import { savePaymentSettings, validateCustomQrInput, validateUpiVpa } from "@/lib/youpi";
 import { getStaticAllQuestions, getStaticCatalog, getStaticDailyCa } from "@/lib/static-data";
+import { DEFAULT_EXAM_CATEGORIES } from "@/components/types";
 
 export const dynamic = "force-dynamic";
 const error = (message: string, status = 400) => NextResponse.json({ error: message }, { status });
@@ -34,12 +35,50 @@ export async function GET() {
   }
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 async function getCombinedQuestions(): Promise<QuestionLike[]> {
   const [staticAll, dbAll] = await Promise.all([
     getStaticAllQuestions(),
-    db.select().from(questions).where(eq(questions.active, true)),
+    db.select().from(questions),
   ]);
-  return [...staticAll, ...dbAll];
+  const overlay = new Map<string, QuestionLike>();
+  for (const q of staticAll) overlay.set(q.id, q);
+  for (const q of dbAll) overlay.set(q.id, q);
+  return Array.from(overlay.values()).filter((q) => q.active !== false && !q.deleted);
+}
+
+async function getMergedCatalog() {
+  const [staticCatalog, dbCategories, dbExams, dbSubjects, dbTopics] = await Promise.all([
+    getStaticCatalog(),
+    db.select().from(examCategories),
+    db.select().from(exams),
+    db.select().from(subjects),
+    db.select().from(topics),
+  ]);
+  const examMap = new Map(staticCatalog.exams.map((e) => [e.id, { ...e, deleted: false }]));
+  for (const e of dbExams) {
+    examMap.set(e.id, {
+      ...e,
+      slug: e.slug || slugify(e.name),
+      createdAt: e.createdAt ? new Date(e.createdAt).toISOString() : new Date().toISOString(),
+    });
+  }
+  const subjectMap = new Map(staticCatalog.subjects.map((s) => [s.id, { ...s, deleted: false }]));
+  for (const s of dbSubjects) subjectMap.set(s.id, s);
+  const topicMap = new Map(staticCatalog.topics.map((tp) => [tp.id, { ...tp, deleted: false }]));
+  for (const tp of dbTopics) topicMap.set(tp.id, tp);
+
+  return {
+    staticCatalog,
+    dbCategories,
+    dbExams,
+    dbSubjects,
+    dbTopics,
+    mergedExams: Array.from(examMap.values()).filter((e) => !e.deleted),
+    mergedSubjects: Array.from(subjectMap.values()).filter((s) => !s.deleted),
+    mergedTopics: Array.from(topicMap.values()).filter((tp) => !tp.deleted),
+  };
 }
 
 export async function POST(request: NextRequest) {
@@ -233,7 +272,9 @@ export async function POST(request: NextRequest) {
       else if (body.order !== "sequential") available = available.sort(() => Math.random() - 0.5);
       const picked = available.slice(0, requestedCount);
       if (!picked.length) return error("No questions match these filters. Try broadening your selection.");
-      const allExams = [...staticCatalog.exams, ...dbExams];
+      const examOverlay = new Map(staticCatalog.exams.map((e) => [e.id, { ...e, deleted: false }]));
+      for (const e of dbExams) examOverlay.set(e.id, { ...e, slug: e.slug || slugify(e.name), createdAt: e.createdAt ? new Date(e.createdAt).toISOString() : new Date().toISOString() });
+      const allExams = Array.from(examOverlay.values()).filter((e) => !e.deleted);
       const exam = allExams.find((e) => e.id === String(body.examId ?? picked[0].examId));
       const duration = Math.min(180, Math.max(0, Number(body.duration) || 0));
       const negativeMarking = body.negativeMarking !== false;
@@ -279,46 +320,539 @@ export async function POST(request: NextRequest) {
 
     if (action.startsWith("admin")) {
       if (user.role !== "admin") return error("Administrator access required.", 403);
-      if (action === "adminExam") {
+
+      if (action === "adminCategory") {
         const name = String(body.name ?? "").trim();
-        if (!name) return error("Exam name is required.");
+        if (name.length < 2 || name.length > 80) return error("Category name must be between 2 and 80 characters.");
         const slug = slugify(name);
-        if (body.id) await db.update(exams).set({ name, slug, category: String(body.category || "Other Exams"), description: String(body.description || ""), active: body.active !== false }).where(eq(exams.id, String(body.id)));
-        else await db.insert(exams).values({ name, slug, category: String(body.category || "Other Exams"), description: String(body.description || "") });
+        const description = String(body.description ?? "").trim().slice(0, 240) || null;
+        const active = body.active !== false;
+        const rawId = String(body.id ?? "").trim();
+        const previousNameHint = String(body.previousName ?? "").trim();
+        const { staticCatalog, dbCategories, dbExams } = await getMergedCatalog();
+
+        const existingDb = rawId && UUID_RE.test(rawId)
+          ? dbCategories.find((c) => c.id === rawId)
+          : dbCategories.find((c) => c.slug === slug || c.name.toLowerCase() === name.toLowerCase());
+        const defaultMatch = DEFAULT_EXAM_CATEGORIES.find(
+          (c) => c.id === rawId || (previousNameHint && c.name.toLowerCase() === previousNameHint.toLowerCase())
+        );
+        const previousName = existingDb?.name || defaultMatch?.name || previousNameHint || "";
+
+        const collision = dbCategories.find(
+          (c) => !c.deleted && c.id !== existingDb?.id && c.name.toLowerCase() === name.toLowerCase()
+        );
+        if (collision) return error(`A category named "${name}" already exists.`);
+
+        if (existingDb) {
+          await db
+            .update(examCategories)
+            .set({ name, slug, description, active, deleted: false })
+            .where(eq(examCategories.id, existingDb.id));
+        } else if (rawId && UUID_RE.test(rawId)) {
+          await db.insert(examCategories).values({ id: rawId, name, slug, description, active, deleted: false });
+        } else {
+          await db.insert(examCategories).values({ name, slug, description, active, deleted: false });
+        }
+
+        if (previousName && previousName !== name) {
+          await db.update(exams).set({ category: name }).where(eq(exams.category, previousName));
+          const dbExamIds = new Set(dbExams.map((e) => e.id));
+          for (const se of staticCatalog.exams) {
+            if (se.category === previousName && !dbExamIds.has(se.id)) {
+              await db.insert(exams).values({
+                id: se.id,
+                name: se.name,
+                slug: se.slug || slugify(se.name),
+                category: name,
+                description: se.description ?? "",
+                icon: se.icon || "book",
+                color: se.color || "blue",
+                active: se.active,
+                deleted: false,
+              });
+            }
+          }
+        }
         return NextResponse.json({ ok: true });
       }
-      if (action === "adminSubject") { await db.insert(subjects).values({ examId: String(body.examId), name: String(body.name).trim() }); return NextResponse.json({ ok: true }); }
-      if (action === "adminTopic") { await db.insert(topics).values({ subjectId: String(body.subjectId), name: String(body.name).trim() }); return NextResponse.json({ ok: true }); }
+
+      if (action === "adminToggleCategory") {
+        const rawId = String(body.id ?? "").trim();
+        const fallbackName = String(body.name ?? "").trim();
+        const active = !!body.active;
+        const dbCats = await db.select().from(examCategories);
+        const existingDb = UUID_RE.test(rawId)
+          ? dbCats.find((c) => c.id === rawId)
+          : dbCats.find((c) => c.name.toLowerCase() === fallbackName.toLowerCase());
+        if (existingDb) {
+          await db.update(examCategories).set({ active }).where(eq(examCategories.id, existingDb.id));
+        } else {
+          const def = DEFAULT_EXAM_CATEGORIES.find((c) => c.id === rawId || c.name.toLowerCase() === fallbackName.toLowerCase());
+          const catName = def?.name || fallbackName;
+          if (!catName) return error("Category not found.", 404);
+          await db.insert(examCategories).values({
+            ...(def ? { id: def.id } : UUID_RE.test(rawId) ? { id: rawId } : {}),
+            name: catName,
+            slug: def?.slug || slugify(catName),
+            description: def?.description ?? null,
+            active,
+            deleted: false,
+          });
+        }
+        return NextResponse.json({ ok: true });
+      }
+
+      if (action === "adminDeleteCategory") {
+        const rawId = String(body.id ?? "").trim();
+        const fallbackName = String(body.name ?? "").trim();
+        const dbCats = await db.select().from(examCategories);
+        const existingDb = UUID_RE.test(rawId)
+          ? dbCats.find((c) => c.id === rawId)
+          : dbCats.find((c) => c.name.toLowerCase() === fallbackName.toLowerCase());
+        const def = DEFAULT_EXAM_CATEGORIES.find((c) => c.id === rawId || c.name.toLowerCase() === fallbackName.toLowerCase());
+        if (existingDb) {
+          await db.update(examCategories).set({ active: false, deleted: true }).where(eq(examCategories.id, existingDb.id));
+        } else if (def) {
+          await db.insert(examCategories).values({
+            id: def.id,
+            name: def.name,
+            slug: def.slug,
+            description: def.description,
+            active: false,
+            deleted: true,
+          });
+        } else if (fallbackName) {
+          await db.insert(examCategories).values({
+            name: fallbackName,
+            slug: slugify(fallbackName),
+            description: null,
+            active: false,
+            deleted: true,
+          });
+        }
+        return NextResponse.json({ ok: true });
+      }
+
+      if (action === "adminExam") {
+        const name = String(body.name ?? "").trim();
+        if (name.length < 2 || name.length > 120) return error("Exam name must be between 2 and 120 characters.");
+        const category = String(body.category || "Other Exams").trim().slice(0, 80) || "Other Exams";
+        const description = String(body.description || "").trim().slice(0, 500);
+        const slug = slugify(name);
+        const rawId = String(body.id ?? "").trim();
+        const { staticCatalog, dbExams } = await getMergedCatalog();
+
+        if (rawId) {
+          const existingDb = dbExams.find((e) => e.id === rawId);
+          if (existingDb) {
+            await db
+              .update(exams)
+              .set({ name, slug, category, description, active: body.active !== false, deleted: false })
+              .where(eq(exams.id, rawId));
+          } else {
+            const staticExam = staticCatalog.exams.find((e) => e.id === rawId);
+            await db.insert(exams).values({
+              ...(UUID_RE.test(rawId) ? { id: rawId } : {}),
+              name,
+              slug,
+              category,
+              description,
+              icon: staticExam?.icon || "book",
+              color: staticExam?.color || "blue",
+              active: body.active !== false,
+              deleted: false,
+            });
+          }
+        } else {
+          const duplicate = dbExams.find((e) => !e.deleted && e.name.toLowerCase() === name.toLowerCase());
+          if (duplicate) return error(`An examination named "${name}" already exists.`);
+          await db.insert(exams).values({ name, slug, category, description, active: body.active !== false, deleted: false });
+        }
+        return NextResponse.json({ ok: true });
+      }
+
+      if (action === "adminToggleExam") {
+        const rawId = String(body.id ?? "").trim();
+        const active = !!body.active;
+        const { staticCatalog, dbExams } = await getMergedCatalog();
+        const existingDb = dbExams.find((e) => e.id === rawId);
+        if (existingDb) {
+          await db.update(exams).set({ active }).where(eq(exams.id, rawId));
+        } else {
+          const se = staticCatalog.exams.find((e) => e.id === rawId);
+          if (!se) return error("Examination not found.", 404);
+          await db.insert(exams).values({
+            id: se.id,
+            name: se.name,
+            slug: se.slug || slugify(se.name),
+            category: se.category,
+            description: se.description ?? "",
+            icon: se.icon || "book",
+            color: se.color || "blue",
+            active,
+            deleted: false,
+          });
+        }
+        return NextResponse.json({ ok: true });
+      }
+
+      if (action === "adminDeleteExam") {
+        const rawId = String(body.id ?? "").trim();
+        if (!rawId) return error("Examination ID is required.");
+        const { staticCatalog, dbExams } = await getMergedCatalog();
+        const staticExam = staticCatalog.exams.find((e) => e.id === rawId);
+        const existingDb = dbExams.find((e) => e.id === rawId);
+
+        if (staticExam) {
+          if (existingDb) {
+            await db.update(exams).set({ active: false, deleted: true }).where(eq(exams.id, rawId));
+          } else {
+            await db.insert(exams).values({
+              id: staticExam.id,
+              name: staticExam.name,
+              slug: staticExam.slug || slugify(staticExam.name),
+              category: staticExam.category,
+              description: staticExam.description ?? "",
+              icon: staticExam.icon || "book",
+              color: staticExam.color || "blue",
+              active: false,
+              deleted: true,
+            });
+          }
+          await db.update(subjects).set({ deleted: true }).where(eq(subjects.examId, rawId));
+          await db.update(questions).set({ active: false, deleted: true }).where(eq(questions.examId, rawId));
+        } else if (existingDb) {
+          const childSubjects = await db.select().from(subjects).where(eq(subjects.examId, rawId));
+          for (const cs of childSubjects) {
+            await db.delete(topics).where(eq(topics.subjectId, cs.id));
+          }
+          await db.delete(subjects).where(eq(subjects.examId, rawId));
+          await db.delete(questions).where(eq(questions.examId, rawId));
+          await db.delete(exams).where(eq(exams.id, rawId));
+        }
+        return NextResponse.json({ ok: true });
+      }
+
+      if (action === "adminSubject") {
+        const examId = String(body.examId ?? "").trim();
+        const name = String(body.name ?? "").trim();
+        if (!examId || name.length < 1 || name.length > 120) return error("Select an examination and enter a valid subject name.");
+        const rawId = String(body.id ?? "").trim();
+        if (rawId) {
+          const existingDb = (await db.select().from(subjects).where(eq(subjects.id, rawId)).limit(1))[0];
+          if (existingDb) {
+            await db.update(subjects).set({ examId, name, deleted: false }).where(eq(subjects.id, rawId));
+          } else {
+            await db.insert(subjects).values({ ...(UUID_RE.test(rawId) ? { id: rawId } : {}), examId, name, deleted: false });
+          }
+        } else {
+          await db.insert(subjects).values({ examId, name, deleted: false });
+        }
+        return NextResponse.json({ ok: true });
+      }
+
+      if (action === "adminDeleteSubject") {
+        const rawId = String(body.id ?? "").trim();
+        if (!rawId) return error("Subject ID is required.");
+        const staticCatalog = await getStaticCatalog();
+        const staticSub = staticCatalog.subjects.find((s) => s.id === rawId);
+        const existingDb = (await db.select().from(subjects).where(eq(subjects.id, rawId)).limit(1))[0];
+
+        if (staticSub) {
+          if (existingDb) {
+            await db.update(subjects).set({ deleted: true }).where(eq(subjects.id, rawId));
+          } else {
+            await db.insert(subjects).values({ id: staticSub.id, examId: staticSub.examId, name: staticSub.name, deleted: true });
+          }
+          await db.update(topics).set({ deleted: true }).where(eq(topics.subjectId, rawId));
+        } else if (existingDb) {
+          await db.delete(topics).where(eq(topics.subjectId, rawId));
+          await db.delete(subjects).where(eq(subjects.id, rawId));
+        }
+        return NextResponse.json({ ok: true });
+      }
+
+      if (action === "adminTopic") {
+        const subjectId = String(body.subjectId ?? "").trim();
+        const name = String(body.name ?? "").trim();
+        if (!subjectId || name.length < 1 || name.length > 120) return error("Select a subject and enter a valid topic name.");
+        const rawId = String(body.id ?? "").trim();
+        if (rawId) {
+          const existingDb = (await db.select().from(topics).where(eq(topics.id, rawId)).limit(1))[0];
+          if (existingDb) {
+            await db.update(topics).set({ subjectId, name, deleted: false }).where(eq(topics.id, rawId));
+          } else {
+            await db.insert(topics).values({ ...(UUID_RE.test(rawId) ? { id: rawId } : {}), subjectId, name, deleted: false });
+          }
+        } else {
+          await db.insert(topics).values({ subjectId, name, deleted: false });
+        }
+        return NextResponse.json({ ok: true });
+      }
+
+      if (action === "adminDeleteTopic") {
+        const rawId = String(body.id ?? "").trim();
+        if (!rawId) return error("Topic ID is required.");
+        const staticCatalog = await getStaticCatalog();
+        const staticTp = staticCatalog.topics.find((tp) => tp.id === rawId);
+        const existingDb = (await db.select().from(topics).where(eq(topics.id, rawId)).limit(1))[0];
+
+        if (staticTp) {
+          if (existingDb) {
+            await db.update(topics).set({ deleted: true }).where(eq(topics.id, rawId));
+          } else {
+            await db.insert(topics).values({ id: staticTp.id, subjectId: staticTp.subjectId, name: staticTp.name, deleted: true });
+          }
+        } else if (existingDb) {
+          await db.delete(topics).where(eq(topics.id, rawId));
+        }
+        return NextResponse.json({ ok: true });
+      }
+
       if (action === "adminQuestion") {
-        const options = Array.isArray(body.options) ? body.options.map(String).filter(Boolean) : [];
-        const optionsHi = Array.isArray(body.optionsHi) ? body.optionsHi.map(String).filter(Boolean) : [];
+        const options = Array.isArray(body.options) ? body.options.map((s: unknown) => String(s ?? "").trim()).filter(Boolean).slice(0, 6) : [];
+        const optionsHi = Array.isArray(body.optionsHi) ? body.optionsHi.map((s: unknown) => String(s ?? "").trim()).filter(Boolean).slice(0, 6) : [];
         const correctAnswers = Array.isArray(body.correctAnswers) ? body.correctAnswers.map(Number) : [Number(body.correctAnswer)];
-        if (!body.text || options.length < 2 || !correctAnswers.length || correctAnswers.some((n: number) => n < 0 || n >= options.length)) return error("Provide a question, options, and a valid answer.");
+        const text = String(body.text ?? "").trim();
+        if (!body.examId || !body.subjectId || !text || options.length < 2 || !correctAnswers.length || correctAnswers.some((n: number) => !Number.isInteger(n) || n < 0 || n >= options.length)) {
+          return error("Select an exam/subject and provide question text, at least 2 options, and a valid correct answer.");
+        }
         const values = {
           examId: String(body.examId),
           subjectId: String(body.subjectId),
-          topicId: body.topicId || null,
-          text: String(body.text),
-          textHi: body.textHi ? String(body.textHi) : null,
+          topicId: body.topicId ? String(body.topicId) : null,
+          text: text.slice(0, 3000),
+          textHi: body.textHi ? String(body.textHi).trim().slice(0, 3000) || null : null,
           options,
           optionsHi: optionsHi.length === options.length ? optionsHi : null,
           correctAnswers,
-          explanation: String(body.explanation ?? ""),
-          explanationHi: body.explanationHi ? String(body.explanationHi) : null,
-          difficulty: String(body.difficulty ?? "Medium"),
-          language: String(body.language ?? "Bilingual"),
-          type: String(body.type ?? "single"),
-          marks: Number(body.marks) || 1,
-          negativeMarks: Number(body.negativeMarks) || 0,
+          explanation: String(body.explanation ?? "").trim().slice(0, 4000),
+          explanationHi: body.explanationHi ? String(body.explanationHi).trim().slice(0, 4000) || null : null,
+          difficulty: ["Easy", "Medium", "Hard"].includes(String(body.difficulty)) ? String(body.difficulty) : "Medium",
+          language: String(body.language ?? (body.textHi ? "Bilingual" : "English")),
+          type: correctAnswers.length > 1 ? "multiple" : String(body.type ?? "single"),
+          marks: Math.min(20, Math.max(1, Math.round(Number(body.marks) || 1))),
+          negativeMarks: Math.min(10, Math.max(0, Math.round(Number(body.negativeMarks) || 0))),
           active: body.active !== false,
+          deleted: false,
           updatedAt: new Date(),
         };
-        if (body.id) await db.update(questions).set(values).where(eq(questions.id, String(body.id)));
-        else await db.insert(questions).values(values);
+        const rawId = String(body.id ?? "").trim();
+        if (rawId) {
+          const existingDb = (await db.select({ id: questions.id }).from(questions).where(eq(questions.id, rawId)).limit(1))[0];
+          if (existingDb) {
+            await db.update(questions).set(values).where(eq(questions.id, rawId));
+          } else {
+            await db.insert(questions).values({ ...(UUID_RE.test(rawId) ? { id: rawId } : {}), ...values });
+          }
+        } else {
+          await db.insert(questions).values(values);
+        }
         return NextResponse.json({ ok: true });
       }
-      if (action === "adminDeleteQuestion") { await db.delete(questions).where(eq(questions.id, String(body.id))); return NextResponse.json({ ok: true }); }
-      if (action === "adminToggleExam") { await db.update(exams).set({ active: !!body.active }).where(eq(exams.id, String(body.id))); return NextResponse.json({ ok: true }); }
+
+      if (action === "adminDeleteQuestion") {
+        const rawId = String(body.id ?? "").trim();
+        if (!rawId) return error("Question ID is required.");
+        const staticAll = await getStaticAllQuestions();
+        const staticQ = staticAll.find((q) => q.id === rawId);
+        const existingDb = (await db.select({ id: questions.id }).from(questions).where(eq(questions.id, rawId)).limit(1))[0];
+        if (staticQ) {
+          if (existingDb) {
+            await db.update(questions).set({ active: false, deleted: true, updatedAt: new Date() }).where(eq(questions.id, rawId));
+          } else {
+            await db.insert(questions).values({
+              id: staticQ.id,
+              examId: staticQ.examId,
+              subjectId: staticQ.subjectId,
+              topicId: staticQ.topicId,
+              text: staticQ.text,
+              textHi: staticQ.textHi,
+              options: staticQ.options,
+              optionsHi: staticQ.optionsHi,
+              correctAnswers: staticQ.correctAnswers,
+              explanation: staticQ.explanation,
+              explanationHi: staticQ.explanationHi,
+              difficulty: staticQ.difficulty,
+              marks: staticQ.marks,
+              negativeMarks: staticQ.negativeMarks,
+              language: staticQ.language,
+              active: false,
+              deleted: true,
+            });
+          }
+        } else if (existingDb) {
+          await db.delete(questions).where(eq(questions.id, rawId));
+        }
+        return NextResponse.json({ ok: true });
+      }
+
+      if (action === "adminBulkQuestions") {
+        const rawRows = Array.isArray(body.rows) ? body.rows : [];
+        if (!rawRows.length) return error("Provide at least 1 parsed CSV row to import.");
+        if (rawRows.length > 500) return error("Bulk upload supports up to 500 questions per batch. Split larger files into smaller batches.");
+
+        const defaultExamId = String(body.defaultExamId ?? "").trim();
+        const defaultSubjectId = String(body.defaultSubjectId ?? "").trim();
+        const defaultTopicId = String(body.defaultTopicId ?? "").trim();
+        const autoCreateHierarchy = body.autoCreateHierarchy !== false;
+
+        const { mergedExams, mergedSubjects, mergedTopics } = await getMergedCatalog();
+        const examById = new Map(mergedExams.map((e) => [e.id, e]));
+        const examByName = new Map(mergedExams.map((e) => [e.name.trim().toLowerCase(), e]));
+        const subjectById = new Map(mergedSubjects.map((s) => [s.id, s]));
+        const subjectByKey = new Map(mergedSubjects.map((s) => [`${s.examId}:${s.name.trim().toLowerCase()}`, s]));
+        const topicById = new Map(mergedTopics.map((tp) => [tp.id, tp]));
+        const topicByKey = new Map(mergedTopics.map((tp) => [`${tp.subjectId}:${tp.name.trim().toLowerCase()}`, tp]));
+
+        let createdSubjectsCount = 0;
+        let createdTopicsCount = 0;
+        const failedRows: Array<{ rowNumber: number; reason: string }> = [];
+        const toInsert: Array<typeof questions.$inferInsert> = [];
+
+        for (let idx = 0; idx < rawRows.length; idx++) {
+          const row = (rawRows[idx] ?? {}) as Record<string, unknown>;
+          const rowNumber = Number(row.rowNumber) || idx + 1;
+
+          const examNameRaw = String(row.exam ?? row.examName ?? "").trim();
+          const resolvedExam =
+            (examNameRaw ? examByName.get(examNameRaw.toLowerCase()) : undefined) ||
+            (row.examId ? examById.get(String(row.examId).trim()) : undefined) ||
+            (defaultExamId ? examById.get(defaultExamId) : undefined);
+
+          if (!resolvedExam) {
+            failedRows.push({ rowNumber, reason: examNameRaw ? `Exam "${examNameRaw}" not found.` : "Missing Exam (set exam column or default exam)." });
+            continue;
+          }
+
+          const subjectNameRaw = String(row.subject ?? row.subjectName ?? "").trim();
+          let resolvedSubject =
+            (subjectNameRaw ? subjectByKey.get(`${resolvedExam.id}:${subjectNameRaw.toLowerCase()}`) : undefined) ||
+            (row.subjectId ? subjectById.get(String(row.subjectId).trim()) : undefined) ||
+            (!subjectNameRaw && defaultSubjectId ? subjectById.get(defaultSubjectId) : undefined);
+
+          if (!resolvedSubject && subjectNameRaw && autoCreateHierarchy) {
+            const [createdSub] = await db
+              .insert(subjects)
+              .values({ examId: resolvedExam.id, name: subjectNameRaw.slice(0, 120), deleted: false })
+              .returning();
+            resolvedSubject = { id: createdSub.id, examId: createdSub.examId, name: createdSub.name, deleted: false };
+            subjectById.set(resolvedSubject.id, resolvedSubject);
+            subjectByKey.set(`${resolvedExam.id}:${subjectNameRaw.toLowerCase()}`, resolvedSubject);
+            createdSubjectsCount++;
+          }
+
+          if (!resolvedSubject || resolvedSubject.examId !== resolvedExam.id) {
+            failedRows.push({
+              rowNumber,
+              reason: subjectNameRaw
+                ? `Subject "${subjectNameRaw}" not found under ${resolvedExam.name}.`
+                : "Missing Subject (set subject column or default subject).",
+            });
+            continue;
+          }
+
+          const topicNameRaw = String(row.topic ?? row.topicName ?? "").trim();
+          let resolvedTopic =
+            (topicNameRaw ? topicByKey.get(`${resolvedSubject.id}:${topicNameRaw.toLowerCase()}`) : undefined) ||
+            (row.topicId ? topicById.get(String(row.topicId).trim()) : undefined) ||
+            (!topicNameRaw && defaultTopicId ? topicById.get(defaultTopicId) : undefined);
+
+          if (!resolvedTopic && topicNameRaw && autoCreateHierarchy) {
+            const [createdTp] = await db
+              .insert(topics)
+              .values({ subjectId: resolvedSubject.id, name: topicNameRaw.slice(0, 120), deleted: false })
+              .returning();
+            resolvedTopic = { id: createdTp.id, subjectId: createdTp.subjectId, name: createdTp.name, deleted: false };
+            topicById.set(resolvedTopic.id, resolvedTopic);
+            topicByKey.set(`${resolvedSubject.id}:${topicNameRaw.toLowerCase()}`, resolvedTopic);
+            createdTopicsCount++;
+          }
+
+          const text = String(row.text ?? row.question ?? "").trim().slice(0, 3000);
+          const options = Array.isArray(row.options)
+            ? row.options.map(String).map((s) => s.trim().slice(0, 500)).filter(Boolean).slice(0, 6)
+            : [];
+          const optionsHi = Array.isArray(row.optionsHi)
+            ? row.optionsHi.map(String).map((s) => s.trim().slice(0, 500)).filter(Boolean).slice(0, 6)
+            : [];
+          const correctAnswers = Array.isArray(row.correctAnswers)
+            ? Array.from(new Set(row.correctAnswers.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < options.length)))
+            : [];
+
+          if (!text) {
+            failedRows.push({ rowNumber, reason: "Question text is required." });
+            continue;
+          }
+          if (options.length < 2) {
+            failedRows.push({ rowNumber, reason: "At least 2 non-empty options are required." });
+            continue;
+          }
+          if (!correctAnswers.length) {
+            failedRows.push({ rowNumber, reason: "Valid correct answer (A/B/C/D or 1-4) is required." });
+            continue;
+          }
+
+          const textHi = String(row.textHi ?? "").trim().slice(0, 3000) || null;
+          const explanation = String(row.explanation ?? "").trim().slice(0, 4000) || "Check official solution key.";
+          const explanationHi = String(row.explanationHi ?? "").trim().slice(0, 4000) || null;
+          const rawDiff = String(row.difficulty ?? "Medium").trim();
+          const difficulty = ["Easy", "Medium", "Hard"].includes(rawDiff) ? rawDiff : "Medium";
+          const rawLang = String(row.language ?? "").trim();
+          const language = ["English", "Hindi", "Bilingual"].includes(rawLang)
+            ? rawLang
+            : textHi
+            ? "Bilingual"
+            : "English";
+          const marks = Math.min(20, Math.max(1, Math.round(Number(row.marks) || 1)));
+          const negativeMarks = Math.min(10, Math.max(0, Math.round(Number(row.negativeMarks) || 0)));
+
+          toInsert.push({
+            examId: resolvedExam.id,
+            subjectId: resolvedSubject.id,
+            topicId: resolvedTopic?.subjectId === resolvedSubject.id ? resolvedTopic.id : null,
+            text,
+            textHi,
+            options,
+            optionsHi: optionsHi.length === options.length ? optionsHi : null,
+            correctAnswers,
+            explanation,
+            explanationHi,
+            difficulty,
+            language,
+            type: correctAnswers.length > 1 ? "multiple" : "single",
+            marks,
+            negativeMarks,
+            active: true,
+            deleted: false,
+            updatedAt: new Date(),
+          });
+        }
+
+        if (!toInsert.length) {
+          return NextResponse.json(
+            {
+              error: failedRows[0]?.reason || "No valid CSV rows found to import.",
+              failedRows,
+              importedCount: 0,
+            },
+            { status: 400 }
+          );
+        }
+
+        for (let i = 0; i < toInsert.length; i += 100) {
+          await db.insert(questions).values(toInsert.slice(i, i + 100));
+        }
+
+        return NextResponse.json({
+          ok: true,
+          importedCount: toInsert.length,
+          createdSubjectsCount,
+          createdTopicsCount,
+          failedRows,
+        });
+      }
       if (action === "adminPost") {
         const titleEn = String(body.titleEn ?? "").trim();
         const titleHi = String(body.titleHi ?? "").trim() || titleEn;

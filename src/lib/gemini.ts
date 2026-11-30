@@ -27,51 +27,64 @@ function todayKey(): string {
 
 export async function getAiQuotaStatus(userId: string): Promise<{ used: number; remaining: number; limit: number }> {
   const today = todayKey();
-  const [row] = await db
-    .select()
-    .from(aiUsageLogs)
-    .where(and(eq(aiUsageLogs.userId, userId), eq(aiUsageLogs.usageDate, today)))
-    .limit(1);
-  const used = row?.count ?? 0;
-  return {
-    used,
-    remaining: Math.max(0, AI_DAILY_LIMIT - used),
-    limit: AI_DAILY_LIMIT,
-  };
+  try {
+    const [row] = await db
+      .select()
+      .from(aiUsageLogs)
+      .where(and(eq(aiUsageLogs.userId, userId), eq(aiUsageLogs.usageDate, today)))
+      .limit(1);
+    const used = row?.count ?? 0;
+    return {
+      used,
+      remaining: Math.max(0, AI_DAILY_LIMIT - used),
+      limit: AI_DAILY_LIMIT,
+    };
+  } catch (err) {
+    console.warn("[gemini] getAiQuotaStatus fallback:", err instanceof Error ? err.message : err);
+    return { used: 0, remaining: AI_DAILY_LIMIT, limit: AI_DAILY_LIMIT };
+  }
 }
 
 export async function consumeAiQuota(userId: string): Promise<{ used: number; remaining: number; limit: number }> {
   const today = todayKey();
-  const [row] = await db
-    .select()
-    .from(aiUsageLogs)
-    .where(and(eq(aiUsageLogs.userId, userId), eq(aiUsageLogs.usageDate, today)))
-    .limit(1);
+  try {
+    const [row] = await db
+      .select()
+      .from(aiUsageLogs)
+      .where(and(eq(aiUsageLogs.userId, userId), eq(aiUsageLogs.usageDate, today)))
+      .limit(1);
 
-  if (row && row.count >= AI_DAILY_LIMIT) {
-    throw new Error(`Daily fair-usage limit reached (${AI_DAILY_LIMIT} AI generations per day). Quota resets tomorrow.`);
+    if (row && row.count >= AI_DAILY_LIMIT) {
+      throw new Error(`Daily fair-usage limit reached (${AI_DAILY_LIMIT} AI generations per day). Quota resets tomorrow.`);
+    }
+
+    const nextCount = (row?.count ?? 0) + 1;
+    if (row) {
+      await db
+        .update(aiUsageLogs)
+        .set({ count: nextCount, updatedAt: new Date() })
+        .where(eq(aiUsageLogs.id, row.id));
+    } else {
+      await db.insert(aiUsageLogs).values({
+        userId,
+        usageDate: today,
+        count: 1,
+        updatedAt: new Date(),
+      });
+    }
+
+    return {
+      used: nextCount,
+      remaining: Math.max(0, AI_DAILY_LIMIT - nextCount),
+      limit: AI_DAILY_LIMIT,
+    };
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("Daily fair-usage limit reached")) {
+      throw err;
+    }
+    console.warn("[gemini] consumeAiQuota fallback:", err instanceof Error ? err.message : err);
+    return { used: 1, remaining: AI_DAILY_LIMIT - 1, limit: AI_DAILY_LIMIT };
   }
-
-  const nextCount = (row?.count ?? 0) + 1;
-  if (row) {
-    await db
-      .update(aiUsageLogs)
-      .set({ count: nextCount, updatedAt: new Date() })
-      .where(eq(aiUsageLogs.id, row.id));
-  } else {
-    await db.insert(aiUsageLogs).values({
-      userId,
-      usageDate: today,
-      count: 1,
-      updatedAt: new Date(),
-    });
-  }
-
-  return {
-    used: nextCount,
-    remaining: Math.max(0, AI_DAILY_LIMIT - nextCount),
-    limit: AI_DAILY_LIMIT,
-  };
 }
 
 export type AiQuestionExplanation = {

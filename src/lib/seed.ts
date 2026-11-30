@@ -140,14 +140,32 @@ async function seed() {
         "created_at" timestamp DEFAULT now() NOT NULL
       )
     `);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS "exam_categories" (
+        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+        "name" text NOT NULL UNIQUE,
+        "slug" text,
+        "description" text,
+        "active" boolean DEFAULT true NOT NULL,
+        "deleted" boolean DEFAULT false NOT NULL,
+        "created_at" timestamp DEFAULT now() NOT NULL
+      )
+    `);
     await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "bookmark_user_question_idx" ON "bookmarks" ("user_id", "question_id")`);
     await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "theme" text DEFAULT 'light' NOT NULL`);
     await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "membership_tier" text DEFAULT 'free' NOT NULL`);
     await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "membership_expires_at" timestamp`);
+    await db.execute(sql`ALTER TABLE "exam_categories" ADD COLUMN IF NOT EXISTS "deleted" boolean DEFAULT false NOT NULL`);
     await db.execute(sql`ALTER TABLE "exams" ADD COLUMN IF NOT EXISTS "slug" text`);
+    await db.execute(sql`ALTER TABLE "exams" ADD COLUMN IF NOT EXISTS "deleted" boolean DEFAULT false NOT NULL`);
+    await db.execute(sql`ALTER TABLE "subjects" ADD COLUMN IF NOT EXISTS "deleted" boolean DEFAULT false NOT NULL`);
+    await db.execute(sql`ALTER TABLE "topics" ADD COLUMN IF NOT EXISTS "deleted" boolean DEFAULT false NOT NULL`);
     await db.execute(sql`ALTER TABLE "questions" ADD COLUMN IF NOT EXISTS "text_hi" text`);
     await db.execute(sql`ALTER TABLE "questions" ADD COLUMN IF NOT EXISTS "options_hi" jsonb`);
     await db.execute(sql`ALTER TABLE "questions" ADD COLUMN IF NOT EXISTS "explanation_hi" text`);
+    await db.execute(sql`ALTER TABLE "questions" ADD COLUMN IF NOT EXISTS "deleted" boolean DEFAULT false NOT NULL`);
+    await db.execute(sql`ALTER TABLE "subjects" DROP CONSTRAINT IF EXISTS "subjects_exam_id_exams_id_fk"`);
+    await db.execute(sql`ALTER TABLE "topics" DROP CONSTRAINT IF EXISTS "topics_subject_id_subjects_id_fk"`);
     await db.execute(sql`ALTER TABLE "questions" DROP CONSTRAINT IF EXISTS "questions_exam_id_exams_id_fk"`);
     await db.execute(sql`ALTER TABLE "questions" DROP CONSTRAINT IF EXISTS "questions_subject_id_subjects_id_fk"`);
     await db.execute(sql`ALTER TABLE "questions" DROP CONSTRAINT IF EXISTS "questions_topic_id_topics_id_fk"`);

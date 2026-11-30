@@ -26,6 +26,7 @@ const tableRegistry = new Map<string, Table>([
   [getTableName(schema.users), schema.users],
   [getTableName(schema.sessions), schema.sessions],
   [getTableName(schema.passwordResets), schema.passwordResets],
+  [getTableName(schema.examCategories), schema.examCategories],
   [getTableName(schema.exams), schema.exams],
   [getTableName(schema.subjects), schema.subjects],
   [getTableName(schema.topics), schema.topics],
@@ -492,14 +493,33 @@ function createMemoryDb(): Database {
   return api as unknown as Database;
 }
 
+function isValidPostgresUrl(url: string | undefined): url is string {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return (parsed.protocol === "postgres:" || parsed.protocol === "postgresql:") && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 function getDb(): Database {
   if (!globalForDb.__examlyDb) {
-    const connectionString = process.env.DATABASE_URL;
-    if (connectionString) {
-      const sqlClient = neon(connectionString);
-      globalForDb.__examlyDb = drizzle({ client: sqlClient });
+    const connectionString = process.env.DATABASE_URL?.trim();
+    if (isValidPostgresUrl(connectionString)) {
+      try {
+        const sqlClient = neon(connectionString);
+        globalForDb.__examlyDb = drizzle({ client: sqlClient });
+      } catch (err) {
+        console.warn("[AllIndiamocktest] Failed to initialize Neon database client — falling back gracefully:", err);
+        globalForDb.__examlyDb = createMemoryDb();
+      }
     } else {
-      console.warn("[AI Studio] DATABASE_URL not configured — using in-memory AllIndiamocktest database");
+      if (connectionString) {
+        console.warn("[AllIndiamocktest] Invalid DATABASE_URL format — falling back gracefully");
+      } else {
+        console.warn("[AllIndiamocktest] DATABASE_URL not configured — using in-memory AllIndiamocktest database");
+      }
       globalForDb.__examlyDb = createMemoryDb();
     }
   }
