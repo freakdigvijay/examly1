@@ -500,7 +500,17 @@ export default function ExamlyApp({
       body: JSON.stringify(payload),
     });
     const j = await r.json();
-    if (!r.ok) throw new Error(j.error || "Something went wrong");
+    if (!r.ok) {
+      const err = new Error(j.error || "Something went wrong") as Error & {
+        status?: number;
+        requiresForce?: boolean;
+        inUseExams?: Array<{ id: string; name: string }>;
+      };
+      err.status = r.status;
+      err.requiresForce = Boolean(j.requiresForce);
+      if (Array.isArray(j.inUseExams)) err.inUseExams = j.inUseExams;
+      throw err;
+    }
     return j;
   }
 
@@ -592,7 +602,7 @@ export default function ExamlyApp({
     for (const s of staticCatalogEn?.subjects ?? []) map.set(s.id, s);
     for (const s of data?.subjects ?? []) map.set(s.id, s);
     return Array.from(map.values())
-      .filter((s) => !s.deleted && (!validExamIds.size || validExamIds.has(s.examId)))
+      .filter((s) => !s.deleted && (!s.examId || !validExamIds.size || validExamIds.has(s.examId)))
       .map((s) => {
         const hiName = lang === "hi" ? hiExamsDict?.subjects?.[s.id] : undefined;
         return hiName ? { ...s, name: hiName } : s;
@@ -1134,7 +1144,18 @@ export default function ExamlyApp({
   );
   const allExams = mergedExams.filter((e) => e.active && !inactiveCategoryNames.has(e.category.toLowerCase()));
   const matchedExamDetail = initialExamSlug ? allExams.find((e) => e.slug === initialExamSlug) : undefined;
-  const selectedExamSubjects = mergedSubjects.filter((s) => s.examId === config.examId);
+  const selectedExamSubjects = useMemo(() => {
+    const mappedQuestionIds = new Set(
+      (data?.examQuestions ?? []).filter((m) => m.examId === config.examId && !m.deleted).map((m) => m.questionId)
+    );
+    const mappedSubIds = new Set(
+      (data?.admin?.questions ?? [])
+        .filter((q) => mappedQuestionIds.has(q.id))
+        .map((q) => q.subjectId)
+    );
+    const directOrMapped = mergedSubjects.filter((s) => s.examId === config.examId || mappedSubIds.has(s.id));
+    return directOrMapped.length ? directOrMapped : mergedSubjects.filter((s) => !s.examId);
+  }, [mergedSubjects, config.examId, data?.examQuestions, data?.admin?.questions]);
   const selectedTopics = mergedTopics.filter((tp) =>
     config.subjectIds.length ? config.subjectIds.includes(tp.subjectId) : selectedExamSubjects.some((s) => s.id === tp.subjectId)
   );
@@ -1739,7 +1760,7 @@ export default function ExamlyApp({
                       exam={{ ...e, name: examDisplayName(e), category: examDisplayCategory(e), description: examDisplayDesc(e) }}
                       ctaLabel={t.startPractice}
                       questionsUnit={t.questionsUnit}
-                      questions={data.admin?.questions.filter((q) => q.examId === e.id).length ?? Math.round((data.counts.questions || 182) / Math.max(1, allExams.length))}
+                      questions={data.examQuestionCounts?.[e.id] ?? (data.admin?.questions.filter((q) => q.examId === e.id).length || Math.round((data.counts.questions || 182) / Math.max(1, allExams.length)))}
                       onClick={() => openConfig(e.id)}
                     />
                   ))}
@@ -1882,7 +1903,7 @@ export default function ExamlyApp({
                           exam={{ ...e, name: examDisplayName(e), category: examDisplayCategory(e), description: examDisplayDesc(e) }}
                           ctaLabel={t.startPractice}
                           questionsUnit={t.questionsUnit}
-                          questions={data.admin?.questions.filter((q) => q.examId === e.id).length ?? Math.round((data.counts.questions || 182) / Math.max(1, allExams.length))}
+                          questions={data.examQuestionCounts?.[e.id] ?? (data.admin?.questions.filter((q) => q.examId === e.id).length || Math.round((data.counts.questions || 182) / Math.max(1, allExams.length)))}
                           onClick={() => openConfig(e.id)}
                         />
                       ))}

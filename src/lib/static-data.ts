@@ -16,7 +16,7 @@ export type StaticExam = {
 
 export type StaticSubject = {
   id: string;
-  examId: string;
+  examId: string | null;
   name: string;
 };
 
@@ -24,16 +24,20 @@ export type StaticTopic = {
   id: string;
   subjectId: string;
   name: string;
+  subtopics?: string[];
 };
 
 export type StaticQuestion = {
   id: string;
   examId: string;
+  questionCode: string;
   subjectId: string;
   topicId: string | null;
+  subtopic: string | null;
   text: string;
   textHi: string | null;
   image: string | null;
+  solutionImage: string | null;
   type: string;
   options: string[];
   optionsHi: string[] | null;
@@ -48,6 +52,7 @@ export type StaticQuestion = {
   year: number | null;
   tags: string[];
   active: boolean;
+  createdAt: string;
 };
 
 export type StaticExamPost = {
@@ -85,7 +90,12 @@ export type StaticExamPost = {
 };
 
 type RawExamsEn = { exams: StaticExam[]; subjects: StaticSubject[]; topics: StaticTopic[] };
-type RawQuestionEn = Omit<StaticQuestion, "textHi" | "optionsHi" | "explanationHi">;
+type RawQuestionEn = Omit<StaticQuestion, "textHi" | "optionsHi" | "explanationHi" | "questionCode" | "subtopic" | "solutionImage" | "createdAt"> & {
+  questionCode?: string;
+  subtopic?: string | null;
+  solutionImage?: string | null;
+  createdAt?: string;
+};
 type RawQuestionHiMap = Record<string, { textHi: string; optionsHi: string[]; explanationHi: string }>;
 
 type RawPostEn = {
@@ -163,11 +173,16 @@ export async function getStaticCatalog(): Promise<RawExamsEn> {
   return readJson<RawExamsEn>("exams-en.json", { exams: [], subjects: [], topics: [] });
 }
 
-function mergeQuestions(enList: RawQuestionEn[], hiMap: RawQuestionHiMap): StaticQuestion[] {
-  return enList.map((q) => {
+function mergeQuestions(enList: RawQuestionEn[], hiMap: RawQuestionHiMap, prefix = "Q"): StaticQuestion[] {
+  return enList.map((q, index) => {
     const hi = hiMap[q.id];
+    const num = String(index + 1).padStart(3, "0");
     return {
       ...q,
+      questionCode: q.questionCode || `${prefix}-${num}`,
+      subtopic: q.subtopic ?? null,
+      solutionImage: q.solutionImage ?? null,
+      createdAt: q.createdAt || "2026-10-01T00:00:00.000Z",
       textHi: hi?.textHi ?? null,
       optionsHi: hi?.optionsHi ?? null,
       explanationHi: hi?.explanationHi ?? null,
@@ -178,13 +193,13 @@ function mergeQuestions(enList: RawQuestionEn[], hiMap: RawQuestionHiMap): Stati
 export async function getStaticQuestions(): Promise<StaticQuestion[]> {
   const enList = readJson<RawQuestionEn[]>("questions-en.json", []);
   const hiMap = readJson<RawQuestionHiMap>("questions-hi.json", {});
-  return mergeQuestions(enList, hiMap);
+  return mergeQuestions(enList, hiMap, "Q");
 }
 
 export async function getStaticDailyCa(): Promise<StaticQuestion[]> {
   const enList = readJson<RawQuestionEn[]>("daily-ca-en.json", []);
   const hiMap = readJson<RawQuestionHiMap>("daily-ca-hi.json", {});
-  return mergeQuestions(enList, hiMap);
+  return mergeQuestions(enList, hiMap, "CA");
 }
 
 export async function getStaticAllQuestions(): Promise<StaticQuestion[]> {

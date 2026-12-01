@@ -82,17 +82,20 @@ export type Exam = {
   deleted?: boolean;
 };
 
-export type Subject = { id: string; examId: string; name: string; deleted?: boolean };
-export type Topic = { id: string; subjectId: string; name: string; deleted?: boolean };
+export type Subject = { id: string; examId: string | null; name: string; deleted?: boolean };
+export type Topic = { id: string; subjectId: string; name: string; subtopics?: string[]; deleted?: boolean };
 
 export type Question = {
   id: string;
-  examId: string;
+  examId: string | null;
+  questionCode?: string | null;
   subjectId: string;
   topicId: string | null;
+  subtopic?: string | null;
   text: string;
   textHi?: string | null;
   image?: string | null;
+  solutionImage?: string | null;
   options: string[];
   optionsHi?: string[] | null;
   difficulty: string;
@@ -103,7 +106,21 @@ export type Question = {
   correctAnswers?: number[];
   explanation?: string;
   explanationHi?: string | null;
+  source?: string | null;
+  tags?: string[];
+  createdAt?: string;
+  updatedAt?: string;
   active?: boolean;
+  deleted?: boolean;
+};
+
+export type ExamQuestionMapping = {
+  id: string;
+  examId: string;
+  questionId: string;
+  questionOrder: number;
+  marksOverride: number | null;
+  negativeMarksOverride: number | null;
   deleted?: boolean;
 };
 
@@ -225,6 +242,8 @@ export type WorkspaceData = {
   exams: Exam[];
   subjects: Subject[];
   topics: Topic[];
+  examQuestions?: ExamQuestionMapping[];
+  examQuestionCounts?: Record<string, number>;
   posts: ExamPost[];
   newsletter?: { subscribers: number; subscribed: boolean };
   paymentOrders?: PaymentOrder[];

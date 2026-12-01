@@ -31,6 +31,7 @@ const tableRegistry = new Map<string, Table>([
   [getTableName(schema.subjects), schema.subjects],
   [getTableName(schema.topics), schema.topics],
   [getTableName(schema.questions), schema.questions],
+  [getTableName(schema.examQuestions), schema.examQuestions],
   [getTableName(schema.attempts), schema.attempts],
   [getTableName(schema.bookmarks), schema.bookmarks],
   [getTableName(schema.examPosts), schema.examPosts],

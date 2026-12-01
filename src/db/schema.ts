@@ -33,17 +33,21 @@ export const exams = pgTable("exams", {
   active: boolean("active").notNull().default(true), deleted: boolean("deleted").notNull().default(false), createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 export const subjects = pgTable("subjects", {
-  id: uuid("id").primaryKey().defaultRandom(), examId: uuid("exam_id").notNull(),
+  id: uuid("id").primaryKey().defaultRandom(), examId: uuid("exam_id"),
   name: text("name").notNull(), deleted: boolean("deleted").notNull().default(false),
 });
 export const topics = pgTable("topics", {
   id: uuid("id").primaryKey().defaultRandom(), subjectId: uuid("subject_id").notNull(),
-  name: text("name").notNull(), deleted: boolean("deleted").notNull().default(false),
+  name: text("name").notNull(),
+  subtopics: jsonb("subtopics").$type<string[]>().notNull().default([]),
+  deleted: boolean("deleted").notNull().default(false),
 });
 export const questions = pgTable("questions", {
-  id: uuid("id").primaryKey().defaultRandom(), examId: uuid("exam_id").notNull(),
+  id: uuid("id").primaryKey().defaultRandom(), examId: uuid("exam_id"),
+  questionCode: text("question_code"),
   subjectId: uuid("subject_id").notNull(),
   topicId: uuid("topic_id"),
+  subtopic: text("subtopic"),
   text: text("text").notNull(), textHi: text("text_hi"), image: text("image"), type: text("type").notNull().default("single"),
   options: jsonb("options").$type<string[]>().notNull(), optionsHi: jsonb("options_hi").$type<string[]>(),
   correctAnswers: jsonb("correct_answers").$type<number[]>().notNull(),
@@ -53,6 +57,16 @@ export const questions = pgTable("questions", {
   tags: jsonb("tags").$type<string[]>().notNull().default([]), active: boolean("active").notNull().default(true), deleted: boolean("deleted").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(), updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
+export const examQuestions = pgTable("exam_questions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  examId: uuid("exam_id").notNull(),
+  questionId: uuid("question_id").notNull(),
+  questionOrder: integer("question_order").notNull().default(1),
+  marksOverride: integer("marks_override"),
+  negativeMarksOverride: integer("negative_marks_override"),
+  deleted: boolean("deleted").notNull().default(false),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (table) => [uniqueIndex("exam_question_unique_idx").on(table.examId, table.questionId)]);
 export const attempts = pgTable("attempts", {
   id: uuid("id").primaryKey().defaultRandom(), userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   examId: uuid("exam_id"), title: text("title").notNull(),

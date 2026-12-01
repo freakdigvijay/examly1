@@ -6,6 +6,7 @@ import {
   subjects,
   topics,
   questions,
+  examQuestions,
   attempts,
   bookmarks,
   examPosts,
@@ -54,12 +55,15 @@ export function safeUser(u: typeof users.$inferSelect | null | undefined) {
 
 export type QuestionLike = {
   id: string;
-  examId: string;
+  examId: string | null;
+  questionCode?: string | null;
   subjectId: string;
   topicId: string | null;
+  subtopic?: string | null;
   text: string;
   textHi: string | null;
   image: string | null;
+  solutionImage?: string | null;
   type: string;
   options: string[];
   optionsHi: string[] | null;
@@ -70,17 +74,23 @@ export type QuestionLike = {
   marks: number;
   negativeMarks: number;
   language: string;
+  source?: string | null;
+  tags?: string[];
   year: number | null;
   active?: boolean;
   deleted?: boolean;
+  createdAt?: Date | string | null;
+  updatedAt?: Date | string | null;
 };
 
 export function safeQuestion(q: QuestionLike) {
   return {
     id: q.id,
     examId: q.examId,
+    questionCode: q.questionCode ?? null,
     subjectId: q.subjectId,
     topicId: q.topicId,
+    subtopic: q.subtopic ?? null,
     text: q.text,
     textHi: q.textHi,
     image: q.image,
@@ -113,8 +123,10 @@ function buildGuestWorkspaceData(staticAllQuestionsCount: number, staticDailyCaC
     previewUser: null,
     categories: [] as Array<{ id: string; name: string; slug: string; description: string | null; active: boolean; deleted?: boolean }>,
     exams: [] as Array<{ id: string; name: string; slug: string; category: string; description: string | null; icon: string; color: string; active: boolean; deleted?: boolean; createdAt: string }>,
-    subjects: [] as Array<{ id: string; examId: string; name: string; deleted?: boolean }>,
-    topics: [] as Array<{ id: string; subjectId: string; name: string; deleted?: boolean }>,
+    subjects: [] as Array<{ id: string; examId: string | null; name: string; deleted?: boolean }>,
+    topics: [] as Array<{ id: string; subjectId: string; name: string; subtopics?: string[]; deleted?: boolean }>,
+    examQuestions: [] as Array<{ id: string; examId: string; questionId: string; questionOrder: number; marksOverride: number | null; negativeMarksOverride: number | null }>,
+    examQuestionCounts: {} as Record<string, number>,
     posts: [] as Array<{
       id: string;
       slug: string;
@@ -178,7 +190,7 @@ export async function getWorkspaceData() {
     await ensureSeed();
 
     const isAdmin = actual.role === "admin";
-    const [recent, saved, userOrders, upiSettings, aiQuota, userSub, dbCategories, dbCustomQuestions, dbCustomExams, dbCustomSubjects, dbCustomTopics, dbCustomPosts, allUsers] = await Promise.all([
+    const [recent, saved, userOrders, upiSettings, aiQuota, userSub, dbCategories, dbCustomQuestions, dbCustomExams, dbCustomSubjects, dbCustomTopics, dbExamQuestions, dbCustomPosts, allUsers] = await Promise.all([
       db.select().from(attempts).where(eq(attempts.userId, actual.id)).orderBy(desc(attempts.startedAt)).limit(50),
       db.select().from(bookmarks).where(eq(bookmarks.userId, actual.id)).orderBy(desc(bookmarks.createdAt)),
       db.select().from(paymentOrders).where(eq(paymentOrders.userId, actual.id)).orderBy(desc(paymentOrders.createdAt)).limit(20),
@@ -190,6 +202,7 @@ export async function getWorkspaceData() {
       db.select().from(exams).orderBy(exams.name),
       db.select().from(subjects),
       db.select().from(topics),
+      db.select().from(examQuestions).orderBy(examQuestions.questionOrder),
       db.select().from(examPosts).orderBy(desc(examPosts.publishedAt)),
       isAdmin ? db.select({ id: users.id }).from(users) : Promise.resolve([]),
     ]);
@@ -212,7 +225,12 @@ export async function getWorkspaceData() {
 
     const questionOverlay = new Map<string, QuestionLike>();
     for (const q of staticAllQuestions) questionOverlay.set(q.id, q);
-    for (const q of dbCustomQuestions) questionOverlay.set(q.id, q);
+    for (const q of dbCustomQuestions) {
+      questionOverlay.set(q.id, {
+        ...q,
+        questionCode: q.questionCode || `QB-${q.id.slice(0, 6).toUpperCase()}`,
+      });
+    }
     const mergedQuestions: QuestionLike[] = Array.from(questionOverlay.values()).filter((q) => !q.deleted);
 
     const examOverlay = new Map<string, typeof staticCatalog.exams[number] & { deleted?: boolean }>();
@@ -226,12 +244,12 @@ export async function getWorkspaceData() {
     }
     const mergedExams = Array.from(examOverlay.values()).filter((e) => !e.deleted);
 
-    const subjectOverlay = new Map<string, typeof staticCatalog.subjects[number] & { deleted?: boolean }>();
+    const subjectOverlay = new Map<string, { id: string; examId: string | null; name: string; deleted?: boolean }>();
     for (const s of staticCatalog.subjects) subjectOverlay.set(s.id, s);
     for (const s of dbCustomSubjects) subjectOverlay.set(s.id, s);
     const mergedSubjects = Array.from(subjectOverlay.values()).filter((s) => !s.deleted);
 
-    const topicOverlay = new Map<string, typeof staticCatalog.topics[number] & { deleted?: boolean }>();
+    const topicOverlay = new Map<string, { id: string; subjectId: string; name: string; subtopics?: string[]; deleted?: boolean }>();
     for (const tp of staticCatalog.topics) topicOverlay.set(tp.id, tp);
     for (const tp of dbCustomTopics) topicOverlay.set(tp.id, tp);
     const mergedTopics = Array.from(topicOverlay.values()).filter((tp) => !tp.deleted);
@@ -240,6 +258,55 @@ export async function getWorkspaceData() {
     const subById = new Map(mergedSubjects.map((s) => [s.id, s]));
     const topicById = new Map(mergedTopics.map((tp) => [tp.id, tp]));
     const examById = new Map(mergedExams.map((ex) => [ex.id, ex]));
+
+    const resolvedExamQuestions: Array<{
+      id: string;
+      examId: string;
+      questionId: string;
+      questionOrder: number;
+      marksOverride: number | null;
+      negativeMarksOverride: number | null;
+    }> = [];
+    const seenExamQuestionKeys = new Set<string>();
+    const maxOrderByExam = new Map<string, number>();
+
+    for (const eqRow of dbExamQuestions) {
+      const key = `${eqRow.examId}:${eqRow.questionId}`;
+      seenExamQuestionKeys.add(key);
+      if (eqRow.deleted) continue;
+      if (!examById.has(eqRow.examId) || !qById.has(eqRow.questionId)) continue;
+      resolvedExamQuestions.push({
+        id: eqRow.id,
+        examId: eqRow.examId,
+        questionId: eqRow.questionId,
+        questionOrder: eqRow.questionOrder,
+        marksOverride: eqRow.marksOverride,
+        negativeMarksOverride: eqRow.negativeMarksOverride,
+      });
+      maxOrderByExam.set(eqRow.examId, Math.max(maxOrderByExam.get(eqRow.examId) ?? 0, eqRow.questionOrder));
+    }
+
+    for (const q of mergedQuestions) {
+      if (!q.examId || !examById.has(q.examId)) continue;
+      const key = `${q.examId}:${q.id}`;
+      if (seenExamQuestionKeys.has(key)) continue;
+      seenExamQuestionKeys.add(key);
+      const nextOrder = (maxOrderByExam.get(q.examId) ?? 0) + 1;
+      maxOrderByExam.set(q.examId, nextOrder);
+      resolvedExamQuestions.push({
+        id: `virtual:${q.examId}:${q.id}`,
+        examId: q.examId,
+        questionId: q.id,
+        questionOrder: nextOrder,
+        marksOverride: null,
+        negativeMarksOverride: null,
+      });
+    }
+
+    const examQuestionCounts: Record<string, number> = {};
+    for (const mapping of resolvedExamQuestions) {
+      examQuestionCounts[mapping.examId] = (examQuestionCounts[mapping.examId] ?? 0) + 1;
+    }
 
     const mistakeMap = new Map<string, { q: QuestionLike; wrongCount: number; lastWrongAt: string }>();
     for (const att of completed) {
@@ -301,6 +368,8 @@ export async function getWorkspaceData() {
       })),
       subjects: dbCustomSubjects,
       topics: dbCustomTopics,
+      examQuestions: resolvedExamQuestions,
+      examQuestionCounts,
       posts: dbCustomPosts.map((p) => ({
         ...p,
         slug: p.slug || slugify(p.titleEn),
@@ -334,7 +403,7 @@ export async function getWorkspaceData() {
         correctAnswers: q.correctAnswers,
         explanation: q.explanation,
         explanationHi: q.explanationHi,
-        examName: examById.get(q.examId)?.name ?? "",
+        examName: q.examId ? examById.get(q.examId)?.name ?? "" : "Question Bank",
         subjectName: subById.get(q.subjectId)?.name ?? "",
         topicName: q.topicId ? topicById.get(q.topicId)?.name ?? "" : "",
         wrongCount,
@@ -346,8 +415,13 @@ export async function getWorkspaceData() {
             users: allUsers.length,
             questions: mergedQuestions.map((q) => ({
               ...q,
-              createdAt: new Date().toISOString(),
-              updatedAt: new Date().toISOString(),
+              questionCode: q.questionCode || `QB-${q.id.slice(0, 6).toUpperCase()}`,
+              subtopic: q.subtopic ?? null,
+              solutionImage: q.solutionImage ?? null,
+              tags: q.tags ?? [],
+              source: q.source ?? null,
+              createdAt: q.createdAt ? new Date(q.createdAt).toISOString() : "2026-10-01T00:00:00.000Z",
+              updatedAt: q.updatedAt ? new Date(q.updatedAt).toISOString() : "2026-10-01T00:00:00.000Z",
             })),
             activeUsers: new Set(recent.map((a) => a.userId)).size,
           }

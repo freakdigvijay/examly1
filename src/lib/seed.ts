@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { users, attempts } from "@/db/schema";
+import { users, attempts, questions, examQuestions } from "@/db/schema";
 import { sql } from "drizzle-orm";
 import { hashPassword } from "@/lib/auth";
 import { getStaticCatalog, getStaticQuestions, slugify } from "@/lib/static-data";
@@ -159,11 +159,29 @@ async function seed() {
     await db.execute(sql`ALTER TABLE "exams" ADD COLUMN IF NOT EXISTS "slug" text`);
     await db.execute(sql`ALTER TABLE "exams" ADD COLUMN IF NOT EXISTS "deleted" boolean DEFAULT false NOT NULL`);
     await db.execute(sql`ALTER TABLE "subjects" ADD COLUMN IF NOT EXISTS "deleted" boolean DEFAULT false NOT NULL`);
+    await db.execute(sql`ALTER TABLE "subjects" ALTER COLUMN "exam_id" DROP NOT NULL`);
+    await db.execute(sql`ALTER TABLE "topics" ADD COLUMN IF NOT EXISTS "subtopics" jsonb DEFAULT '[]'::jsonb NOT NULL`);
     await db.execute(sql`ALTER TABLE "topics" ADD COLUMN IF NOT EXISTS "deleted" boolean DEFAULT false NOT NULL`);
+    await db.execute(sql`ALTER TABLE "questions" ALTER COLUMN "exam_id" DROP NOT NULL`);
+    await db.execute(sql`ALTER TABLE "questions" ADD COLUMN IF NOT EXISTS "question_code" text`);
+    await db.execute(sql`ALTER TABLE "questions" ADD COLUMN IF NOT EXISTS "subtopic" text`);
     await db.execute(sql`ALTER TABLE "questions" ADD COLUMN IF NOT EXISTS "text_hi" text`);
     await db.execute(sql`ALTER TABLE "questions" ADD COLUMN IF NOT EXISTS "options_hi" jsonb`);
     await db.execute(sql`ALTER TABLE "questions" ADD COLUMN IF NOT EXISTS "explanation_hi" text`);
     await db.execute(sql`ALTER TABLE "questions" ADD COLUMN IF NOT EXISTS "deleted" boolean DEFAULT false NOT NULL`);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS "exam_questions" (
+        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+        "exam_id" uuid NOT NULL,
+        "question_id" uuid NOT NULL,
+        "question_order" integer DEFAULT 1 NOT NULL,
+        "marks_override" integer,
+        "negative_marks_override" integer,
+        "deleted" boolean DEFAULT false NOT NULL,
+        "created_at" timestamp DEFAULT now() NOT NULL
+      )
+    `);
+    await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "exam_question_unique_idx" ON "exam_questions" ("exam_id", "question_id")`);
     await db.execute(sql`ALTER TABLE "subjects" DROP CONSTRAINT IF EXISTS "subjects_exam_id_exams_id_fk"`);
     await db.execute(sql`ALTER TABLE "topics" DROP CONSTRAINT IF EXISTS "topics_subject_id_subjects_id_fk"`);
     await db.execute(sql`ALTER TABLE "questions" DROP CONSTRAINT IF EXISTS "questions_exam_id_exams_id_fk"`);
@@ -319,5 +337,39 @@ async function seed() {
         completedAt: date,
       });
     }
+  }
+
+  // Safely backfill exam_questions mappings for any existing DB questions with examId that aren't mapped yet
+  try {
+    const [dbQs, existingMappings] = await Promise.all([
+      db.select({ id: questions.id, examId: questions.examId, deleted: questions.deleted }).from(questions),
+      db.select({ examId: examQuestions.examId, questionId: examQuestions.questionId }).from(examQuestions),
+    ]);
+    const mappedKeys = new Set(existingMappings.map((m) => `${m.examId}:${m.questionId}`));
+    const orderByExam = new Map<string, number>();
+    for (const m of existingMappings) {
+      orderByExam.set(m.examId, (orderByExam.get(m.examId) ?? 0) + 1);
+    }
+    const toBackfill: Array<typeof examQuestions.$inferInsert> = [];
+    for (const q of dbQs) {
+      if (!q.examId || q.deleted) continue;
+      const key = `${q.examId}:${q.id}`;
+      if (!mappedKeys.has(key)) {
+        mappedKeys.add(key);
+        const nextOrd = (orderByExam.get(q.examId) ?? 0) + 1;
+        orderByExam.set(q.examId, nextOrd);
+        toBackfill.push({
+          examId: q.examId,
+          questionId: q.id,
+          questionOrder: nextOrd,
+          deleted: false,
+        });
+      }
+    }
+    for (let i = 0; i < toBackfill.length; i += 100) {
+      await db.insert(examQuestions).values(toBackfill.slice(i, i + 100));
+    }
+  } catch (err) {
+    console.warn("[seed] exam_questions backfill skipped:", err instanceof Error ? err.message : err);
   }
 }
