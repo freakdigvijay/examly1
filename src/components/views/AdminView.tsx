@@ -395,10 +395,10 @@ function parseMappedCsvRows(
     const language = textHi ? "Bilingual" : "English";
 
     let error: string | undefined;
-    if (!subject) error = "Missing subject (CSV or Default)";
-    else if (!text) error = "Missing question text";
-    else if (options.length < 2) error = "Need at least 2 options";
-    else if (!correctAnswers.length) error = `Invalid answer "${correctRaw || "-"}"`;
+    if (!subject) error = "Missing Subject (provide in CSV column or select a Default Subject above)";
+    else if (!text) error = "Missing Question Text (question column is empty)";
+    else if (options.length < 2) error = `Need at least 2 non-empty options (found ${options.length})`;
+    else if (!correctAnswers.length) error = `Missing or Invalid Correct Answer "${correctRaw || "-"}" (use A, B, C, D or 1, 2, 3, 4)`;
 
     parsed.push({
       rowNumber: r,
@@ -494,10 +494,10 @@ function parseJsonBulkQuestions(
           .filter(Boolean);
 
     let error: string | undefined;
-    if (!subject) error = "Missing subject";
-    else if (!text) error = "Missing question text";
-    else if (options.length < 2) error = "Need at least 2 options";
-    else if (!correctAnswers.length) error = "Missing or invalid correctAnswers";
+    if (!subject) error = "Missing Subject (provide in JSON item or select a Default Subject above)";
+    else if (!text) error = "Missing Question Text (text or question field is empty)";
+    else if (options.length < 2) error = `Need at least 2 non-empty options (found ${options.length})`;
+    else if (!correctAnswers.length) error = "Missing or Invalid correctAnswers (provide valid index array or answer string)";
 
     return {
       rowNumber: idx + 1,
