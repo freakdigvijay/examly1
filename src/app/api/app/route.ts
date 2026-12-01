@@ -1271,35 +1271,40 @@ export async function POST(request: NextRequest) {
         }
 
         const insertedQs: Array<typeof questions.$inferSelect> = [];
-        for (let i = 0; i < prepared.length; i += 100) {
-          const chunk = prepared.slice(i, i + 100);
-          const rows = await db.insert(questions).values(chunk.map((c) => c.insertRow)).returning();
-          insertedQs.push(...rows);
-        }
-
-        // Link to exam_questions if an exam was specified for those rows
-        const existingMappings = await db.select().from(examQuestions);
-        const maxOrderByExam = new Map<string, number>();
-        for (const m of existingMappings) {
-          maxOrderByExam.set(m.examId, Math.max(maxOrderByExam.get(m.examId) ?? 0, m.questionOrder));
-        }
         const mappingsToCreate: Array<typeof examQuestions.$inferInsert> = [];
-        for (let i = 0; i < insertedQs.length; i++) {
-          const linkExamId = prepared[i]?.linkExamId;
-          const q = insertedQs[i];
-          if (linkExamId && q) {
-            const ord = (maxOrderByExam.get(linkExamId) ?? 0) + 1;
-            maxOrderByExam.set(linkExamId, ord);
-            mappingsToCreate.push({
-              examId: linkExamId,
-              questionId: q.id,
-              questionOrder: ord,
-              deleted: false,
-            });
+        try {
+          for (let i = 0; i < prepared.length; i += 100) {
+            const chunk = prepared.slice(i, i + 100);
+            const rows = await db.insert(questions).values(chunk.map((c) => c.insertRow)).returning();
+            insertedQs.push(...rows);
           }
-        }
-        for (let i = 0; i < mappingsToCreate.length; i += 100) {
-          await db.insert(examQuestions).values(mappingsToCreate.slice(i, i + 100));
+
+          // Link to exam_questions if an exam was specified for those rows
+          const existingMappings = await db.select().from(examQuestions);
+          const maxOrderByExam = new Map<string, number>();
+          for (const m of existingMappings) {
+            maxOrderByExam.set(m.examId, Math.max(maxOrderByExam.get(m.examId) ?? 0, m.questionOrder));
+          }
+          for (let i = 0; i < insertedQs.length; i++) {
+            const linkExamId = prepared[i]?.linkExamId;
+            const q = insertedQs[i];
+            if (linkExamId && q) {
+              const ord = (maxOrderByExam.get(linkExamId) ?? 0) + 1;
+              maxOrderByExam.set(linkExamId, ord);
+              mappingsToCreate.push({
+                examId: linkExamId,
+                questionId: q.id,
+                questionOrder: ord,
+                deleted: false,
+              });
+            }
+          }
+          for (let i = 0; i < mappingsToCreate.length; i += 100) {
+            await db.insert(examQuestions).values(mappingsToCreate.slice(i, i + 100));
+          }
+        } catch (dbErr) {
+          console.error("adminBulkQuestions DB insert error:", dbErr);
+          return error(dbErr instanceof Error ? `Database insert failed: ${dbErr.message}` : "Database insert failed.", 400);
         }
 
         return NextResponse.json({

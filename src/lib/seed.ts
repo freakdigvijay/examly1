@@ -70,7 +70,7 @@ async function seed() {
     await db.execute(sql`
       CREATE TABLE IF NOT EXISTS "subjects" (
         "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "exam_id" uuid NOT NULL REFERENCES "exams"("id") ON DELETE CASCADE,
+        "exam_id" uuid REFERENCES "exams"("id") ON DELETE CASCADE,
         "name" text NOT NULL
       )
     `);
@@ -84,7 +84,7 @@ async function seed() {
     await db.execute(sql`
       CREATE TABLE IF NOT EXISTS "questions" (
         "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "exam_id" uuid NOT NULL,
+        "exam_id" uuid,
         "subject_id" uuid NOT NULL,
         "topic_id" uuid,
         "text" text NOT NULL,
