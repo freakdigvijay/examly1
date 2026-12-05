@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
 import type { NextRequest } from "next/server";
 
 export const GOOGLE_COOKIE = "examly_google_oauth";
-const stateSecret = process.env.AUTH_SECRET ?? process.env.NEXTAUTH_SECRET ?? process.env.DATABASE_URL ?? "examly-local-oauth-state";
+const stateSecret = process.env.AUTH_SECRET ?? process.env.NEXTAUTH_SECRET ?? "examly-local-oauth-state";
 
 export function isGoogleConfigured() {
   return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);

@@ -16,5 +16,12 @@
       "binding": "WORKER_SELF_REFERENCE",
       "service": "allindiamocktest1"
     }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "allindiamocktest-db",
+      "database_id": "654eae72-ff1e-4b99-8bc4-88b64c31dbe4"
+    }
   ]
 }

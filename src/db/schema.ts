@@ -1,5 +1,4 @@
-import { pgTable, uuid, text, integer, boolean, timestamp, jsonb, uniqueIndex, serial } from "drizzle-orm/pg-core";
-import { randomUUID } from "crypto";
+import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export type UserStats = {
   tests_attempted: number;
@@ -53,8 +52,16 @@ export const DEFAULT_USER_STATS: UserStats = {
   max_score_sum: 0,
 };
 
-export const users = pgTable("users", {
-  id: uuid("id").primaryKey().defaultRandom(),
+export type ExamDateItem = { labelEn: string; labelHi: string; dateEn: string; dateHi: string };
+export type VacancyRow = { postEn: string; postHi: string; count: string; eligibilityEn: string; eligibilityHi: string };
+export type SyllabusSection = {
+  stageEn: string;
+  stageHi: string;
+  subjects: Array<{ nameEn: string; nameHi: string; marks: string; topicsEn: string[]; topicsHi: string[] }>;
+};
+
+export const users = sqliteTable("users", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
   name: text("name").notNull(),
   email: text("email").notNull().unique(),
   mobile: text("mobile").unique(),
@@ -62,189 +69,219 @@ export const users = pgTable("users", {
   role: text("role").notNull().default("student"),
   theme: text("theme").notNull().default("light"),
   membershipTier: text("membership_tier").notNull().default("free"),
-  membershipExpiresAt: timestamp("membership_expires_at"),
+  membershipExpiresAt: integer("membership_expires_at", { mode: "timestamp_ms" }),
   googleId: text("google_id").unique(),
   avatar: text("avatar"),
-  stats: jsonb("stats").$type<UserStats>().notNull().default(DEFAULT_USER_STATS),
-  bookmarkIds: integer("bookmark_ids").array().notNull().default([]),
-  mistakeIds: integer("mistake_ids").array().notNull().default([]),
-  bookmarkNotes: jsonb("bookmark_notes").$type<Record<string, BookmarkNoteEntry>>().notNull().default({}),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+  stats: text("stats", { mode: "json" }).$type<UserStats>().notNull().$defaultFn(() => ({ ...DEFAULT_USER_STATS })),
+  bookmarkIds: text("bookmark_ids", { mode: "json" }).$type<number[]>().notNull().$defaultFn(() => []),
+  mistakeIds: text("mistake_ids", { mode: "json" }).$type<number[]>().notNull().$defaultFn(() => []),
+  bookmarkNotes: text("bookmark_notes", { mode: "json" }).$type<Record<string, BookmarkNoteEntry>>().notNull().$defaultFn(() => ({})),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
-export const sessions = pgTable("sessions", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("sessions_user_idx").on(table.userId),
+    index("sessions_expires_idx").on(table.expiresAt),
+  ]
+);
+
+export const passwordResets = sqliteTable("password_resets", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   tokenHash: text("token_hash").notNull().unique(),
-  expiresAt: timestamp("expires_at").notNull(),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  usedAt: integer("used_at", { mode: "timestamp_ms" }),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
-export const passwordResets = pgTable("password_resets", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  tokenHash: text("token_hash").notNull().unique(),
-  expiresAt: timestamp("expires_at").notNull(),
-  usedAt: timestamp("used_at"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const questions = sqliteTable(
+  "questions",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    numericId: integer("numeric_id"),
+    topicSeq: integer("topic_seq").notNull().default(0),
+    examId: text("exam_id"),
+    questionCode: text("question_code"),
+    subjectId: text("subject_id").notNull(),
+    topicId: text("topic_id"),
+    subtopic: text("subtopic"),
+    content: text("content", { mode: "json" }).$type<BilingualQuestionContent>().notNull(),
+    image: text("image"),
+    type: text("type").notNull().default("single"),
+    correctAnswers: text("correct_answers", { mode: "json" }).$type<number[]>().notNull(),
+    explanation: text("explanation", { mode: "json" }).$type<BilingualExplanation>().notNull(),
+    solutionImage: text("solution_image"),
+    difficulty: text("difficulty").notNull().default("Medium"),
+    marks: integer("marks").notNull().default(1),
+    negativeMarks: integer("negative_marks").notNull().default(0),
+    language: text("language").notNull().default("English"),
+    source: text("source"),
+    importSheet: text("import_sheet"),
+    year: integer("year"),
+    tags: text("tags", { mode: "json" }).$type<string[]>().notNull().$defaultFn(() => []),
+    active: integer("active", { mode: "boolean" }).notNull().default(true),
+    deleted: integer("deleted", { mode: "boolean" }).notNull().default(false),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  },
+  (table) => [
+    uniqueIndex("questions_numeric_id_idx").on(table.numericId),
+    index("questions_topic_seq_idx").on(table.topicId, table.deleted, table.active, table.topicSeq),
+    index("questions_subject_seq_idx").on(table.subjectId, table.deleted, table.active, table.topicSeq),
+    index("questions_seq_idx").on(table.topicSeq),
+    index("questions_exam_idx").on(table.examId, table.deleted, table.active),
+    index("questions_import_sheet_idx").on(table.importSheet),
+  ]
+);
 
-export const questions = pgTable("questions", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  numericId: serial("numeric_id"),
-  examId: text("exam_id"),
-  questionCode: text("question_code"),
-  subjectId: text("subject_id").notNull(),
-  topicId: text("topic_id"),
-  subtopic: text("subtopic"),
-  content: jsonb("content").$type<BilingualQuestionContent>().notNull(),
-  image: text("image"),
-  type: text("type").notNull().default("single"),
-  correctAnswers: jsonb("correct_answers").$type<number[]>().notNull(),
-  explanation: jsonb("explanation").$type<BilingualExplanation>().notNull(),
-  solutionImage: text("solution_image"),
-  difficulty: text("difficulty").notNull().default("Medium"),
-  marks: integer("marks").notNull().default(1),
-  negativeMarks: integer("negative_marks").notNull().default(0),
-  language: text("language").notNull().default("English"),
-  source: text("source"),
-  importSheet: text("import_sheet"),
-  year: integer("year"),
-  tags: jsonb("tags").$type<string[]>().notNull().default([]),
-  active: boolean("active").notNull().default(true),
-  deleted: boolean("deleted").notNull().default(false),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
-});
-
-export const examQuestions = pgTable(
+export const examQuestions = sqliteTable(
   "exam_questions",
   {
-    id: uuid("id").primaryKey().defaultRandom(),
-    examId: uuid("exam_id").notNull(),
-    questionId: uuid("question_id").notNull(),
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    examId: text("exam_id").notNull(),
+    questionId: text("question_id").notNull(),
     questionOrder: integer("question_order").notNull().default(1),
     marksOverride: integer("marks_override"),
     negativeMarksOverride: integer("negative_marks_override"),
-    deleted: boolean("deleted").notNull().default(false),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
+    deleted: integer("deleted", { mode: "boolean" }).notNull().default(false),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   },
   (table) => [uniqueIndex("exam_question_unique_idx").on(table.examId, table.questionId)]
 );
 
-export const testAttempts = pgTable("test_attempts", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  examId: uuid("exam_id"),
-  title: text("title").notNull(),
-  mode: text("mode").notNull().default("practice"),
-  status: text("status").notNull().default("completed"),
-  questionIds: jsonb("question_ids").$type<string[]>().notNull(),
-  responses: jsonb("responses").$type<Record<string, AttemptResponseItem>>().notNull().default({}),
-  duration: integer("duration").notNull().default(30),
-  negativeMarking: boolean("negative_marking").notNull().default(true),
-  score: integer("score").notNull().default(0),
-  maxScore: integer("max_score").notNull().default(0),
-  correct: integer("correct").notNull().default(0),
-  incorrect: integer("incorrect").notNull().default(0),
-  timeSpent: integer("time_spent").notNull().default(0),
-  startedAt: timestamp("started_at").notNull().defaultNow(),
-  completedAt: timestamp("completed_at").notNull().defaultNow(),
-});
+export const testAttempts = sqliteTable(
+  "test_attempts",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    examId: text("exam_id"),
+    title: text("title").notNull(),
+    mode: text("mode").notNull().default("practice"),
+    status: text("status").notNull().default("completed"),
+    questionIds: text("question_ids", { mode: "json" }).$type<string[]>().notNull(),
+    responses: text("responses", { mode: "json" }).$type<Record<string, AttemptResponseItem>>().notNull().$defaultFn(() => ({})),
+    duration: integer("duration").notNull().default(30),
+    negativeMarking: integer("negative_marking", { mode: "boolean" }).notNull().default(true),
+    score: integer("score").notNull().default(0),
+    maxScore: integer("max_score").notNull().default(0),
+    correct: integer("correct").notNull().default(0),
+    incorrect: integer("incorrect").notNull().default(0),
+    timeSpent: integer("time_spent").notNull().default(0),
+    startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+    completedAt: integer("completed_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  },
+  (table) => [index("test_attempts_user_completed_idx").on(table.userId, table.completedAt)]
+);
 
-export type ExamDateItem = { labelEn: string; labelHi: string; dateEn: string; dateHi: string };
-export type VacancyRow = { postEn: string; postHi: string; count: string; eligibilityEn: string; eligibilityHi: string };
-export type SyllabusSection = { stageEn: string; stageHi: string; subjects: Array<{ nameEn: string; nameHi: string; marks: string; topicsEn: string[]; topicsHi: string[] }> };
-
-export const newsletterSubscribers = pgTable("newsletter_subscribers", {
-  id: uuid("id").primaryKey().defaultRandom(),
+export const newsletterSubscribers = sqliteTable("newsletter_subscribers", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
   email: text("email").notNull().unique(),
   language: text("language").notNull().default("both"),
-  categories: jsonb("categories").$type<string[]>().notNull().default([]),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
+  categories: text("categories", { mode: "json" }).$type<string[]>().notNull().$defaultFn(() => []),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
-export const paymentOrders = pgTable("payment_orders", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  orderCode: text("order_code").notNull().unique(),
-  planId: text("plan_id").notNull(),
-  amountInr: integer("amount_inr").notNull(),
-  currency: text("currency").notNull().default("INR"),
-  provider: text("provider").notNull().default("youpi_pg"),
-  gatewaySessionId: text("gateway_session_id"),
-  checkoutUrl: text("checkout_url"),
-  upiIntentUrl: text("upi_intent_url").notNull(),
-  utrNumber: text("utr_number"),
-  settlementState: text("settlement_state").notNull().default("PENDING"),
-  status: text("status").notNull().default("pending"),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  paidAt: timestamp("paid_at"),
-});
+export const paymentOrders = sqliteTable(
+  "payment_orders",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    orderCode: text("order_code").notNull().unique(),
+    planId: text("plan_id").notNull(),
+    amountInr: integer("amount_inr").notNull(),
+    currency: text("currency").notNull().default("INR"),
+    provider: text("provider").notNull().default("youpi_pg"),
+    gatewaySessionId: text("gateway_session_id"),
+    checkoutUrl: text("checkout_url"),
+    upiIntentUrl: text("upi_intent_url").notNull(),
+    utrNumber: text("utr_number"),
+    settlementState: text("settlement_state").notNull().default("PENDING"),
+    status: text("status").notNull().default("pending"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+    paidAt: integer("paid_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    index("payment_orders_user_created_idx").on(table.userId, table.createdAt),
+    index("payment_orders_utr_idx").on(table.utrNumber),
+  ]
+);
 
-export const paymentSettings = pgTable("payment_settings", {
-  id: uuid("id").primaryKey().defaultRandom(),
+export const paymentSettings = sqliteTable("payment_settings", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
   key: text("key").notNull().unique().default("default"),
   upiVpa: text("upi_vpa").notNull(),
   payeeName: text("payee_name").notNull(),
   customQrDataUrl: text("custom_qr_data_url"),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
-export const systemSettings = pgTable("system_settings", {
-  id: uuid("id").primaryKey().defaultRandom(),
+export const systemSettings = sqliteTable("system_settings", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
   key: text("key").notNull().unique().default("default"),
   defaultTestDuration: integer("default_test_duration").notNull().default(30),
   defaultQuestionCount: integer("default_question_count").notNull().default(25),
-  defaultNegativeMarking: boolean("default_negative_marking").notNull().default(true),
+  defaultNegativeMarking: integer("default_negative_marking", { mode: "boolean" }).notNull().default(true),
   defaultDifficulty: text("default_difficulty").notNull().default("Medium"),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
-export const mockTests = pgTable("mock_tests", {
-  id: uuid("id").primaryKey().defaultRandom(),
+export const mockTests = sqliteTable("mock_tests", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
   title: text("title").notNull(),
   description: text("description"),
   examId: text("exam_id"),
-  subjectIds: jsonb("subject_ids").$type<string[]>().notNull().default([]),
-  topicIds: jsonb("topic_ids").$type<string[]>().notNull().default([]),
+  subjectIds: text("subject_ids", { mode: "json" }).$type<string[]>().notNull().$defaultFn(() => []),
+  topicIds: text("topic_ids", { mode: "json" }).$type<string[]>().notNull().$defaultFn(() => []),
   defaultDuration: integer("default_duration").notNull().default(30),
   questionCount: integer("question_count").notNull().default(25),
   easyCount: integer("easy_count").notNull().default(8),
   mediumCount: integer("medium_count").notNull().default(12),
   hardCount: integer("hard_count").notNull().default(5),
-  negativeMarking: boolean("negative_marking").notNull().default(true),
-  active: boolean("active").notNull().default(true),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  negativeMarking: integer("negative_marking", { mode: "boolean" }).notNull().default(true),
+  active: integer("active", { mode: "boolean" }).notNull().default(true),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
-export const aiUsageLogs = pgTable(
+export const aiUsageLogs = sqliteTable(
   "ai_usage_logs",
   {
-    id: uuid("id").primaryKey().defaultRandom(),
-    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     usageDate: text("usage_date").notNull(),
     count: integer("count").notNull().default(0),
-    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   },
   (table) => [uniqueIndex("ai_usage_user_date_idx").on(table.userId, table.usageDate)]
 );
 
-export const supportThreads = pgTable("support_threads", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  userId: uuid("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
+export const supportThreads = sqliteTable("support_threads", {
+  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+  userId: text("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
   status: text("status").notNull().default("open"),
-  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
-export const supportMessages = pgTable("support_messages", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  senderRole: text("sender_role").notNull().default("student"),
-  senderId: uuid("sender_id").notNull(),
-  senderName: text("sender_name").notNull(),
-  message: text("message").notNull(),
-  readByAdmin: boolean("read_by_admin").notNull().default(false),
-  readByStudent: boolean("read_by_student").notNull().default(false),
-  createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+export const supportMessages = sqliteTable(
+  "support_messages",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    senderRole: text("sender_role").notNull().default("student"),
+    senderId: text("sender_id").notNull(),
+    senderName: text("sender_name").notNull(),
+    message: text("message").notNull(),
+    readByAdmin: integer("read_by_admin", { mode: "boolean" }).notNull().default(false),
+    readByStudent: integer("read_by_student", { mode: "boolean" }).notNull().default(false),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  },
+  (table) => [index("support_messages_user_created_idx").on(table.userId, table.createdAt)]
+);

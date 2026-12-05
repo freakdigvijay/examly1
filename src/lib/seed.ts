@@ -1,4 +1,4 @@
-import { db, isNeonConfigured } from "@/db";
+import { db, isD1Configured } from "@/db";
 import { users, testAttempts, DEFAULT_USER_STATS } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { hashPassword } from "@/lib/auth";
@@ -20,232 +20,237 @@ export function ensureSeed() {
 }
 
 async function seed() {
-  if (isNeonConfigured()) {
-    // Fast path for warm Cloudflare Worker isolates: skip all 20+ DDL roundtrips if schema & users already exist
+  if (isD1Configured()) {
+    // Fast path for warm Cloudflare Worker isolates: skip DDL statements if D1 schema & users already exist
     try {
       const quickCheck = await db.select({ id: users.id, stats: users.stats }).from(users).limit(1);
       if (quickCheck.length > 0 && quickCheck[0].stats !== undefined) {
         return;
       }
     } catch {
-      // Schema not yet initialized; fall through to idempotent bootstrap below
+      // Schema not yet initialized; fall through to idempotent SQLite DDL bootstrap below
     }
 
-    await db.execute(sql`CREATE SEQUENCE IF NOT EXISTS "questions_numeric_id_seq" START WITH 20001 INCREMENT BY 1`);
-
-    await db.execute(sql`
+    await db.run(sql`
       CREATE TABLE IF NOT EXISTS "users" (
-        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "name" text NOT NULL,
-        "email" text NOT NULL UNIQUE,
-        "mobile" text UNIQUE,
-        "password_hash" text NOT NULL,
-        "role" text DEFAULT 'student' NOT NULL,
-        "theme" text DEFAULT 'light' NOT NULL,
-        "membership_tier" text DEFAULT 'free' NOT NULL,
-        "membership_expires_at" timestamp,
-        "google_id" text UNIQUE,
-        "avatar" text,
-        "stats" jsonb DEFAULT '{"tests_attempted":0,"questions_solved":0,"correct_answers":0,"time_invested_sec":0,"streak_days":0,"last_active_date":null,"score_sum":0,"max_score_sum":0}'::jsonb NOT NULL,
-        "bookmark_ids" integer[] DEFAULT '{}'::integer[] NOT NULL,
-        "mistake_ids" integer[] DEFAULT '{}'::integer[] NOT NULL,
-        "bookmark_notes" jsonb DEFAULT '{}'::jsonb NOT NULL,
-        "created_at" timestamp DEFAULT now() NOT NULL
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "name" TEXT NOT NULL,
+        "email" TEXT NOT NULL UNIQUE,
+        "mobile" TEXT UNIQUE,
+        "password_hash" TEXT NOT NULL,
+        "role" TEXT NOT NULL DEFAULT 'student',
+        "theme" TEXT NOT NULL DEFAULT 'light',
+        "membership_tier" TEXT NOT NULL DEFAULT 'free',
+        "membership_expires_at" INTEGER,
+        "google_id" TEXT UNIQUE,
+        "avatar" TEXT,
+        "stats" TEXT NOT NULL DEFAULT '{"tests_attempted":0,"questions_solved":0,"correct_answers":0,"time_invested_sec":0,"streak_days":0,"last_active_date":null,"score_sum":0,"max_score_sum":0}',
+        "bookmark_ids" TEXT NOT NULL DEFAULT '[]',
+        "mistake_ids" TEXT NOT NULL DEFAULT '[]',
+        "bookmark_notes" TEXT NOT NULL DEFAULT '{}',
+        "created_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
     `);
-    await db.execute(sql`
+    await db.run(sql`
       CREATE TABLE IF NOT EXISTS "sessions" (
-        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "user_id" uuid NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
-        "token_hash" text NOT NULL UNIQUE,
-        "expires_at" timestamp NOT NULL
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+        "token_hash" TEXT NOT NULL UNIQUE,
+        "expires_at" INTEGER NOT NULL
       )
     `);
-    await db.execute(sql`
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "sessions_user_idx" ON "sessions" ("user_id")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "sessions_expires_idx" ON "sessions" ("expires_at")`);
+
+    await db.run(sql`
       CREATE TABLE IF NOT EXISTS "password_resets" (
-        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "user_id" uuid NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
-        "token_hash" text NOT NULL UNIQUE,
-        "expires_at" timestamp NOT NULL,
-        "used_at" timestamp,
-        "created_at" timestamp DEFAULT now() NOT NULL
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+        "token_hash" TEXT NOT NULL UNIQUE,
+        "expires_at" INTEGER NOT NULL,
+        "used_at" INTEGER,
+        "created_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
     `);
-    await db.execute(sql`
+
+    await db.run(sql`
       CREATE TABLE IF NOT EXISTS "questions" (
-        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "numeric_id" integer DEFAULT nextval('questions_numeric_id_seq') NOT NULL UNIQUE,
-        "exam_id" text,
-        "question_code" text,
-        "subject_id" text NOT NULL,
-        "topic_id" text,
-        "subtopic" text,
-        "content" jsonb NOT NULL,
-        "image" text,
-        "type" text DEFAULT 'single' NOT NULL,
-        "correct_answers" jsonb NOT NULL,
-        "explanation" jsonb NOT NULL,
-        "solution_image" text,
-        "difficulty" text DEFAULT 'Medium' NOT NULL,
-        "marks" integer DEFAULT 1 NOT NULL,
-        "negative_marks" integer DEFAULT 0 NOT NULL,
-        "language" text DEFAULT 'English' NOT NULL,
-        "source" text,
-        "import_sheet" text,
-        "year" integer,
-        "tags" jsonb DEFAULT '[]'::jsonb NOT NULL,
-        "active" boolean DEFAULT true NOT NULL,
-        "deleted" boolean DEFAULT false NOT NULL,
-        "created_at" timestamp DEFAULT now() NOT NULL,
-        "updated_at" timestamp DEFAULT now() NOT NULL
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "numeric_id" INTEGER,
+        "topic_seq" INTEGER NOT NULL DEFAULT 0,
+        "exam_id" TEXT,
+        "question_code" TEXT,
+        "subject_id" TEXT NOT NULL,
+        "topic_id" TEXT,
+        "subtopic" TEXT,
+        "content" TEXT NOT NULL,
+        "image" TEXT,
+        "type" TEXT NOT NULL DEFAULT 'single',
+        "correct_answers" TEXT NOT NULL,
+        "explanation" TEXT NOT NULL,
+        "solution_image" TEXT,
+        "difficulty" TEXT NOT NULL DEFAULT 'Medium',
+        "marks" INTEGER NOT NULL DEFAULT 1,
+        "negative_marks" INTEGER NOT NULL DEFAULT 0,
+        "language" TEXT NOT NULL DEFAULT 'English',
+        "source" TEXT,
+        "import_sheet" TEXT,
+        "year" INTEGER,
+        "tags" TEXT NOT NULL DEFAULT '[]',
+        "active" INTEGER NOT NULL DEFAULT 1,
+        "deleted" INTEGER NOT NULL DEFAULT 0,
+        "created_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000),
+        "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
     `);
-    await db.execute(sql`
+    await db.run(sql`CREATE UNIQUE INDEX IF NOT EXISTS "questions_numeric_id_idx" ON "questions" ("numeric_id")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_topic_seq_idx" ON "questions" ("topic_id", "deleted", "active", "topic_seq")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_subject_seq_idx" ON "questions" ("subject_id", "deleted", "active", "topic_seq")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_seq_idx" ON "questions" ("topic_seq")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_exam_idx" ON "questions" ("exam_id", "deleted", "active")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_import_sheet_idx" ON "questions" ("import_sheet")`);
+
+    await db.run(sql`
       CREATE TABLE IF NOT EXISTS "exam_questions" (
-        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "exam_id" uuid NOT NULL,
-        "question_id" uuid NOT NULL,
-        "question_order" integer DEFAULT 1 NOT NULL,
-        "marks_override" integer,
-        "negative_marks_override" integer,
-        "deleted" boolean DEFAULT false NOT NULL,
-        "created_at" timestamp DEFAULT now() NOT NULL
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "exam_id" TEXT NOT NULL,
+        "question_id" TEXT NOT NULL,
+        "question_order" INTEGER NOT NULL DEFAULT 1,
+        "marks_override" INTEGER,
+        "negative_marks_override" INTEGER,
+        "deleted" INTEGER NOT NULL DEFAULT 0,
+        "created_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
     `);
-    await db.execute(sql`
+    await db.run(sql`CREATE UNIQUE INDEX IF NOT EXISTS "exam_question_unique_idx" ON "exam_questions" ("exam_id", "question_id")`);
+
+    await db.run(sql`
       CREATE TABLE IF NOT EXISTS "test_attempts" (
-        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "user_id" uuid NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
-        "exam_id" uuid,
-        "title" text NOT NULL,
-        "mode" text DEFAULT 'practice' NOT NULL,
-        "status" text DEFAULT 'completed' NOT NULL,
-        "question_ids" jsonb NOT NULL,
-        "responses" jsonb DEFAULT '{}'::jsonb NOT NULL,
-        "duration" integer DEFAULT 30 NOT NULL,
-        "negative_marking" boolean DEFAULT true NOT NULL,
-        "score" integer DEFAULT 0 NOT NULL,
-        "max_score" integer DEFAULT 0 NOT NULL,
-        "correct" integer DEFAULT 0 NOT NULL,
-        "incorrect" integer DEFAULT 0 NOT NULL,
-        "time_spent" integer DEFAULT 0 NOT NULL,
-        "started_at" timestamp DEFAULT now() NOT NULL,
-        "completed_at" timestamp DEFAULT now() NOT NULL
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+        "exam_id" TEXT,
+        "title" TEXT NOT NULL,
+        "mode" TEXT NOT NULL DEFAULT 'practice',
+        "status" TEXT NOT NULL DEFAULT 'completed',
+        "question_ids" TEXT NOT NULL,
+        "responses" TEXT NOT NULL DEFAULT '{}',
+        "duration" INTEGER NOT NULL DEFAULT 30,
+        "negative_marking" INTEGER NOT NULL DEFAULT 1,
+        "score" INTEGER NOT NULL DEFAULT 0,
+        "max_score" INTEGER NOT NULL DEFAULT 0,
+        "correct" INTEGER NOT NULL DEFAULT 0,
+        "incorrect" INTEGER NOT NULL DEFAULT 0,
+        "time_spent" INTEGER NOT NULL DEFAULT 0,
+        "started_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000),
+        "completed_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
     `);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "test_attempts_user_completed_idx" ON "test_attempts" ("user_id", "completed_at" DESC)`);
 
-    await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "theme" text DEFAULT 'light' NOT NULL`);
-    await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "membership_tier" text DEFAULT 'free' NOT NULL`);
-    await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "membership_expires_at" timestamp`);
-    await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "stats" jsonb DEFAULT '{"tests_attempted":0,"questions_solved":0,"correct_answers":0,"time_invested_sec":0,"streak_days":0,"last_active_date":null,"score_sum":0,"max_score_sum":0}'::jsonb NOT NULL`);
-    await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "bookmark_ids" integer[] DEFAULT '{}'::integer[] NOT NULL`);
-    await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "mistake_ids" integer[] DEFAULT '{}'::integer[] NOT NULL`);
-    await db.execute(sql`ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "bookmark_notes" jsonb DEFAULT '{}'::jsonb NOT NULL`);
-
-    await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "exam_question_unique_idx" ON "exam_questions" ("exam_id", "question_id")`);
-    await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "questions_numeric_id_idx" ON "questions" ("numeric_id")`);
-    await db.execute(sql`CREATE INDEX IF NOT EXISTS "test_attempts_user_completed_idx" ON "test_attempts" ("user_id", "completed_at" DESC)`);
-    await db.execute(sql`CREATE INDEX IF NOT EXISTS "sessions_user_idx" ON "sessions" ("user_id")`);
-
-    await db.execute(sql`
+    await db.run(sql`
       CREATE TABLE IF NOT EXISTS "newsletter_subscribers" (
-        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "email" text NOT NULL UNIQUE,
-        "language" text DEFAULT 'both' NOT NULL,
-        "categories" jsonb DEFAULT '[]'::jsonb NOT NULL,
-        "created_at" timestamp DEFAULT now() NOT NULL
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "email" TEXT NOT NULL UNIQUE,
+        "language" TEXT NOT NULL DEFAULT 'both',
+        "categories" TEXT NOT NULL DEFAULT '[]',
+        "created_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
     `);
-    await db.execute(sql`
+    await db.run(sql`
       CREATE TABLE IF NOT EXISTS "payment_orders" (
-        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "user_id" uuid NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
-        "order_code" text NOT NULL UNIQUE,
-        "plan_id" text NOT NULL,
-        "amount_inr" integer NOT NULL,
-        "currency" text DEFAULT 'INR' NOT NULL,
-        "provider" text DEFAULT 'youpi_pg' NOT NULL,
-        "gateway_session_id" text,
-        "checkout_url" text,
-        "upi_intent_url" text NOT NULL,
-        "utr_number" text,
-        "settlement_state" text DEFAULT 'PENDING' NOT NULL,
-        "status" text DEFAULT 'pending' NOT NULL,
-        "created_at" timestamp DEFAULT now() NOT NULL,
-        "paid_at" timestamp
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+        "order_code" TEXT NOT NULL UNIQUE,
+        "plan_id" TEXT NOT NULL,
+        "amount_inr" INTEGER NOT NULL,
+        "currency" TEXT NOT NULL DEFAULT 'INR',
+        "provider" TEXT NOT NULL DEFAULT 'youpi_pg',
+        "gateway_session_id" TEXT,
+        "checkout_url" TEXT,
+        "upi_intent_url" TEXT NOT NULL,
+        "utr_number" TEXT,
+        "settlement_state" TEXT NOT NULL DEFAULT 'PENDING',
+        "status" TEXT NOT NULL DEFAULT 'pending',
+        "created_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000),
+        "paid_at" INTEGER
       )
     `);
-    await db.execute(sql`
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "payment_orders_user_created_idx" ON "payment_orders" ("user_id", "created_at" DESC)`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "payment_orders_utr_idx" ON "payment_orders" ("utr_number")`);
+
+    await db.run(sql`
       CREATE TABLE IF NOT EXISTS "payment_settings" (
-        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "key" text DEFAULT 'default' NOT NULL UNIQUE,
-        "upi_vpa" text NOT NULL,
-        "payee_name" text NOT NULL,
-        "custom_qr_data_url" text,
-        "updated_at" timestamp DEFAULT now() NOT NULL
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "key" TEXT NOT NULL UNIQUE DEFAULT 'default',
+        "upi_vpa" TEXT NOT NULL,
+        "payee_name" TEXT NOT NULL,
+        "custom_qr_data_url" TEXT,
+        "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
     `);
-    await db.execute(sql`
+    await db.run(sql`
       CREATE TABLE IF NOT EXISTS "system_settings" (
-        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "key" text DEFAULT 'default' NOT NULL UNIQUE,
-        "default_test_duration" integer DEFAULT 30 NOT NULL,
-        "default_question_count" integer DEFAULT 25 NOT NULL,
-        "default_negative_marking" boolean DEFAULT true NOT NULL,
-        "default_difficulty" text DEFAULT 'Medium' NOT NULL,
-        "updated_at" timestamp DEFAULT now() NOT NULL
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "key" TEXT NOT NULL UNIQUE DEFAULT 'default',
+        "default_test_duration" INTEGER NOT NULL DEFAULT 30,
+        "default_question_count" INTEGER NOT NULL DEFAULT 25,
+        "default_negative_marking" INTEGER NOT NULL DEFAULT 1,
+        "default_difficulty" TEXT NOT NULL DEFAULT 'Medium',
+        "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
     `);
-    await db.execute(sql`
+    await db.run(sql`
       CREATE TABLE IF NOT EXISTS "mock_tests" (
-        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "title" text NOT NULL,
-        "description" text,
-        "exam_id" text,
-        "subject_ids" jsonb DEFAULT '[]'::jsonb NOT NULL,
-        "topic_ids" jsonb DEFAULT '[]'::jsonb NOT NULL,
-        "default_duration" integer DEFAULT 30 NOT NULL,
-        "question_count" integer DEFAULT 25 NOT NULL,
-        "easy_count" integer DEFAULT 8 NOT NULL,
-        "medium_count" integer DEFAULT 12 NOT NULL,
-        "hard_count" integer DEFAULT 5 NOT NULL,
-        "negative_marking" boolean DEFAULT true NOT NULL,
-        "active" boolean DEFAULT true NOT NULL,
-        "created_at" timestamp DEFAULT now() NOT NULL,
-        "updated_at" timestamp DEFAULT now() NOT NULL
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "title" TEXT NOT NULL,
+        "description" TEXT,
+        "exam_id" TEXT,
+        "subject_ids" TEXT NOT NULL DEFAULT '[]',
+        "topic_ids" TEXT NOT NULL DEFAULT '[]',
+        "default_duration" INTEGER NOT NULL DEFAULT 30,
+        "question_count" INTEGER NOT NULL DEFAULT 25,
+        "easy_count" INTEGER NOT NULL DEFAULT 8,
+        "medium_count" INTEGER NOT NULL DEFAULT 12,
+        "hard_count" INTEGER NOT NULL DEFAULT 5,
+        "negative_marking" INTEGER NOT NULL DEFAULT 1,
+        "active" INTEGER NOT NULL DEFAULT 1,
+        "created_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000),
+        "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
     `);
-    await db.execute(sql`
+    await db.run(sql`
       CREATE TABLE IF NOT EXISTS "ai_usage_logs" (
-        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "user_id" uuid NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
-        "usage_date" text NOT NULL,
-        "count" integer DEFAULT 0 NOT NULL,
-        "updated_at" timestamp DEFAULT now() NOT NULL
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+        "usage_date" TEXT NOT NULL,
+        "count" INTEGER NOT NULL DEFAULT 0,
+        "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
     `);
-    await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "ai_usage_user_date_idx" ON "ai_usage_logs" ("user_id", "usage_date")`);
-    await db.execute(sql`
+    await db.run(sql`CREATE UNIQUE INDEX IF NOT EXISTS "ai_usage_user_date_idx" ON "ai_usage_logs" ("user_id", "usage_date")`);
+
+    await db.run(sql`
       CREATE TABLE IF NOT EXISTS "support_threads" (
-        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "user_id" uuid NOT NULL UNIQUE REFERENCES "users"("id") ON DELETE CASCADE,
-        "status" text DEFAULT 'open' NOT NULL,
-        "updated_at" timestamp DEFAULT now() NOT NULL
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "user_id" TEXT NOT NULL UNIQUE REFERENCES "users"("id") ON DELETE CASCADE,
+        "status" TEXT NOT NULL DEFAULT 'open',
+        "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
     `);
-    await db.execute(sql`
+    await db.run(sql`
       CREATE TABLE IF NOT EXISTS "support_messages" (
-        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "user_id" uuid NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
-        "sender_role" text DEFAULT 'student' NOT NULL,
-        "sender_id" uuid NOT NULL,
-        "sender_name" text NOT NULL,
-        "message" text NOT NULL,
-        "read_by_admin" boolean DEFAULT false NOT NULL,
-        "read_by_student" boolean DEFAULT false NOT NULL,
-        "created_at" timestamp DEFAULT now() NOT NULL
+        "id" TEXT PRIMARY KEY NOT NULL,
+        "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+        "sender_role" TEXT NOT NULL DEFAULT 'student',
+        "sender_id" TEXT NOT NULL,
+        "sender_name" TEXT NOT NULL,
+        "message" TEXT NOT NULL,
+        "read_by_admin" INTEGER NOT NULL DEFAULT 0,
+        "read_by_student" INTEGER NOT NULL DEFAULT 0,
+        "created_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
     `);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "support_messages_user_created_idx" ON "support_messages" ("user_id", "created_at")`);
   }
 
   const existingUsers = await db.select({ id: users.id }).from(users).limit(1);
@@ -352,7 +357,11 @@ async function seed() {
     });
 
     if (seededRows.length) {
-      await db.insert(testAttempts).values(seededRows.map((row) => ({ ...row, userId: demo.id })));
+      // Chunk inserts by 4 rows to stay under D1's 100 bound-parameter limit per statement
+      const rowsWithUser = seededRows.map((row) => ({ ...row, userId: demo.id }));
+      for (let i = 0; i < rowsWithUser.length; i += 4) {
+        await db.insert(testAttempts).values(rowsWithUser.slice(i, i + 4));
+      }
     }
   } else {
     const demoRows = await db.select().from(users).where(eq(users.email, "demo@examly.com")).limit(1);

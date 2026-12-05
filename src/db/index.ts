@@ -1,15 +1,17 @@
 import { randomUUID } from "crypto";
 import { Column, getTableColumns, getTableName, is, Param, SQL, StringChunk, Table } from "drizzle-orm";
-import { drizzle, type NeonHttpDatabase } from "drizzle-orm/neon-http";
-import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
+import { drizzle, type AnyD1Database, type DrizzleD1Database } from "drizzle-orm/d1";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 import * as schema from "./schema";
 
-type Database = NeonHttpDatabase;
+export type Database = DrizzleD1Database;
 type Row = Record<string, unknown>;
 type ColumnWithTable = Column & { table?: Table };
 
+const d1DbCache = new WeakMap<object, Database>();
+
 const globalForDb = globalThis as typeof globalThis & {
-  __examlyDb?: Database;
+  __examlyMemoryDb?: Database;
   __examlyMemoryStore?: Map<string, Row[]>;
   __examlySerialCounter?: Record<string, number>;
 };
@@ -40,30 +42,17 @@ const tableRegistry = new Map<string, Table>([
   [getTableName(schema.supportMessages), schema.supportMessages],
 ]);
 
-function nextMemorySerial(key: string): number {
-  if (!globalForDb.__examlySerialCounter) {
-    globalForDb.__examlySerialCounter = {};
-  }
-  const current = globalForDb.__examlySerialCounter[key] ?? 20000;
-  const next = current + 1;
-  globalForDb.__examlySerialCounter[key] = next;
-  return next;
-}
-
 function applyDefaults(table: Table, values: Row): Row {
-  const tName = getTableName(table);
   const cols = getTableColumns(table);
   const row: Row = { ...values };
   for (const [jsKey, col] of Object.entries(cols)) {
     if (row[jsKey] === undefined) {
-      if (col.primary && col.columnType === "PgUUID") {
-        row[jsKey] = randomUUID();
-      } else if (col.columnType === "PgSerial") {
-        row[jsKey] = nextMemorySerial(`${tName}.${jsKey}`);
-      } else if (col.columnType === "PgTimestamp" && col.hasDefault) {
-        row[jsKey] = new Date();
-      } else if (col.defaultFn) {
+      if (col.defaultFn) {
         row[jsKey] = col.defaultFn();
+      } else if (col.primary && col.dataType === "string") {
+        row[jsKey] = randomUUID();
+      } else if (col.columnType === "SQLiteTimestamp" && col.hasDefault) {
+        row[jsKey] = new Date();
       } else if (col.default !== undefined && !is(col.default, SQL)) {
         row[jsKey] = Array.isArray(col.default)
           ? [...col.default]
@@ -132,6 +121,21 @@ function tokenizeSql(expr: SQL): Token[] {
 
   walk(expr);
   return tokens;
+}
+
+function extractSqlRawText(expr: SQL): string {
+  const parts: string[] = [];
+  function walk(chunk: unknown) {
+    if (chunk === null || chunk === undefined) return;
+    if (is(chunk, StringChunk)) parts.push(chunkText(chunk));
+    else if (is(chunk, SQL)) {
+      for (const inner of chunk.queryChunks) walk(inner);
+    } else if (typeof chunk === "string") {
+      parts.push(chunk);
+    }
+  }
+  walk(expr);
+  return parts.join(" ").toLowerCase();
 }
 
 function valuesEqual(a: unknown, b: unknown): boolean {
@@ -273,6 +277,36 @@ function evaluateCondition(expr: SQL | undefined, rowMap: Record<string, Row>): 
   return parseOr();
 }
 
+function evaluateAggregateSelection(
+  selection: Record<string, unknown>,
+  rowMaps: Array<Record<string, Row>>
+): Row {
+  const result: Row = {};
+  for (const [alias, target] of Object.entries(selection)) {
+    if (is(target, SQL)) {
+      const raw = extractSqlRawText(target);
+      const colTok = tokenizeSql(target).find((t): t is Extract<Token, { kind: "col" }> => t.kind === "col");
+      const nums = colTok
+        ? rowMaps
+            .map((m) => Number(m[colTok.tableName]?.[colTok.jsKey]))
+            .filter((n) => Number.isFinite(n))
+        : [];
+      if (raw.includes("min(")) {
+        result[alias] = nums.length ? Math.min(...nums) : raw.includes("coalesce") ? 0 : null;
+      } else if (raw.includes("max(")) {
+        result[alias] = nums.length ? Math.max(...nums) : raw.includes("coalesce") ? 0 : null;
+      } else if (raw.includes("count(")) {
+        result[alias] = rowMaps.length;
+      } else {
+        result[alias] = null;
+      }
+    } else {
+      result[alias] = null;
+    }
+  }
+  return result;
+}
+
 function projectFields(selection: Record<string, unknown> | undefined, rowMap: Record<string, Row>, defaultTableName: string): Row {
   if (!selection) return { ...rowMap[defaultTableName] };
   const result: Row = {};
@@ -305,8 +339,20 @@ function createMemoryDb(): Database {
   };
 
   const api = {
-    async execute() {
-      return { rows: [{ "?column?": 1 }] };
+    async run() {
+      return { success: true, meta: { changes: 0, duration: 0, last_row_id: 0 } };
+    },
+    async get() {
+      return { "1": 1 };
+    },
+    async all() {
+      return [];
+    },
+    async values() {
+      return [];
+    },
+    async batch(queries: ReadonlyArray<PromiseLike<unknown>>) {
+      return Promise.all(queries);
     },
     select(fields?: Record<string, unknown>) {
       let baseTable: Table | null = null;
@@ -337,6 +383,10 @@ function createMemoryDb(): Database {
 
         if (whereExpr) {
           rowMaps = rowMaps.filter((m) => evaluateCondition(whereExpr, m));
+        }
+
+        if (fields && Object.values(fields).some((v) => is(v, SQL))) {
+          return [evaluateAggregateSelection(fields, rowMaps)];
         }
 
         if (orderCols.length) {
@@ -401,15 +451,35 @@ function createMemoryDb(): Database {
     },
     insert(table: Table) {
       let pendingValues: Row[] = [];
+      let conflictConfig: { target: Column | Column[]; set: Row } | null = null;
       let shouldReturn = false;
 
       const execInsert = async () => {
         const rows = getRows(table);
-        const inserted = pendingValues.map((v) => {
+        const inserted: Row[] = [];
+        const targetKeys = conflictConfig
+          ? (Array.isArray(conflictConfig.target) ? conflictConfig.target : [conflictConfig.target]).map(
+              (c) => resolveColMeta(c).jsKey
+            )
+          : [];
+
+        for (const v of pendingValues) {
           const row = applyDefaults(table, v);
+          if (conflictConfig && targetKeys.length > 0) {
+            const match = rows.find((existing) =>
+              targetKeys.every((k) => existing[k] !== undefined && valuesEqual(existing[k], row[k]))
+            );
+            if (match) {
+              for (const [k, patchVal] of Object.entries(conflictConfig.set)) {
+                if (patchVal !== undefined) match[k] = patchVal;
+              }
+              inserted.push({ ...match });
+              continue;
+            }
+          }
           rows.push(row);
-          return { ...row };
-        });
+          inserted.push({ ...row });
+        }
         return shouldReturn ? inserted : [];
       };
 
@@ -418,9 +488,13 @@ function createMemoryDb(): Database {
           pendingValues = Array.isArray(vals) ? vals : [vals];
           return builder;
         },
+        onConflictDoUpdate(cfg: { target: Column | Column[]; set: Row }) {
+          conflictConfig = cfg;
+          return builder;
+        },
         returning() {
           shouldReturn = true;
-          return execInsert();
+          return builder;
         },
         then<TResult1 = Row[], TResult2 = never>(
           onfulfilled?: ((value: Row[]) => TResult1 | PromiseLike<TResult1>) | null,
@@ -463,7 +537,7 @@ function createMemoryDb(): Database {
         },
         returning() {
           shouldReturn = true;
-          return execUpdate();
+          return builder;
         },
         then<TResult1 = Row[], TResult2 = never>(
           onfulfilled?: ((value: Row[]) => TResult1 | PromiseLike<TResult1>) | null,
@@ -506,56 +580,52 @@ function createMemoryDb(): Database {
   return api as unknown as Database;
 }
 
-export function isValidPostgresUrl(url: string | undefined): url is string {
-  if (!url) return false;
+export function getD1Binding(): AnyD1Database | null {
   try {
-    const parsed = new URL(url);
-    return (parsed.protocol === "postgres:" || parsed.protocol === "postgresql:") && Boolean(parsed.hostname);
+    const ctx = getCloudflareContext();
+    const binding = (ctx?.env as { DB?: AnyD1Database } | undefined)?.DB;
+    return binding ?? null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export function isNeonConfigured(): boolean {
-  return isValidPostgresUrl(process.env.DATABASE_URL?.trim());
+export function isD1Configured(): boolean {
+  return Boolean(getD1Binding());
 }
 
-/**
- * Creates a stateless HTTP Neon client via `@neondatabase/serverless` (`neon()`).
- * Over HTTP, Neon never holds persistent TCP connections open, so compute scales to zero
- * immediately after each query or single-roundtrip `sql.transaction([...])`.
- */
-export function getNeonSql(): NeonQueryFunction<false, false> | null {
-  const connectionString = process.env.DATABASE_URL?.trim();
-  if (!isValidPostgresUrl(connectionString)) return null;
-  return neon(connectionString);
+export function getDb(): Database {
+  const binding = getD1Binding();
+  if (binding) {
+    const cached = d1DbCache.get(binding as unknown as object);
+    if (cached) return cached;
+    const instance = drizzle(binding);
+    d1DbCache.set(binding as unknown as object, instance);
+    return instance;
+  }
+
+  if (!globalForDb.__examlyMemoryDb) {
+    console.warn("[AllIndiamocktest] Cloudflare D1 binding `DB` unavailable — using in-memory AllIndiamocktest store");
+    globalForDb.__examlyMemoryDb = createMemoryDb();
+  }
+  return globalForDb.__examlyMemoryDb;
 }
 
-function getDb(): Database {
-  const connectionString = process.env.DATABASE_URL?.trim();
-  if (isValidPostgresUrl(connectionString)) {
-    // Re-use HTTP drizzle wrapper per isolate; `neon()` itself is stateless HTTP fetch per query
-    if (!globalForDb.__examlyDb) {
-      try {
-        const sqlClient = neon(connectionString);
-        globalForDb.__examlyDb = drizzle({ client: sqlClient });
-      } catch (err) {
-        console.warn("[AllIndiamocktest] Failed to initialize Neon HTTP client — falling back gracefully:", err);
-        globalForDb.__examlyDb = createMemoryDb();
-      }
+export async function getDbAsync(): Promise<Database> {
+  try {
+    const ctx = await getCloudflareContext({ async: true });
+    const binding = (ctx?.env as { DB?: AnyD1Database } | undefined)?.DB;
+    if (binding) {
+      const cached = d1DbCache.get(binding as unknown as object);
+      if (cached) return cached;
+      const instance = drizzle(binding);
+      d1DbCache.set(binding as unknown as object, instance);
+      return instance;
     }
-    return globalForDb.__examlyDb;
+  } catch {
+    // Outside Cloudflare async context; fall back below
   }
-
-  if (!globalForDb.__examlyDb) {
-    if (connectionString) {
-      console.warn("[AllIndiamocktest] Invalid DATABASE_URL format — falling back gracefully");
-    } else {
-      console.warn("[AllIndiamocktest] DATABASE_URL not configured — using in-memory AllIndiamocktest store");
-    }
-    globalForDb.__examlyDb = createMemoryDb();
-  }
-  return globalForDb.__examlyDb;
+  return getDb();
 }
 
 export const db = new Proxy({} as Database, {

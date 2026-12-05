@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { db, getNeonSql } from "@/db";
+import { db } from "@/db";
 import {
   DEFAULT_USER_STATS,
   questions,
@@ -11,12 +11,13 @@ import {
   type BookmarkNoteEntry,
   type UserStats,
 } from "@/db/schema";
-import { desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { questionIdToIntId } from "@/lib/question-ids";
 
 export type QuestionLike = {
   id: string;
   numericId?: number | null;
+  topicSeq?: number;
   examId: string | null;
   questionCode?: string | null;
   subjectId: string;
@@ -119,6 +120,7 @@ export function rowToQuestionLike(row: typeof questions.$inferSelect): QuestionL
   return {
     id: row.id,
     numericId: row.numericId,
+    topicSeq: row.topicSeq ?? 0,
     examId: row.examId ?? null,
     questionCode: row.questionCode || `QB-${row.id.slice(0, 6).toUpperCase()}`,
     subjectId: row.subjectId,
@@ -187,8 +189,8 @@ export function questionInputToJsonbColumns(input: {
 }
 
 /**
- * Fetches the authenticated user's pre-aggregated dashboard record (stats JSONB + bookmark_ids/mistake_ids INT[])
- * and recent test_attempts in a single Neon HTTP roundtrip (`sql.transaction`), allowing Neon to scale to zero immediately.
+ * Fetches the authenticated user's pre-aggregated dashboard record (stats JSON + bookmark_ids/mistake_ids)
+ * and recent test_attempts in a single Cloudflare D1 `db.batch` roundtrip.
  */
 export async function fetchUserDashboard(userId: string): Promise<{
   stats: UserStats;
@@ -198,101 +200,44 @@ export async function fetchUserDashboard(userId: string): Promise<{
   bookmarkNotes: Record<string, BookmarkNoteEntry>;
   recentAttempts: DashboardAttemptRow[];
 }> {
-  const sql = getNeonSql();
-  if (sql) {
-    const [userRows, attemptRows] = await sql.transaction([
-      sql`
-        SELECT
-          "stats",
-          "bookmark_ids",
-          "mistake_ids",
-          "bookmark_notes"
-        FROM "users"
-        WHERE "id" = ${userId}::uuid
-        LIMIT 1
-      `,
-      sql`
-        SELECT
-          "id",
-          "user_id",
-          "exam_id",
-          "title",
-          "mode",
-          "status",
-          "question_ids",
-          "responses",
-          "duration",
-          "negative_marking",
-          "score",
-          "max_score",
-          "correct",
-          "incorrect",
-          "time_spent",
-          "started_at",
-          "completed_at"
-        FROM "test_attempts"
-        WHERE "user_id" = ${userId}::uuid
-        ORDER BY "completed_at" DESC
-        LIMIT 20
-      `,
-    ]);
-
-    const uRow = userRows[0] as Record<string, unknown> | undefined;
-    const stats = normalizeUserStats(uRow?.stats);
-    const bookmarkIds = Array.isArray(uRow?.bookmark_ids)
-      ? uRow.bookmark_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)
-      : [];
-    const mistakeIds = Array.isArray(uRow?.mistake_ids)
-      ? uRow.mistake_ids.map(Number).filter((n) => Number.isInteger(n) && n > 0)
-      : [];
-    const bookmarkNotes =
-      uRow?.bookmark_notes && typeof uRow.bookmark_notes === "object"
-        ? (uRow.bookmark_notes as Record<string, BookmarkNoteEntry>)
-        : {};
-
-    const recentAttempts: DashboardAttemptRow[] = (attemptRows as Array<Record<string, unknown>>).map((r) => ({
-      id: String(r.id),
-      userId: String(r.user_id),
-      examId: r.exam_id ? String(r.exam_id) : null,
-      title: String(r.title ?? "Practice Test"),
-      mode: String(r.mode ?? "practice"),
-      status: String(r.status ?? "completed"),
-      questionIds: Array.isArray(r.question_ids) ? r.question_ids.map(String) : [],
-      responses: (r.responses && typeof r.responses === "object" ? r.responses : {}) as Record<string, AttemptResponseItem>,
-      duration: Number(r.duration ?? 30),
-      negativeMarking: Boolean(r.negative_marking),
-      score: Number(r.score ?? 0),
-      maxScore: Number(r.max_score ?? 0),
-      correct: Number(r.correct ?? 0),
-      incorrect: Number(r.incorrect ?? 0),
-      timeSpent: Number(r.time_spent ?? 0),
-      startedAt: (r.started_at as Date | string) ?? new Date().toISOString(),
-      completedAt: (r.completed_at as Date | string) ?? new Date().toISOString(),
-    }));
-
-    return {
-      stats,
-      summary: userStatsToSummary(stats),
-      bookmarkIds,
-      mistakeIds,
-      bookmarkNotes,
-      recentAttempts,
-    };
-  }
-
-  // Local in-memory Drizzle fallback when DATABASE_URL is absent
-  const [userRows, recentRows] = await Promise.all([
-    db.select().from(users).where(eq(users.id, userId)).limit(1),
-    db.select().from(testAttempts).where(eq(testAttempts.userId, userId)).orderBy(desc(testAttempts.completedAt)).limit(20),
+  const [userRows, recentRows] = await db.batch([
+    db
+      .select({
+        stats: users.stats,
+        bookmarkIds: users.bookmarkIds,
+        mistakeIds: users.mistakeIds,
+        bookmarkNotes: users.bookmarkNotes,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1),
+    db
+      .select()
+      .from(testAttempts)
+      .where(eq(testAttempts.userId, userId))
+      .orderBy(desc(testAttempts.completedAt))
+      .limit(20),
   ]);
+
   const u = userRows[0];
   const stats = normalizeUserStats(u?.stats);
+  const bookmarkIds = Array.isArray(u?.bookmarkIds)
+    ? u.bookmarkIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)
+    : [];
+  const mistakeIds = Array.isArray(u?.mistakeIds)
+    ? u.mistakeIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)
+    : [];
+  const bookmarkNotes =
+    u?.bookmarkNotes && typeof u.bookmarkNotes === "object"
+      ? (u.bookmarkNotes as Record<string, BookmarkNoteEntry>)
+      : {};
+
   return {
     stats,
     summary: userStatsToSummary(stats),
-    bookmarkIds: Array.isArray(u?.bookmarkIds) ? u.bookmarkIds : [],
-    mistakeIds: Array.isArray(u?.mistakeIds) ? u.mistakeIds : [],
-    bookmarkNotes: (u?.bookmarkNotes as Record<string, BookmarkNoteEntry>) ?? {},
+    bookmarkIds,
+    mistakeIds,
+    bookmarkNotes,
     recentAttempts: recentRows,
   };
 }
@@ -320,10 +265,10 @@ export type SubmitTestResult = {
 };
 
 /**
- * Single-write atomic test submission via Neon HTTP `sql.transaction`:
- *   1. Recomputes authoritative score & per-question `responses` JSONB on the server.
+ * Single-write atomic test submission via Cloudflare D1 `db.batch`:
+ *   1. Recomputes authoritative score & per-question `responses` JSON on the server.
  *   2. Executes ONE single `INSERT INTO test_attempts` on submission (no in-progress writes).
- *   3. Atomically updates pre-aggregated `users.stats` JSONB & `users.mistake_ids` INT[] in the same transaction.
+ *   3. Atomically updates pre-aggregated `users.stats` & `users.mistake_ids` in the same D1 batch.
  */
 export async function submitTestAtomically(input: SubmitTestInput): Promise<SubmitTestResult> {
   const responses: Record<string, AttemptResponseItem> = {};
@@ -402,140 +347,17 @@ export async function submitTestAtomically(input: SubmitTestInput): Promise<Subm
   const uniqueWrong = Array.from(new Set(wrongIntIds));
   const uniqueCorrected = Array.from(new Set(correctedIntIds.filter((id) => !uniqueWrong.includes(id))));
 
-  const sql = getNeonSql();
-  if (sql) {
-    const cleanExamId =
-      input.examId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.examId)
-        ? input.examId
-        : null;
+  const cleanExamId =
+    input.examId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.examId)
+      ? input.examId
+      : null;
 
-    const [insertedRows, updatedUserRows] = await sql.transaction([
-      sql`
-        INSERT INTO "test_attempts" (
-          "id", "user_id", "exam_id", "title", "mode", "status",
-          "question_ids", "responses", "duration", "negative_marking",
-          "score", "max_score", "correct", "incorrect", "time_spent",
-          "started_at", "completed_at"
-        )
-        VALUES (
-          ${attemptId}::uuid,
-          ${input.userId}::uuid,
-          ${cleanExamId}::uuid,
-          ${input.title.slice(0, 140)},
-          ${input.mode.slice(0, 40)},
-          'completed',
-          ${JSON.stringify(questionIds)}::jsonb,
-          ${JSON.stringify(responses)}::jsonb,
-          ${Math.max(0, Math.round(input.duration))},
-          ${input.negativeMarking},
-          ${Math.round(score)},
-          ${Math.round(maxScore)},
-          ${correct},
-          ${incorrect},
-          ${timeSpent},
-          ${startedAt.toISOString()}::timestamp,
-          ${now.toISOString()}::timestamp
-        )
-        ON CONFLICT ("id") DO UPDATE SET
-          "responses" = EXCLUDED."responses",
-          "score" = EXCLUDED."score",
-          "max_score" = EXCLUDED."max_score",
-          "correct" = EXCLUDED."correct",
-          "incorrect" = EXCLUDED."incorrect",
-          "time_spent" = EXCLUDED."time_spent",
-          "negative_marking" = EXCLUDED."negative_marking",
-          "status" = 'completed',
-          "completed_at" = EXCLUDED."completed_at"
-        RETURNING *
-      `,
-      sql`
-        UPDATE "users"
-        SET
-          "stats" = jsonb_build_object(
-            'tests_attempted', COALESCE(("stats"->>'tests_attempted')::int, 0) + 1,
-            'questions_solved', COALESCE(("stats"->>'questions_solved')::int, 0) + ${solvedCount},
-            'correct_answers', COALESCE(("stats"->>'correct_answers')::int, 0) + ${correct},
-            'time_invested_sec', COALESCE(("stats"->>'time_invested_sec')::int, 0) + ${timeSpent},
-            'streak_days', CASE
-              WHEN "stats"->>'last_active_date' = ${todayIso} THEN GREATEST(1, COALESCE(("stats"->>'streak_days')::int, 1))
-              WHEN "stats"->>'last_active_date' = ${yesterdayIso} THEN COALESCE(("stats"->>'streak_days')::int, 0) + 1
-              ELSE 1
-            END,
-            'last_active_date', ${todayIso},
-            'score_sum', COALESCE(("stats"->>'score_sum')::int, 0) + ${Math.round(score)},
-            'max_score_sum', COALESCE(("stats"->>'max_score_sum')::int, 0) + ${Math.round(maxScore)}
-          ),
-          "mistake_ids" = COALESCE(
-            ARRAY(
-              SELECT DISTINCT m
-              FROM unnest(COALESCE("mistake_ids", '{}'::integer[]) || ${uniqueWrong}::integer[]) AS m
-              WHERE NOT (m = ANY(${uniqueCorrected}::integer[]))
-              ORDER BY m
-            ),
-            '{}'::integer[]
-          )
-        WHERE "id" = ${input.userId}::uuid
-        RETURNING "stats", "mistake_ids"
-      `,
-    ]);
+  const [existingUser] = await db
+    .select({ stats: users.stats, mistakeIds: users.mistakeIds })
+    .from(users)
+    .where(eq(users.id, input.userId))
+    .limit(1);
 
-    const attRow = (insertedRows[0] ?? {}) as Record<string, unknown>;
-    const uRow = (updatedUserRows[0] ?? {}) as Record<string, unknown>;
-    const nextStats = normalizeUserStats(uRow.stats);
-    const nextMistakes = Array.isArray(uRow.mistake_ids) ? uRow.mistake_ids.map(Number) : [];
-
-    return {
-      attempt: {
-        id: String(attRow.id ?? attemptId),
-        userId: input.userId,
-        examId: cleanExamId,
-        title: String(attRow.title ?? input.title),
-        mode: String(attRow.mode ?? input.mode),
-        status: "completed",
-        questionIds,
-        responses,
-        duration: Number(attRow.duration ?? input.duration),
-        negativeMarking: input.negativeMarking,
-        score: Math.round(score),
-        maxScore: Math.round(maxScore),
-        correct,
-        incorrect,
-        timeSpent,
-        startedAt: startedAt.toISOString(),
-        completedAt: now.toISOString(),
-      },
-      stats: nextStats,
-      summary: userStatsToSummary(nextStats),
-      mistakeIds: nextMistakes,
-      negativePenalty,
-    };
-  }
-
-  // Local in-memory Drizzle fallback when DATABASE_URL is unset
-  const [inserted] = await db
-    .insert(testAttempts)
-    .values({
-      id: attemptId,
-      userId: input.userId,
-      examId: input.examId,
-      title: input.title.slice(0, 140),
-      mode: input.mode.slice(0, 40),
-      status: "completed",
-      questionIds,
-      responses,
-      duration: Math.max(0, Math.round(input.duration)),
-      negativeMarking: input.negativeMarking,
-      score: Math.round(score),
-      maxScore: Math.round(maxScore),
-      correct,
-      incorrect,
-      timeSpent,
-      startedAt,
-      completedAt: now,
-    })
-    .returning();
-
-  const [existingUser] = await db.select().from(users).where(eq(users.id, input.userId)).limit(1);
   const prevStats = normalizeUserStats(existingUser?.stats);
   const nextStreak =
     prevStats.last_active_date === todayIso
@@ -560,17 +382,72 @@ export async function submitTestAtomically(input: SubmitTestInput): Promise<Subm
   for (const id of uniqueCorrected) mistakeSet.delete(id);
   const nextMistakeIds = Array.from(mistakeSet).sort((a, b) => a - b);
 
-  await db
-    .update(users)
-    .set({
-      stats: nextStats,
-      mistakeIds: nextMistakeIds,
-    })
-    .where(eq(users.id, input.userId));
+  const [insertedRows] = await db.batch([
+    db
+      .insert(testAttempts)
+      .values({
+        id: attemptId,
+        userId: input.userId,
+        examId: cleanExamId,
+        title: input.title.slice(0, 140),
+        mode: input.mode.slice(0, 40),
+        status: "completed",
+        questionIds,
+        responses,
+        duration: Math.max(0, Math.round(input.duration)),
+        negativeMarking: input.negativeMarking,
+        score: Math.round(score),
+        maxScore: Math.round(maxScore),
+        correct,
+        incorrect,
+        timeSpent,
+        startedAt,
+        completedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: testAttempts.id,
+        set: {
+          responses,
+          score: Math.round(score),
+          maxScore: Math.round(maxScore),
+          correct,
+          incorrect,
+          timeSpent,
+          negativeMarking: input.negativeMarking,
+          status: "completed",
+          completedAt: now,
+        },
+      })
+      .returning(),
+    db
+      .update(users)
+      .set({
+        stats: nextStats,
+        mistakeIds: nextMistakeIds,
+      })
+      .where(eq(users.id, input.userId)),
+  ]);
 
+  const inserted = insertedRows[0];
   return {
     attempt: {
-      ...inserted,
+      ...(inserted ?? {
+        id: attemptId,
+        userId: input.userId,
+        examId: cleanExamId,
+        title: input.title.slice(0, 140),
+        mode: input.mode.slice(0, 40),
+        status: "completed",
+        questionIds,
+        responses,
+        duration: Math.max(0, Math.round(input.duration)),
+        negativeMarking: input.negativeMarking,
+        score: Math.round(score),
+        maxScore: Math.round(maxScore),
+        correct,
+        incorrect,
+        timeSpent,
+      }),
       startedAt: startedAt.toISOString(),
       completedAt: now.toISOString(),
     },
@@ -589,52 +466,20 @@ export async function toggleUserBookmark(params: {
 }): Promise<{ saved: boolean; bookmarkIds: number[] }> {
   const { userId, questionIntId, note, collection = "Saved questions" } = params;
   const key = String(questionIntId);
-  const sql = getNeonSql();
 
-  if (sql) {
-    const [existing] = (await sql`
-      SELECT "bookmark_ids", "bookmark_notes"
-      FROM "users"
-      WHERE "id" = ${userId}::uuid
-      LIMIT 1
-    `) as Array<{ bookmark_ids?: number[]; bookmark_notes?: Record<string, BookmarkNoteEntry> }>;
+  const [u] = await db
+    .select({ bookmarkIds: users.bookmarkIds, bookmarkNotes: users.bookmarkNotes })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
 
-    const currentIds = Array.isArray(existing?.bookmark_ids) ? existing.bookmark_ids.map(Number) : [];
-    const currentNotes = existing?.bookmark_notes && typeof existing.bookmark_notes === "object"
-      ? { ...existing.bookmark_notes }
-      : {};
-    const alreadySaved = currentIds.includes(questionIntId);
-    const nextIds = alreadySaved
-      ? currentIds.filter((id) => id !== questionIntId)
-      : Array.from(new Set([questionIntId, ...currentIds]));
-
-    if (alreadySaved) {
-      delete currentNotes[key];
-    } else if (note) {
-      currentNotes[key] = {
-        note: String(note).slice(0, 2000),
-        collection: String(collection).slice(0, 100),
-        updatedAt: new Date().toISOString(),
-      };
-    }
-
-    await sql`
-      UPDATE "users"
-      SET
-        "bookmark_ids" = ${nextIds}::integer[],
-        "bookmark_notes" = ${JSON.stringify(currentNotes)}::jsonb
-      WHERE "id" = ${userId}::uuid
-    `;
-    return { saved: !alreadySaved, bookmarkIds: nextIds };
-  }
-
-  const [u] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
-  const currentIds = Array.isArray(u?.bookmarkIds) ? u.bookmarkIds : [];
+  const currentIds = Array.isArray(u?.bookmarkIds) ? u.bookmarkIds.map(Number) : [];
   const currentNotes = { ...((u?.bookmarkNotes as Record<string, BookmarkNoteEntry>) ?? {}) };
   const alreadySaved = currentIds.includes(questionIntId);
   const nextIds = alreadySaved
     ? currentIds.filter((id) => id !== questionIntId)
     : Array.from(new Set([questionIntId, ...currentIds]));
+
   if (alreadySaved) {
     delete currentNotes[key];
   } else if (note) {
@@ -644,7 +489,12 @@ export async function toggleUserBookmark(params: {
       updatedAt: new Date().toISOString(),
     };
   }
-  await db.update(users).set({ bookmarkIds: nextIds, bookmarkNotes: currentNotes }).where(eq(users.id, userId));
+
+  await db
+    .update(users)
+    .set({ bookmarkIds: nextIds, bookmarkNotes: currentNotes })
+    .where(eq(users.id, userId));
+
   return { saved: !alreadySaved, bookmarkIds: nextIds };
 }
 
@@ -662,29 +512,134 @@ export async function updateUserBookmarkNote(params: {
     updatedAt: new Date().toISOString(),
   };
 
-  const sql = getNeonSql();
-  if (sql) {
-    await sql`
-      UPDATE "users"
-      SET
-        "bookmark_ids" = CASE
-          WHEN ${questionIntId} = ANY(COALESCE("bookmark_ids", '{}'::integer[])) THEN "bookmark_ids"
-          ELSE array_prepend(${questionIntId}, COALESCE("bookmark_ids", '{}'::integer[]))
-        END,
-        "bookmark_notes" = jsonb_set(
-          COALESCE("bookmark_notes", '{}'::jsonb),
-          ARRAY[${key}],
-          ${JSON.stringify(entry)}::jsonb,
-          true
-        )
-      WHERE "id" = ${userId}::uuid
-    `;
-    return;
-  }
+  const [u] = await db
+    .select({ bookmarkIds: users.bookmarkIds, bookmarkNotes: users.bookmarkNotes })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
 
-  const [u] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
-  const currentIds = Array.isArray(u?.bookmarkIds) ? u.bookmarkIds : [];
+  const currentIds = Array.isArray(u?.bookmarkIds) ? u.bookmarkIds.map(Number) : [];
   const nextIds = currentIds.includes(questionIntId) ? currentIds : [questionIntId, ...currentIds];
   const nextNotes = { ...((u?.bookmarkNotes as Record<string, BookmarkNoteEntry>) ?? {}), [key]: entry };
-  await db.update(users).set({ bookmarkIds: nextIds, bookmarkNotes: nextNotes }).where(eq(users.id, userId));
+
+  await db
+    .update(users)
+    .set({ bookmarkIds: nextIds, bookmarkNotes: nextNotes })
+    .where(eq(users.id, userId));
+}
+
+/**
+ * Computes the next sequential `topic_seq` value within a topic (or global un-topicked pool)
+ * using the `(topic_id, deleted, active, topic_seq)` index.
+ */
+export async function getNextTopicSeq(topicId: string | null): Promise<number> {
+  const rows = await db
+    .select({
+      maxSeq: sql<number>`COALESCE(MAX(${questions.topicSeq}), 0)`,
+    })
+    .from(questions)
+    .where(topicId ? eq(questions.topicId, topicId) : isNull(questions.topicId));
+
+  return (Number(rows[0]?.maxSeq) || 0) + 1;
+}
+
+/**
+ * Selects up to `limit` random active questions from D1 by indexing `topic_seq` directly
+ * (O(log N) range scan from a random pivot + wrap-around) instead of scanning or sorting the whole table.
+ */
+export async function pickRandomDbQuestionsByTopicSeq(options: {
+  examId?: string | null;
+  subjectIds?: string[];
+  topicIds?: string[];
+  difficulty?: string;
+  language?: string;
+  limit?: number;
+}): Promise<QuestionLike[]> {
+  const limit = Math.min(100, Math.max(1, options.limit ?? 20));
+  const conditions: SQL[] = [eq(questions.deleted, false), eq(questions.active, true)];
+
+  const cleanTopicIds = (options.topicIds ?? []).filter(Boolean).slice(0, 40);
+  if (cleanTopicIds.length === 1) {
+    conditions.push(eq(questions.topicId, cleanTopicIds[0]));
+  } else if (cleanTopicIds.length > 1) {
+    conditions.push(inArray(questions.topicId, cleanTopicIds));
+  }
+
+  const cleanSubjectIds = (options.subjectIds ?? []).filter(Boolean).slice(0, 40);
+  if (cleanSubjectIds.length === 1) {
+    conditions.push(eq(questions.subjectId, cleanSubjectIds[0]));
+  } else if (cleanSubjectIds.length > 1) {
+    conditions.push(inArray(questions.subjectId, cleanSubjectIds));
+  }
+
+  if (options.examId) {
+    conditions.push(eq(questions.examId, options.examId));
+  }
+  if (options.difficulty && options.difficulty !== "Mixed") {
+    conditions.push(eq(questions.difficulty, options.difficulty));
+  }
+  if (options.language && options.language !== "All" && options.language !== "Bilingual") {
+    const langCond = or(eq(questions.language, options.language), eq(questions.language, "Bilingual"));
+    if (langCond) conditions.push(langCond);
+  }
+
+  const [bounds] = await db
+    .select({
+      minSeq: sql<number | null>`MIN(${questions.topicSeq})`,
+      maxSeq: sql<number | null>`MAX(${questions.topicSeq})`,
+    })
+    .from(questions)
+    .where(and(...conditions));
+
+  if (bounds?.minSeq === null || bounds?.minSeq === undefined || bounds?.maxSeq === null || bounds?.maxSeq === undefined) {
+    return [];
+  }
+
+  const minSeq = Number(bounds.minSeq);
+  const maxSeq = Number(bounds.maxSeq);
+  const pivot = minSeq + Math.floor(Math.random() * Math.max(1, maxSeq - minSeq + 1));
+
+  const firstHalf = await db
+    .select()
+    .from(questions)
+    .where(and(...conditions, gte(questions.topicSeq, pivot)))
+    .orderBy(asc(questions.topicSeq))
+    .limit(limit);
+
+  let combinedRows = firstHalf;
+  if (firstHalf.length < limit && pivot > minSeq) {
+    const secondHalf = await db
+      .select()
+      .from(questions)
+      .where(and(...conditions, lt(questions.topicSeq, pivot)))
+      .orderBy(asc(questions.topicSeq))
+      .limit(limit - firstHalf.length);
+    combinedRows = [...firstHalf, ...secondHalf];
+  }
+
+  const deduped = new Map<string, QuestionLike>();
+  for (const row of combinedRows) {
+    if (!deduped.has(row.id)) {
+      deduped.set(row.id, rowToQuestionLike(row));
+    }
+  }
+
+  return Array.from(deduped.values()).sort(() => Math.random() - 0.5);
+}
+
+/**
+ * Returns the subset of given static question IDs that have been soft-deleted or overridden in D1,
+ * chunked to stay well under Cloudflare D1's 100 bound-parameter limit.
+ */
+export async function getDbQuestionOverridesByIds(ids: string[]): Promise<Map<string, QuestionLike>> {
+  const map = new Map<string, QuestionLike>();
+  const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+  for (let i = 0; i < uniqueIds.length; i += 40) {
+    const chunk = uniqueIds.slice(i, i + 40);
+    const rows = await db.select().from(questions).where(inArray(questions.id, chunk));
+    for (const row of rows) {
+      map.set(row.id, rowToQuestionLike(row));
+    }
+  }
+  return map;
 }

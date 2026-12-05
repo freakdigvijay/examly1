@@ -8,7 +8,7 @@ import { getUser } from "@/lib/auth";
 import { isUserAdFree } from "@/lib/youpi";
 import { safeQuestion } from "@/lib/workspace";
 import { getStaticAllQuestions, getStaticCatalog } from "@/lib/static-data";
-import { questionInputToJsonbColumns, rowToQuestionLike } from "@/lib/data-service";
+import { getNextTopicSeq, questionInputToJsonbColumns, rowToQuestionLike } from "@/lib/data-service";
 import {
   consumeAiQuota,
   generateAiStudyPlan,
@@ -110,6 +110,7 @@ export async function POST(request: NextRequest) {
         return err("AI could not generate questions for this topic. Please try again.", 502);
       }
 
+      let nextTopicSeq = await getNextTopicSeq(targetTopic?.id ?? null);
       const inserted = [];
       for (const item of generated) {
         const jsonbCols = questionInputToJsonbColumns({
@@ -123,6 +124,7 @@ export async function POST(request: NextRequest) {
         const [saved] = await db
           .insert(questions)
           .values({
+            topicSeq: nextTopicSeq++,
             examId: targetExam.id,
             subjectId: targetSubject.id,
             topicId: targetTopic?.id ?? null,
