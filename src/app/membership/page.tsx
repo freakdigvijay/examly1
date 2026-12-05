@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import ExamlyApp from "@/components/ExamlyApp";
-import { getWorkspaceData } from "@/lib/workspace";
+import { SESSION_COOKIE } from "@/lib/auth";
+import { getGuestWorkspaceData } from "@/lib/workspace";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +24,8 @@ export const metadata: Metadata = {
 };
 
 export default async function MembershipPage() {
-  const initialData = await getWorkspaceData();
+  const hasSession = (await cookies()).has(SESSION_COOKIE);
+  const initialData = await getGuestWorkspaceData();
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -50,7 +53,7 @@ export default async function MembershipPage() {
         <Link href="/exams">Explore Exams</Link>
         <Link href="/latest-job-updates">Latest Job Updates</Link>
       </article>
-      <ExamlyApp initialData={initialData} initialPage="Membership" />
+      <ExamlyApp initialData={initialData} initialPage="Membership" pendingAuthSync={hasSession} />
     </>
   );
 }

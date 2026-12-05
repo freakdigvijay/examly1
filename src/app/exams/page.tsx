@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import ExamlyApp from "@/components/ExamlyApp";
-import { getWorkspaceData } from "@/lib/workspace";
+import { SESSION_COOKIE } from "@/lib/auth";
+import { getGuestWorkspaceData } from "@/lib/workspace";
 import { getStaticCatalog } from "@/lib/static-data";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +25,8 @@ export const metadata: Metadata = {
 };
 
 export default async function ExamsPage() {
-  const [initialData, catalog] = await Promise.all([getWorkspaceData(), getStaticCatalog()]);
+  const hasSession = (await cookies()).has(SESSION_COOKIE);
+  const [initialData, catalog] = await Promise.all([getGuestWorkspaceData(), getStaticCatalog()]);
   const seoExams = initialData.exams.length ? initialData.exams : catalog.exams.filter((e) => e.active);
 
   const jsonLd = {
@@ -54,7 +57,7 @@ export default async function ExamsPage() {
           ))}
         </ul>
       </article>
-      <ExamlyApp initialData={initialData} initialPage="Explore Exams" />
+      <ExamlyApp initialData={initialData} initialPage="Explore Exams" pendingAuthSync={hasSession} />
     </>
   );
 }

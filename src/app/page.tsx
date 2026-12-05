@@ -1,11 +1,14 @@
+import { cookies } from "next/headers";
 import Link from "next/link";
 import ExamlyApp from "@/components/ExamlyApp";
-import { getWorkspaceData } from "@/lib/workspace";
+import { SESSION_COOKIE } from "@/lib/auth";
+import { getGuestWorkspaceData } from "@/lib/workspace";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const initialData = await getWorkspaceData();
+  const hasSession = (await cookies()).has(SESSION_COOKIE);
+  const initialData = await getGuestWorkspaceData();
 
   return (
     <>
@@ -20,10 +23,10 @@ export default async function HomePage() {
           <Link href="/exams">Explore Government Exams</Link>
           <Link href="/latest-job-updates">Latest Job Updates, Admit Cards & Results</Link>
           <Link href="/practice">Practice Zone</Link>
-          <Link href="/membership">Ad-Free Membership via YouPI-PG</Link>
+          <Link href="/membership">Ad-Free Membership via UPI</Link>
         </nav>
       </article>
-      <ExamlyApp initialData={initialData} initialPage="Overview" />
+      <ExamlyApp initialData={initialData} initialPage="Overview" pendingAuthSync={hasSession} />
     </>
   );
 }

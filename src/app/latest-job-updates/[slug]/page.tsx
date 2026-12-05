@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import ExamlyApp from "@/components/ExamlyApp";
-import { getPostBySlug, getWorkspaceData, slugify } from "@/lib/workspace";
+import { SESSION_COOKIE } from "@/lib/auth";
+import { getGuestWorkspaceData, getPostBySlug, slugify } from "@/lib/workspace";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +43,8 @@ export default async function LatestJobPostDetailPage({ params }: { params: Prom
   const post = await getPostBySlug(slug);
   if (!post) notFound();
 
-  const initialData = await getWorkspaceData();
+  const hasSession = (await cookies()).has(SESSION_COOKIE);
+  const initialData = await getGuestWorkspaceData();
   const canonicalSlug = post.slug || slugify(post.titleEn);
 
   const jsonLd = {
@@ -68,7 +71,7 @@ export default async function LatestJobPostDetailPage({ params }: { params: Prom
         {post.ageLimitEn && <p>Age Limit: {post.ageLimitEn}</p>}
         <Link href="/latest-job-updates">Back to Latest Job Updates</Link>
       </article>
-      <ExamlyApp initialData={initialData} initialPage="Exam Updates" initialPostSlug={canonicalSlug} />
+      <ExamlyApp initialData={initialData} initialPage="Exam Updates" initialPostSlug={canonicalSlug} pendingAuthSync={hasSession} />
     </>
   );
 }

@@ -1,15 +1,8 @@
 import { db } from "@/db";
 import {
   users,
-  examCategories,
-  exams,
-  subjects,
-  topics,
   questions,
   examQuestions,
-  attempts,
-  bookmarks,
-  examPosts,
   newsletterSubscribers,
   paymentOrders,
   mockTests,
@@ -28,6 +21,7 @@ import {
 import { AI_DAILY_LIMIT, getAiQuotaStatus } from "@/lib/gemini";
 import {
   getStaticAllQuestions,
+  getStaticCategories,
   getStaticCatalog,
   getStaticDailyCa,
   getStaticExamBySlug,
@@ -35,8 +29,16 @@ import {
   getStaticUpdates,
   slugify,
 } from "@/lib/static-data";
+import {
+  fetchUserDashboard,
+  normalizeUserStats,
+  rowToQuestionLike,
+  type QuestionLike,
+} from "@/lib/data-service";
+import { buildQuestionIntMaps, questionIdToIntId } from "@/lib/question-ids";
 
 export { slugify };
+export type { QuestionLike };
 
 export function safeUser(u: typeof users.$inferSelect | null | undefined) {
   if (!u) return null;
@@ -52,43 +54,14 @@ export function safeUser(u: typeof users.$inferSelect | null | undefined) {
     membershipTier: u.membershipTier ?? "free",
     membershipExpiresAt: expiresAt,
     isAdFree: isUserAdFree(u),
+    stats: normalizeUserStats(u.stats),
   };
 }
-
-export type QuestionLike = {
-  id: string;
-  examId: string | null;
-  questionCode?: string | null;
-  subjectId: string;
-  topicId: string | null;
-  subtopic?: string | null;
-  text: string;
-  textHi: string | null;
-  image: string | null;
-  solutionImage?: string | null;
-  type: string;
-  options: string[];
-  optionsHi: string[] | null;
-  correctAnswers: number[];
-  explanation: string;
-  explanationHi: string | null;
-  difficulty: string;
-  marks: number;
-  negativeMarks: number;
-  language: string;
-  source?: string | null;
-  importSheet?: string | null;
-  tags?: string[];
-  year: number | null;
-  active?: boolean;
-  deleted?: boolean;
-  createdAt?: Date | string | null;
-  updatedAt?: Date | string | null;
-};
 
 export function safeQuestion(q: QuestionLike) {
   return {
     id: q.id,
+    numericId: q.numericId ?? questionIdToIntId(q.id),
     examId: q.examId,
     questionCode: q.questionCode ?? null,
     subjectId: q.subjectId,
@@ -108,7 +81,7 @@ export function safeQuestion(q: QuestionLike) {
   };
 }
 
-function buildGuestWorkspaceData(staticAllQuestionsCount: number, staticDailyCaCount: number) {
+export function buildGuestWorkspaceData(staticAllQuestionsCount: number, staticDailyCaCount: number) {
   const defaultUpi = getDefaultPaymentSettings();
   return {
     authOptions: { google: isGoogleConfigured() },
@@ -194,8 +167,17 @@ function buildGuestWorkspaceData(staticAllQuestionsCount: number, staticDailyCaC
   };
 }
 
+export async function getGuestWorkspaceData() {
+  const [staticAllQuestions, staticDailyCa] = await Promise.all([
+    getStaticAllQuestions(),
+    getStaticDailyCa(),
+  ]);
+  return buildGuestWorkspaceData(staticAllQuestions.length, staticDailyCa.length);
+}
+
 export async function getWorkspaceData() {
-  const [staticCatalog, staticAllQuestions, staticDailyCa] = await Promise.all([
+  const [staticCategories, staticCatalog, staticAllQuestions, staticDailyCa] = await Promise.all([
+    getStaticCategories(),
     getStaticCatalog(),
     getStaticAllQuestions(),
     getStaticDailyCa(),
@@ -203,7 +185,7 @@ export async function getWorkspaceData() {
 
   const actual = await getUser();
 
-  // Keep Neon asleep when anonymous users browse static exams or job boards
+  // Keep Neon asleep when anonymous users browse static categories, exams, subjects, topics, practice cards, or job updates
   if (!actual) {
     return buildGuestWorkspaceData(staticAllQuestions.length, staticDailyCa.length);
   }
@@ -212,76 +194,52 @@ export async function getWorkspaceData() {
     await ensureSeed();
 
     const isAdmin = actual.role === "admin";
-    const [recent, saved, userOrders, upiSettings, systemSettingsVal, aiQuota, userSub, dbCategories, dbCustomQuestions, dbCustomExams, dbCustomSubjects, dbCustomTopics, dbExamQuestions, dbCustomPosts, dbMockTests, allUsers] = await Promise.all([
-      db.select().from(attempts).where(eq(attempts.userId, actual.id)).orderBy(desc(attempts.startedAt)).limit(50),
-      db.select().from(bookmarks).where(eq(bookmarks.userId, actual.id)).orderBy(desc(bookmarks.createdAt)),
+    const [
+      dashboard,
+      userOrders,
+      upiSettings,
+      systemSettingsVal,
+      aiQuota,
+      userSub,
+      dbCustomQuestionsRaw,
+      dbExamQuestions,
+      dbMockTests,
+      allUsers,
+    ] = await Promise.all([
+      fetchUserDashboard(actual.id),
       db.select().from(paymentOrders).where(eq(paymentOrders.userId, actual.id)).orderBy(desc(paymentOrders.createdAt)).limit(20),
       getPaymentSettings(),
       getSystemSettings(),
       getAiQuotaStatus(actual.id),
       db.select({ id: newsletterSubscribers.id }).from(newsletterSubscribers).where(eq(newsletterSubscribers.email, actual.email)).limit(1),
-      db.select().from(examCategories).orderBy(examCategories.name),
       db.select().from(questions),
-      db.select().from(exams).orderBy(exams.name),
-      db.select().from(subjects),
-      db.select().from(topics),
       db.select().from(examQuestions).orderBy(examQuestions.questionOrder),
-      db.select().from(examPosts).orderBy(desc(examPosts.publishedAt)),
       db.select().from(mockTests).orderBy(desc(mockTests.createdAt)),
       isAdmin ? db.select({ id: users.id }).from(users) : Promise.resolve([]),
     ]);
 
+    const recent = dashboard.recentAttempts;
     const completed = recent.filter((a) => a.status === "completed");
-    const summary = {
-      totalTests: completed.length,
-      totalQuestions: completed.reduce((n, a) => n + a.questionIds.length, 0),
-      accuracy: completed.length
-        ? Math.round((completed.reduce((n, a) => n + (a.correct ?? 0), 0) / Math.max(1, completed.reduce((n, a) => n + a.questionIds.length, 0))) * 100)
-        : 0,
-      averageScore: completed.length
-        ? Math.round(completed.reduce((n, a) => n + ((a.score ?? 0) / Math.max(1, a.maxScore ?? 1)) * 100, 0) / completed.length)
-        : 0,
-      studyMinutes: Math.round(completed.reduce((n, a) => n + a.timeSpent, 0) / 60),
-      streak: completed.length ? Math.min(7, new Set(completed.map((a) => new Date(a.completedAt ?? a.startedAt).toISOString().slice(0, 10))).size) : 0,
-    };
-
-    const safeActual = safeUser(actual);
+    const safeActual = safeUser({ ...actual, stats: dashboard.stats });
 
     const questionOverlay = new Map<string, QuestionLike>();
-    for (const q of staticAllQuestions) questionOverlay.set(q.id, q);
-    for (const q of dbCustomQuestions) {
-      questionOverlay.set(q.id, {
-        ...q,
-        questionCode: q.questionCode || `QB-${q.id.slice(0, 6).toUpperCase()}`,
-      });
+    for (const q of staticAllQuestions) {
+      questionOverlay.set(q.id, { ...q, numericId: questionIdToIntId(q.id) });
+    }
+    for (const row of dbCustomQuestionsRaw) {
+      const qLike = rowToQuestionLike(row);
+      questionOverlay.set(qLike.id, qLike);
     }
     const mergedQuestions: QuestionLike[] = Array.from(questionOverlay.values()).filter((q) => !q.deleted);
 
-    const examOverlay = new Map<string, typeof staticCatalog.exams[number] & { deleted?: boolean }>();
-    for (const e of staticCatalog.exams) examOverlay.set(e.id, e);
-    for (const e of dbCustomExams) {
-      examOverlay.set(e.id, {
-        ...e,
-        slug: e.slug || slugify(e.name),
-        createdAt: e.createdAt ? new Date(e.createdAt).toISOString() : new Date().toISOString(),
-      });
-    }
-    const mergedExams = Array.from(examOverlay.values()).filter((e) => !e.deleted);
-
-    const subjectOverlay = new Map<string, { id: string; examId: string | null; name: string; deleted?: boolean }>();
-    for (const s of staticCatalog.subjects) subjectOverlay.set(s.id, s);
-    for (const s of dbCustomSubjects) subjectOverlay.set(s.id, s);
-    const mergedSubjects = Array.from(subjectOverlay.values()).filter((s) => !s.deleted);
-
-    const topicOverlay = new Map<string, { id: string; subjectId: string; name: string; subtopics?: string[]; deleted?: boolean }>();
-    for (const tp of staticCatalog.topics) topicOverlay.set(tp.id, tp);
-    for (const tp of dbCustomTopics) topicOverlay.set(tp.id, tp);
-    const mergedTopics = Array.from(topicOverlay.values()).filter((tp) => !tp.deleted);
+    const staticExams = staticCatalog.exams.filter((e) => !e.deleted);
+    const staticSubjects = staticCatalog.subjects.filter((s) => !s.deleted);
+    const staticTopics = staticCatalog.topics.filter((tp) => !tp.deleted);
 
     const qById = new Map(mergedQuestions.map((q) => [q.id, q]));
-    const subById = new Map(mergedSubjects.map((s) => [s.id, s]));
-    const topicById = new Map(mergedTopics.map((tp) => [tp.id, tp]));
-    const examById = new Map(mergedExams.map((ex) => [ex.id, ex]));
+    const subById = new Map(staticSubjects.map((s) => [s.id, s]));
+    const topicById = new Map(staticTopics.map((tp) => [tp.id, tp]));
+    const examById = new Map(staticExams.map((ex) => [ex.id, ex]));
 
     const resolvedExamQuestions: Array<{
       id: string;
@@ -339,19 +297,70 @@ export async function getWorkspaceData() {
       }
     }
 
-    const mistakeMap = new Map<string, { q: QuestionLike; wrongCount: number; lastWrongAt: string }>();
+    const { intToId } = buildQuestionIntMaps(mergedQuestions);
+
+    // Resolve saved bookmarks directly from users.bookmark_ids INT[] + users.bookmark_notes JSONB
+    const resolvedBookmarkQuestions: QuestionLike[] = [];
+    const bookmarkItems: Array<{ id: string; questionId: string; note: string | null; collection: string }> = [];
+    for (const intId of dashboard.bookmarkIds) {
+      const qId = intToId.get(intId);
+      if (!qId) continue;
+      const q = qById.get(qId);
+      if (!q) continue;
+      const noteEntry = dashboard.bookmarkNotes[String(intId)];
+      resolvedBookmarkQuestions.push(q);
+      bookmarkItems.push({
+        id: `bm:${intId}`,
+        questionId: q.id,
+        note: noteEntry?.note ?? null,
+        collection: noteEntry?.collection ?? "Saved questions",
+      });
+    }
+
+    const mistakeMetaByQId = new Map<string, { wrongCount: number; lastWrongAt: string }>();
     for (const att of completed) {
       for (const [qId, resp] of Object.entries(att.responses || {})) {
         const q = qById.get(qId);
         if (!q || !resp?.selected?.length) continue;
         const isRight = JSON.stringify([...resp.selected].sort()) === JSON.stringify([...q.correctAnswers].sort());
         if (!isRight) {
-          const existing = mistakeMap.get(qId);
+          const existing = mistakeMetaByQId.get(qId);
           const at = new Date(att.completedAt ?? att.startedAt).toISOString();
           if (existing) existing.wrongCount += 1;
-          else mistakeMap.set(qId, { q, wrongCount: 1, lastWrongAt: at });
+          else mistakeMetaByQId.set(qId, { wrongCount: 1, lastWrongAt: at });
         }
       }
+    }
+
+    const mistakeList: Array<ReturnType<typeof safeQuestion> & {
+      correctAnswers: number[];
+      explanation: string;
+      explanationHi: string | null;
+      examName: string;
+      subjectName: string;
+      topicName: string;
+      wrongCount: number;
+      lastWrongAt: string;
+    }> = [];
+    const seenMistakeQIds = new Set<string>();
+    for (const intId of dashboard.mistakeIds) {
+      const qId = intToId.get(intId);
+      if (!qId || seenMistakeQIds.has(qId)) continue;
+      const q = qById.get(qId);
+      if (!q) continue;
+      seenMistakeQIds.add(qId);
+      const meta = mistakeMetaByQId.get(qId);
+      mistakeList.push({
+        ...safeQuestion(q),
+        correctAnswers: q.correctAnswers,
+        explanation: q.explanation,
+        explanationHi: q.explanationHi,
+        examName: q.examId ? examById.get(q.examId)?.name ?? "" : "Question Bank",
+        subjectName: subById.get(q.subjectId)?.name ?? "",
+        topicName: q.topicId ? topicById.get(q.topicId)?.name ?? "" : "",
+        wrongCount: meta?.wrongCount ?? 1,
+        lastWrongAt: meta?.lastWrongAt ?? new Date().toISOString(),
+      });
     }
 
     const todayIso = new Date().toISOString().slice(0, 10);
@@ -367,8 +376,6 @@ export async function getWorkspaceData() {
           .filter((c): c is string => Boolean(c))
       )
     );
-
-    const bookmarkSet = new Set(saved.map((b) => b.questionId));
 
     return {
       authOptions: { google: isGoogleConfigured() },
@@ -402,29 +409,15 @@ export async function getWorkspaceData() {
       isAdFree: Boolean(safeActual?.isAdFree),
       user: safeActual,
       previewUser: null,
-      categories: dbCategories.map((c) => ({
-        id: c.id,
-        name: c.name,
-        slug: c.slug || slugify(c.name),
-        description: c.description,
-        active: c.active,
-        deleted: c.deleted,
-      })),
-      exams: dbCustomExams.map((e) => ({
-        ...e,
-        slug: e.slug || slugify(e.name),
-        createdAt: e.createdAt ? new Date(e.createdAt).toISOString() : new Date().toISOString(),
-      })),
-      subjects: dbCustomSubjects,
-      topics: dbCustomTopics,
+      // Categories, exams, subjects, topics, and job updates live in static JSON under /public/data/ (0 Neon queries)
+      categories: staticCategories,
+      exams: [] as typeof staticExams,
+      subjects: [] as typeof staticSubjects,
+      topics: [] as typeof staticTopics,
       examQuestions: resolvedExamQuestions,
       examQuestionCounts,
       subjectQuestionCounts,
-      posts: dbCustomPosts.map((p) => ({
-        ...p,
-        slug: p.slug || slugify(p.titleEn),
-        publishedAt: p.publishedAt ? new Date(p.publishedAt).toISOString() : new Date().toISOString(),
-      })),
+      posts: [] as Awaited<ReturnType<typeof getStaticUpdates>>,
       newsletter: { subscribers: 0, subscribed: userSub.length > 0 },
       paymentOrders: userOrders.map((o) => ({
         ...o,
@@ -436,30 +429,15 @@ export async function getWorkspaceData() {
         startedAt: new Date(a.startedAt).toISOString(),
         completedAt: a.completedAt ? new Date(a.completedAt).toISOString() : null,
       })),
-      bookmarks: saved.map((b) => ({
-        ...b,
-        createdAt: b.createdAt ? new Date(b.createdAt).toISOString() : new Date().toISOString(),
-      })),
-      bookmarkQuestions: mergedQuestions
-        .filter((q) => bookmarkSet.has(q.id))
-        .map((q) => ({
-          ...safeQuestion(q),
-          correctAnswers: q.correctAnswers,
-          explanation: q.explanation,
-          explanationHi: q.explanationHi,
-        })),
-      mistakeQuestions: Array.from(mistakeMap.values()).map(({ q, wrongCount, lastWrongAt }) => ({
+      bookmarks: bookmarkItems,
+      bookmarkQuestions: resolvedBookmarkQuestions.map((q) => ({
         ...safeQuestion(q),
         correctAnswers: q.correctAnswers,
         explanation: q.explanation,
         explanationHi: q.explanationHi,
-        examName: q.examId ? examById.get(q.examId)?.name ?? "" : "Question Bank",
-        subjectName: subById.get(q.subjectId)?.name ?? "",
-        topicName: q.topicId ? topicById.get(q.topicId)?.name ?? "" : "",
-        wrongCount,
-        lastWrongAt,
       })),
-      summary,
+      mistakeQuestions: mistakeList,
+      summary: dashboard.summary,
       admin: isAdmin
         ? {
             users: allUsers.length,
@@ -486,27 +464,11 @@ export async function getWorkspaceData() {
 }
 
 export async function getExamBySlug(slug: string) {
-  const staticExam = await getStaticExamBySlug(slug);
-  try {
-    const all = await db.select().from(exams);
-    const dbMatch = all.find((e) => (e.slug || slugify(e.name)) === slug || e.id === slug || (staticExam && e.id === staticExam.id));
-    if (dbMatch) return dbMatch.deleted ? null : dbMatch;
-  } catch (err) {
-    console.warn("[workspace] getExamBySlug DB fallback:", err instanceof Error ? err.message : err);
-  }
-  return staticExam;
+  return getStaticExamBySlug(slug);
 }
 
 export async function getPostBySlug(slug: string) {
-  const staticPost = await getStaticPostBySlug(slug);
-  if (staticPost) return staticPost;
-  try {
-    const all = await db.select().from(examPosts);
-    return all.find((p) => (p.slug || slugify(p.titleEn)) === slug || p.id === slug) ?? null;
-  } catch (err) {
-    console.warn("[workspace] getPostBySlug DB fallback:", err instanceof Error ? err.message : err);
-    return null;
-  }
+  return getStaticPostBySlug(slug);
 }
 
 export { getStaticCatalog, getStaticUpdates };

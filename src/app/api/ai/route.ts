@@ -1,12 +1,14 @@
+import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { attempts, exams, questions, subjects, topics } from "@/db/schema";
+import { questions } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { ensureSeed } from "@/lib/seed";
 import { getUser } from "@/lib/auth";
 import { isUserAdFree } from "@/lib/youpi";
 import { safeQuestion } from "@/lib/workspace";
 import { getStaticAllQuestions, getStaticCatalog } from "@/lib/static-data";
+import { questionInputToJsonbColumns, rowToQuestionLike } from "@/lib/data-service";
 import {
   consumeAiQuota,
   generateAiStudyPlan,
@@ -48,7 +50,7 @@ export async function POST(request: NextRequest) {
       const questionId = String(body.questionId ?? "").trim();
       if (!questionId) return err("Question ID is required.");
       const [dbQuestion] = await db.select().from(questions).where(eq(questions.id, questionId)).limit(1);
-      const q = (dbQuestion && !dbQuestion.deleted ? dbQuestion : null) ?? (await getStaticAllQuestions()).find((item) => item.id === questionId);
+      const q = (dbQuestion && !dbQuestion.deleted ? rowToQuestionLike(dbQuestion) : null) ?? (await getStaticAllQuestions()).find((item) => item.id === questionId);
       if (!q) return err("Question not found.", 404);
 
       const quota = await consumeAiQuota(user.id);
@@ -75,27 +77,23 @@ export async function POST(request: NextRequest) {
       const count = Math.min(25, Math.max(10, Number(body.count) || 10));
       const negativeMarking = body.negativeMarking !== false;
 
-      const [staticCatalog, dbExams, dbSubjects, dbTopics] = await Promise.all([
-        getStaticCatalog(),
-        db.select().from(exams),
-        db.select().from(subjects),
-        db.select().from(topics),
-      ]);
+      const staticCatalog = await getStaticCatalog();
 
-      const allExams = [...staticCatalog.exams, ...dbExams].filter((e) => !(e as { deleted?: boolean }).deleted);
+      const allExams = staticCatalog.exams.filter((e) => !e.deleted && e.active);
       const targetExam = allExams.find((e) => e.id === examId) ?? allExams[0];
       if (!targetExam) return err("No active examination found.", 404);
 
-      const examSubjects = [...staticCatalog.subjects, ...dbSubjects].filter(
-        (s) => !(s as { deleted?: boolean }).deleted && (s.examId === targetExam.id || s.examId === null)
+      const examSubjects = staticCatalog.subjects.filter(
+        (s) => !s.deleted && (s.examId === targetExam.id || s.examId === null)
       );
-      let targetSubject = examSubjects.find((s) => s.name.toLowerCase() === subjectName.toLowerCase());
-      if (!targetSubject) {
-        targetSubject = examSubjects[0] ?? (await db.insert(subjects).values({ examId: targetExam.id, name: subjectName }).returning())[0];
-      }
+      const targetSubject =
+        examSubjects.find((s) => s.name.toLowerCase() === subjectName.toLowerCase()) ??
+        examSubjects[0] ??
+        staticCatalog.subjects[0];
+      if (!targetSubject) return err("No active subject found.", 404);
 
-      const subTopics = [...staticCatalog.topics, ...dbTopics].filter(
-        (tp) => !(tp as { deleted?: boolean }).deleted && tp.subjectId === targetSubject.id
+      const subTopics = staticCatalog.topics.filter(
+        (tp) => !tp.deleted && tp.subjectId === targetSubject.id
       );
       const targetTopic = subTopics.find((tp) => tp.name.toLowerCase() === topicName.toLowerCase()) ?? subTopics[0] ?? null;
 
@@ -114,42 +112,51 @@ export async function POST(request: NextRequest) {
 
       const inserted = [];
       for (const item of generated) {
+        const jsonbCols = questionInputToJsonbColumns({
+          text: item.text,
+          textHi: item.textHi,
+          options: item.options,
+          optionsHi: item.optionsHi,
+          explanation: item.explanation,
+          explanationHi: item.explanationHi,
+        });
         const [saved] = await db
           .insert(questions)
           .values({
             examId: targetExam.id,
             subjectId: targetSubject.id,
             topicId: targetTopic?.id ?? null,
-            text: item.text,
-            textHi: item.textHi,
-            options: item.options,
-            optionsHi: item.optionsHi,
+            ...jsonbCols,
             correctAnswers: [item.correctIndex],
-            explanation: item.explanation,
-            explanationHi: item.explanationHi,
             difficulty: difficulty === "Mixed" ? "Medium" : difficulty,
             language: "Bilingual",
             source: "AI Weak-Topic Generator",
             tags: [topicName, "ai-generated"],
           })
           .returning();
-        inserted.push(saved);
+        inserted.push(rowToQuestionLike(saved));
       }
 
       const duration = Math.max(10, inserted.length);
-      const [attempt] = await db
-        .insert(attempts)
-        .values({
-          userId: user.id,
-          examId: targetExam.id,
-          title: `AI Quiz: ${topicName} (${targetExam.name})`,
-          mode: "ai_quiz",
-          questionIds: inserted.map((q) => q.id),
-          duration,
-          negativeMarking,
-          maxScore: inserted.reduce((n, q) => n + q.marks, 0),
-        })
-        .returning();
+      const attempt = {
+        id: randomUUID(),
+        userId: user.id,
+        examId: targetExam.id,
+        title: `AI Quiz: ${topicName} (${targetExam.name})`,
+        mode: "ai_quiz",
+        status: "in_progress",
+        questionIds: inserted.map((q) => q.id),
+        responses: {},
+        duration,
+        negativeMarking,
+        score: 0,
+        maxScore: inserted.reduce((n, q) => n + q.marks, 0),
+        correct: 0,
+        incorrect: 0,
+        timeSpent: 0,
+        startedAt: new Date().toISOString(),
+        completedAt: null,
+      };
 
       return NextResponse.json({
         attempt,

@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import ExamlyApp from "@/components/ExamlyApp";
-import { getExamBySlug, getWorkspaceData, slugify } from "@/lib/workspace";
+import { SESSION_COOKIE } from "@/lib/auth";
+import { getExamBySlug, getGuestWorkspaceData, slugify } from "@/lib/workspace";
 import { getStaticCatalog } from "@/lib/static-data";
 
 export const dynamic = "force-dynamic";
@@ -37,7 +39,8 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ slu
   const exam = await getExamBySlug(slug);
   if (!exam) notFound();
 
-  const [initialData, catalog] = await Promise.all([getWorkspaceData(), getStaticCatalog()]);
+  const hasSession = (await cookies()).has(SESSION_COOKIE);
+  const [initialData, catalog] = await Promise.all([getGuestWorkspaceData(), getStaticCatalog()]);
   const allSubjects = initialData.subjects.length ? initialData.subjects : catalog.subjects;
   const examSubjects = allSubjects.filter((s) => s.examId === exam.id);
   const canonicalSlug = exam.slug || slugify(exam.name);
@@ -67,7 +70,7 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ slu
         <Link href="/exams">All Examinations</Link>
         <Link href="/latest-job-updates">Latest Job Updates</Link>
       </article>
-      <ExamlyApp initialData={initialData} initialPage="Explore Exams" initialExamSlug={canonicalSlug} />
+      <ExamlyApp initialData={initialData} initialPage="Explore Exams" initialExamSlug={canonicalSlug} pendingAuthSync={hasSession} />
     </>
   );
 }

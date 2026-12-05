@@ -1,13 +1,34 @@
+import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { users, examCategories, exams, subjects, topics, questions, examQuestions, attempts, bookmarks, examPosts, newsletterSubscribers, mockTests } from "@/db/schema";
-import { eq, and, inArray } from "drizzle-orm";
+import { users, questions, examQuestions, testAttempts, newsletterSubscribers, mockTests } from "@/db/schema";
+import { eq, and, inArray, desc } from "drizzle-orm";
 import { ensureSeed, slugify } from "@/lib/seed";
 import { getUser, createSession, clearSession, hashPassword, verifyPassword, createPasswordReset, resetPassword } from "@/lib/auth";
 import { getWorkspaceData, safeUser, safeQuestion, type QuestionLike } from "@/lib/workspace";
 import { savePaymentSettings, validateCustomQrInput, validateUpiVpa, isUserAdFree, getSystemSettings, saveSystemSettings } from "@/lib/youpi";
-import { getStaticAllQuestions, getStaticCatalog, getStaticDailyCa } from "@/lib/static-data";
-import { DEFAULT_EXAM_CATEGORIES } from "@/components/types";
+import {
+  getStaticAllQuestions,
+  getStaticCatalog,
+  getStaticCatalogHi,
+  getStaticCategories,
+  getStaticDailyCa,
+  getStaticUpdatesRaw,
+  saveStaticCatalog,
+  saveStaticCategories,
+  saveStaticUpdates,
+  StaticCatalogReadOnlyError,
+  type RawPostEn,
+  type RawPostHiMap,
+} from "@/lib/static-data";
+import {
+  questionInputToJsonbColumns,
+  rowToQuestionLike,
+  submitTestAtomically,
+  toggleUserBookmark,
+  updateUserBookmarkNote,
+} from "@/lib/data-service";
+import { buildQuestionIntMaps, questionIdToIntId } from "@/lib/question-ids";
 
 export const dynamic = "force-dynamic";
 const error = (message: string, status = 400) => NextResponse.json({ error: message }, { status });
@@ -65,12 +86,11 @@ async function getCombinedQuestions(): Promise<QuestionLike[]> {
     db.select().from(questions),
   ]);
   const overlay = new Map<string, QuestionLike>();
-  for (const q of staticAll) overlay.set(q.id, q);
-  for (const q of dbAll) {
-    overlay.set(q.id, {
-      ...q,
-      questionCode: q.questionCode || `QB-${q.id.slice(0, 6).toUpperCase()}`,
-    });
+  for (const q of staticAll) {
+    overlay.set(q.id, { ...q, numericId: questionIdToIntId(q.id) });
+  }
+  for (const row of dbAll) {
+    overlay.set(row.id, rowToQuestionLike(row));
   }
   return Array.from(overlay.values()).filter((q) => q.active !== false && !q.deleted);
 }
@@ -110,40 +130,19 @@ function resolveQuestionsForExam(
   return ordered;
 }
 
-async function getMergedCatalog() {
-  const [staticCatalog, dbCategories, dbExams, dbSubjects, dbTopics] = await Promise.all([
+async function getJsonCatalog() {
+  const [categories, catalog, hiCatalog] = await Promise.all([
+    getStaticCategories(),
     getStaticCatalog(),
-    db.select().from(examCategories),
-    db.select().from(exams),
-    db.select().from(subjects),
-    db.select().from(topics),
+    getStaticCatalogHi(),
   ]);
-  const examMap = new Map(staticCatalog.exams.map((e) => [e.id, { ...e, deleted: false }]));
-  for (const e of dbExams) {
-    examMap.set(e.id, {
-      ...e,
-      slug: e.slug || slugify(e.name),
-      createdAt: e.createdAt ? new Date(e.createdAt).toISOString() : new Date().toISOString(),
-    });
-  }
-  const subjectMap = new Map<string, { id: string; examId: string | null; name: string; deleted?: boolean }>(
-    staticCatalog.subjects.map((s) => [s.id, { ...s, deleted: false }])
-  );
-  for (const s of dbSubjects) subjectMap.set(s.id, s);
-  const topicMap = new Map<string, { id: string; subjectId: string; name: string; subtopics?: string[]; deleted?: boolean }>(
-    staticCatalog.topics.map((tp) => [tp.id, { ...tp, subtopics: tp.subtopics ?? [], deleted: false }])
-  );
-  for (const tp of dbTopics) topicMap.set(tp.id, tp);
-
   return {
-    staticCatalog,
-    dbCategories,
-    dbExams,
-    dbSubjects,
-    dbTopics,
-    mergedExams: Array.from(examMap.values()).filter((e) => !e.deleted),
-    mergedSubjects: Array.from(subjectMap.values()).filter((s) => !s.deleted),
-    mergedTopics: Array.from(topicMap.values()).filter((tp) => !tp.deleted),
+    categories,
+    catalog,
+    hiCatalog,
+    mergedExams: catalog.exams,
+    mergedSubjects: catalog.subjects,
+    mergedTopics: catalog.topics,
   };
 }
 
@@ -174,7 +173,14 @@ function findExamsUsingQuestion(
 export async function GET() {
   try {
     const data = await getWorkspaceData();
-    return NextResponse.json(data);
+    const res = NextResponse.json(data);
+    res.headers.set(
+      "Cache-Control",
+      data.user
+        ? "private, no-store"
+        : "public, s-maxage=300, stale-while-revalidate=3600"
+    );
+    return res;
   } catch (e) {
     console.error("GET /api/app error:", e);
     return error("Unable to load workspace.", 500);
@@ -183,9 +189,13 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    await ensureSeed();
     const body = await request.json();
     const action = String(body.action ?? "");
+    if (action === "logout") {
+      await clearSession();
+      return NextResponse.json({ ok: true });
+    }
+    await ensureSeed();
 
     if (action === "subscribeNewsletter") {
       const email = String(body.email ?? "").trim().toLowerCase();
@@ -233,11 +243,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true });
     }
 
-    if (action === "logout") {
-      await clearSession();
-      return NextResponse.json({ ok: true });
-    }
-
     const user = await getUser();
     if (!user) return error("Please sign in to continue.", 401);
     const isPaid = canUsePaidFeatures(user, body.previewPaid);
@@ -271,34 +276,66 @@ export async function POST(request: NextRequest) {
       if (!isPaid) {
         return error("Bookmarks are available for Pro members only. Upgrade to Pro to save questions.", 403);
       }
-      const questionId = String(body.questionId ?? "");
-      const existing = (await db.select().from(bookmarks).where(and(eq(bookmarks.userId, user.id), eq(bookmarks.questionId, questionId))).limit(1))[0];
-      if (existing) { await db.delete(bookmarks).where(eq(bookmarks.id, existing.id)); return NextResponse.json({ saved: false }); }
-      await db.insert(bookmarks).values({ userId: user.id, questionId, note: body.note ? String(body.note) : null });
-      return NextResponse.json({ saved: true });
+      const questionId = String(body.questionId ?? "").trim();
+      if (!questionId) return error("Question ID is required.");
+      let numericIdHint: number | null | undefined;
+      if (UUID_RE.test(questionId)) {
+        const [dbQ] = await db.select({ numericId: questions.numericId }).from(questions).where(eq(questions.id, questionId)).limit(1);
+        numericIdHint = dbQ?.numericId;
+      }
+      const intId = questionIdToIntId(questionId, numericIdHint);
+      const res = await toggleUserBookmark({
+        userId: user.id,
+        questionIntId: intId,
+        note: body.note ? String(body.note) : null,
+        collection: body.collection ? String(body.collection) : "Saved questions",
+      });
+      return NextResponse.json({ saved: res.saved, bookmarkIds: res.bookmarkIds });
     }
 
     if (action === "bookmarkNote") {
       if (!isPaid) {
         return error("Bookmark notes are available for Pro members only.", 403);
       }
-      await db.update(bookmarks).set({ note: String(body.note ?? "").slice(0, 2000), collection: String(body.collection ?? "Saved questions").slice(0, 100) }).where(and(eq(bookmarks.userId, user.id), eq(bookmarks.questionId, String(body.questionId))));
+      const questionId = String(body.questionId ?? "").trim();
+      if (!questionId) return error("Question ID is required.");
+      let numericIdHint: number | null | undefined;
+      if (UUID_RE.test(questionId)) {
+        const [dbQ] = await db.select({ numericId: questions.numericId }).from(questions).where(eq(questions.id, questionId)).limit(1);
+        numericIdHint = dbQ?.numericId;
+      }
+      const intId = questionIdToIntId(questionId, numericIdHint);
+      await updateUserBookmarkNote({
+        userId: user.id,
+        questionIntId: intId,
+        note: String(body.note ?? ""),
+        collection: String(body.collection ?? "Saved questions"),
+      });
       return NextResponse.json({ ok: true });
     }
 
     if (action === "startDailyCA") {
       const picked = (await getStaticDailyCa()).slice(0, 20);
       if (!picked.length) return error("Daily Current Affairs quiz is currently unavailable.");
-      const [attempt] = await db.insert(attempts).values({
+      const attempt = {
+        id: randomUUID(),
         userId: user.id,
         examId: picked[0].examId,
         title: "Daily Current Affairs Quiz (20 MCQs)",
         mode: "daily_ca",
-        questionIds: picked.map(q => q.id),
+        status: "in_progress",
+        questionIds: picked.map((q) => q.id),
+        responses: {},
         duration: 15,
         negativeMarking: false,
+        score: 0,
         maxScore: picked.reduce((n, q) => n + q.marks, 0),
-      }).returning();
+        correct: 0,
+        incorrect: 0,
+        timeSpent: 0,
+        startedAt: new Date().toISOString(),
+        completedAt: null,
+      };
       return NextResponse.json({ attempt, questions: picked.map(safeQuestion) });
     }
 
@@ -308,16 +345,25 @@ export async function POST(request: NextRequest) {
       const reqCount = Number(body.count) || sysSettings.defaultQuestionCount || 25;
       const picked = [...all].sort(() => Math.random() - 0.5).slice(0, reqCount);
       if (!picked.length) return error("Weekly mock questions are unavailable.");
-      const [attempt] = await db.insert(attempts).values({
+      const attempt = {
+        id: randomUUID(),
         userId: user.id,
         examId: picked[0].examId,
         title: "All-India Live Weekly Mock",
         mode: "weekly_mock",
-        questionIds: picked.map(q => q.id),
+        status: "in_progress",
+        questionIds: picked.map((q) => q.id),
+        responses: {},
         duration: Number(body.duration) || sysSettings.defaultTestDuration || 30,
-        negativeMarking: body.negativeMarking !== undefined ? body.negativeMarking : sysSettings.defaultNegativeMarking,
+        negativeMarking: body.negativeMarking !== undefined ? Boolean(body.negativeMarking) : sysSettings.defaultNegativeMarking,
+        score: 0,
         maxScore: picked.reduce((n, q) => n + q.marks, 0),
-      }).returning();
+        correct: 0,
+        incorrect: 0,
+        timeSpent: 0,
+        startedAt: new Date().toISOString(),
+        completedAt: null,
+      };
       return NextResponse.json({ attempt, questions: picked.map(safeQuestion) });
     }
 
@@ -327,27 +373,61 @@ export async function POST(request: NextRequest) {
       }
       const all = await getCombinedQuestions();
       const requestedIds = Array.isArray(body.questionIds) ? body.questionIds.map(String) : [];
-      let picked = requestedIds.length ? all.filter(q => requestedIds.includes(q.id)) : [];
+      let picked = requestedIds.length ? all.filter((q) => requestedIds.includes(q.id)) : [];
       if (!picked.length) {
-        const previous = await db.select().from(attempts).where(eq(attempts.userId, user.id));
-        const wrongIds = new Set(previous.flatMap(a => Object.entries(a.responses || {}).filter(([id, r]) => {
-          const q = all.find(item => item.id === id);
-          return q && r.selected?.length && JSON.stringify([...r.selected].sort()) !== JSON.stringify([...q.correctAnswers].sort());
-        }).map(([id]) => id)));
-        picked = all.filter(q => wrongIds.has(q.id));
+        const { intToId } = buildQuestionIntMaps(all);
+        const mistakeUuidSet = new Set(
+          (Array.isArray(user.mistakeIds) ? user.mistakeIds : [])
+            .map((intId) => intToId.get(intId))
+            .filter((id): id is string => Boolean(id))
+        );
+        if (mistakeUuidSet.size > 0) {
+          picked = all.filter((q) => mistakeUuidSet.has(q.id));
+        } else {
+          const previous = await db
+            .select()
+            .from(testAttempts)
+            .where(eq(testAttempts.userId, user.id))
+            .orderBy(desc(testAttempts.completedAt))
+            .limit(20);
+          const wrongIds = new Set(
+            previous.flatMap((a) =>
+              Object.entries(a.responses || {})
+                .filter(([id, r]) => {
+                  const q = all.find((item) => item.id === id);
+                  return (
+                    q &&
+                    r.selected?.length &&
+                    JSON.stringify([...r.selected].sort()) !== JSON.stringify([...q.correctAnswers].sort())
+                  );
+                })
+                .map(([id]) => id)
+            )
+          );
+          picked = all.filter((q) => wrongIds.has(q.id));
+        }
       }
       if (!picked.length) return error("No wrong questions found yet. Complete a test first!");
       const sliced = picked.slice(0, 25);
-      const [attempt] = await db.insert(attempts).values({
+      const attempt = {
+        id: randomUUID(),
         userId: user.id,
         examId: sliced[0].examId,
         title: `Mistake Re-attempt (${sliced.length} Qs)`,
         mode: "practice",
-        questionIds: sliced.map(q => q.id),
+        status: "in_progress",
+        questionIds: sliced.map((q) => q.id),
+        responses: {},
         duration: Math.max(10, sliced.length),
         negativeMarking: body.negativeMarking === true,
+        score: 0,
         maxScore: sliced.reduce((n, q) => n + q.marks, 0),
-      }).returning();
+        correct: 0,
+        incorrect: 0,
+        timeSpent: 0,
+        startedAt: new Date().toISOString(),
+        completedAt: null,
+      };
       return NextResponse.json({ attempt, questions: sliced.map(safeQuestion) });
     }
 
@@ -357,30 +437,48 @@ export async function POST(request: NextRequest) {
       if (!isPaid && ((requestedSource && requestedSource !== "all") || body.includeBookmarked === true)) {
         return error("Selecting custom question pools (Unattempted, Attempted, Bookmarked, Incorrect) is available for Pro members only.", 403);
       }
-      const [all, staticCatalog, dbExams, dbMappings, previous, saved, dbCustomSubjects, dbCustomTopics] = await Promise.all([
+      const needsAttemptHistory = requestedSource === "attempted" || requestedSource === "unattempted" || (requestedSource === "incorrect" && (!user.mistakeIds || !user.mistakeIds.length));
+      const [all, staticCatalog, dbMappings, previous] = await Promise.all([
         getCombinedQuestions(),
         getStaticCatalog(),
-        db.select().from(exams),
         db.select().from(examQuestions),
-        db.select().from(attempts).where(eq(attempts.userId, user.id)),
-        db.select().from(bookmarks).where(eq(bookmarks.userId, user.id)),
-        db.select().from(subjects),
-        db.select().from(topics),
+        needsAttemptHistory
+          ? db.select({ questionIds: testAttempts.questionIds, responses: testAttempts.responses }).from(testAttempts).where(eq(testAttempts.userId, user.id)).orderBy(desc(testAttempts.completedAt)).limit(30)
+          : Promise.resolve([]),
       ]);
       const subjectOverlay = new Map<string, { id: string; examId: string | null; name: string; deleted?: boolean }>(
         staticCatalog.subjects.map((s) => [s.id, { ...s, deleted: false }])
       );
-      for (const s of dbCustomSubjects) subjectOverlay.set(s.id, s);
       const allSubjects = Array.from(subjectOverlay.values()).filter((s) => !s.deleted);
 
       const topicOverlay = new Map<string, { id: string; subjectId: string; name: string; deleted?: boolean }>(
         staticCatalog.topics.map((tp) => [tp.id, { ...tp, deleted: false }])
       );
-      for (const tp of dbCustomTopics) topicOverlay.set(tp.id, tp);
       const allTopics = Array.from(topicOverlay.values()).filter((tp) => !tp.deleted);
 
-      const attemptedIds = new Set(previous.flatMap(a => a.questionIds));
-      const wrongIds = new Set(previous.flatMap(a => Object.entries(a.responses).filter(([id, r]) => { const q = all.find(item => item.id === id); return q && r.selected.length && JSON.stringify([...r.selected].sort()) !== JSON.stringify([...q.correctAnswers].sort()); }).map(([id]) => id)));
+      const { intToId } = buildQuestionIntMaps(all);
+      const bookmarkedIdSet = new Set(
+        (Array.isArray(user.bookmarkIds) ? user.bookmarkIds : [])
+          .map((intId) => intToId.get(intId))
+          .filter((id): id is string => Boolean(id))
+      );
+      const wrongIds = new Set(
+        (Array.isArray(user.mistakeIds) ? user.mistakeIds : [])
+          .map((intId) => intToId.get(intId))
+          .filter((id): id is string => Boolean(id))
+      );
+      if (!wrongIds.size && previous.length > 0) {
+        for (const a of previous) {
+          for (const [id, r] of Object.entries(a.responses || {})) {
+            const q = all.find((item) => item.id === id);
+            if (q && r.selected?.length && JSON.stringify([...r.selected].sort()) !== JSON.stringify([...q.correctAnswers].sort())) {
+              wrongIds.add(id);
+            }
+          }
+        }
+      }
+      const attemptedIds = new Set(previous.flatMap((a) => a.questionIds || []));
+
       const rawSubjectIds: unknown[] = Array.isArray(body.subjectIds) ? body.subjectIds : body.subjectId ? [body.subjectId] : [];
       const subjectIds: string[] = rawSubjectIds.map((x) => String(x ?? "").trim()).filter(Boolean);
       const selectedSubjectNames = new Set(
@@ -433,7 +531,7 @@ export async function POST(request: NextRequest) {
         (ignoreDifficulty || !body.difficulty || body.difficulty === "Mixed" || q.difficulty === body.difficulty) &&
         (!body.language || body.language === "All" || body.language === "Bilingual" || q.language === "Bilingual" || q.language === body.language);
       const matchesPoolFilter = (q: QuestionLike) => {
-        if (requestedSource === "bookmarked") return saved.some(b => b.questionId === q.id);
+        if (requestedSource === "bookmarked") return bookmarkedIdSet.has(q.id);
         if (requestedSource === "incorrect") return wrongIds.has(q.id);
         if (requestedSource === "unattempted") return !attemptedIds.has(q.id);
         if (requestedSource === "attempted") return attemptedIds.has(q.id);
@@ -474,7 +572,7 @@ export async function POST(request: NextRequest) {
         const extra = all.filter(q => !usedIds.has(q.id) && matchesPoolFilter(q)).sort(() => Math.random() - 0.5);
         available = [...available, ...extra];
       }
-      if (body.includeBookmarked) available = [...available.filter(q => saved.some(b => b.questionId === q.id)), ...available.filter(q => !saved.some(b => b.questionId === q.id))];
+      if (body.includeBookmarked) available = [...available.filter(q => bookmarkedIdSet.has(q.id)), ...available.filter(q => !bookmarkedIdSet.has(q.id))];
       else if (body.order !== "sequential") available = available.sort(() => Math.random() - 0.5);
 
       let picked: QuestionLike[] = [];
@@ -508,9 +606,7 @@ export async function POST(request: NextRequest) {
       }
 
       if (!picked.length) return error("No questions match these filters. Try broadening your selection.");
-      const examOverlay = new Map(staticCatalog.exams.map((e) => [e.id, { ...e, deleted: false }]));
-      for (const e of dbExams) examOverlay.set(e.id, { ...e, slug: e.slug || slugify(e.name), createdAt: e.createdAt ? new Date(e.createdAt).toISOString() : new Date().toISOString() });
-      const allExams = Array.from(examOverlay.values()).filter((e) => !e.deleted);
+      const allExams = staticCatalog.exams.filter((e) => !e.deleted);
       const exam = body.examId
         ? allExams.find((e) => e.id === String(body.examId))
         : isSubjectMode
@@ -533,21 +629,60 @@ export async function POST(request: NextRequest) {
         ? `${exam ? exam.name + " — " : ""}${subjectName} Sectional Test`
         : `${exam?.name ?? "Custom"} ${testMode === "mock" ? "Full Mock Test" : testMode === "speed" ? "Speed Drill" : "Practice"}`);
       const title = String(body.customTitle || "").trim().slice(0, 140) || defaultTitle;
-      const [attempt] = await db.insert(attempts).values({ userId: user.id, examId: exam?.id ?? null, title, mode: testMode, questionIds: picked.map(q => q.id), duration, negativeMarking, maxScore: picked.reduce((n, q) => n + q.marks, 0) }).returning();
+      // Zero-DB active test: return ephemeral descriptor; DB write occurs only on final Submit
+      const attempt = {
+        id: randomUUID(),
+        userId: user.id,
+        examId: exam?.id ?? null,
+        title,
+        mode: testMode,
+        status: "in_progress",
+        questionIds: picked.map((q) => q.id),
+        responses: {},
+        duration,
+        negativeMarking,
+        score: 0,
+        maxScore: picked.reduce((n, q) => n + q.marks, 0),
+        correct: 0,
+        incorrect: 0,
+        timeSpent: 0,
+        startedAt: new Date().toISOString(),
+        completedAt: null,
+      };
       return NextResponse.json({ attempt, questions: picked.map(safeQuestion) });
     }
 
     if (action === "submit") {
-      const [attempt] = await db.select().from(attempts).where(and(eq(attempts.id, String(body.attemptId)), eq(attempts.userId, user.id))).limit(1);
-      if (!attempt) return error("Test not found.", 404);
-      if (attempt.status === "completed") return error("This test has already been submitted.");
+      const meta = (body.attemptMeta && typeof body.attemptMeta === "object" ? body.attemptMeta : {}) as {
+        examId?: unknown;
+        title?: unknown;
+        mode?: unknown;
+        questionIds?: unknown;
+        duration?: unknown;
+        startedAt?: unknown;
+      };
+      const rawQuestionIds = Array.isArray(meta.questionIds)
+        ? meta.questionIds
+        : Array.isArray(body.questionIds)
+          ? body.questionIds
+          : [];
+      const questionIds: string[] = Array.from(
+        new Set<string>(rawQuestionIds.map((x: unknown) => String(x ?? "").trim()).filter(Boolean))
+      ).slice(0, 100);
+      if (!questionIds.length) {
+        return error("Test question list is required to grade and save this attempt.", 400);
+      }
+
+      const rawExamId = meta.examId ? String(meta.examId).trim() : body.examId ? String(body.examId).trim() : null;
+      const cleanExamId = rawExamId && UUID_RE.test(rawExamId) ? rawExamId : null;
       const [combined, examMappings] = await Promise.all([
         getCombinedQuestions(),
-        attempt.examId ? db.select().from(examQuestions).where(eq(examQuestions.examId, attempt.examId)) : Promise.resolve([]),
+        cleanExamId ? db.select().from(examQuestions).where(eq(examQuestions.examId, cleanExamId)) : Promise.resolve([]),
       ]);
+
       const mappingByQ = new Map(examMappings.filter((m) => !m.deleted).map((m) => [m.questionId, m]));
       const qMap = new Map(combined.map((q) => [q.id, q]));
-      const selectedQuestions = attempt.questionIds
+      const selectedQuestions = questionIds
         .map((id) => {
           const base = qMap.get(id);
           if (!base) return null;
@@ -559,25 +694,44 @@ export async function POST(request: NextRequest) {
           };
         })
         .filter((q): q is QuestionLike => Boolean(q));
-      const incoming = typeof body.responses === "object" && body.responses !== null ? body.responses as Record<string, { selected?: number[]; review?: boolean; time?: number }> : {};
-      const responses: Record<string, { selected: number[]; review: boolean; time: number }> = {};
-      const useNegativeMarking = typeof body.negativeMarking === "boolean" ? body.negativeMarking : attempt.negativeMarking;
-      let score = 0, correct = 0, incorrect = 0;
-      for (const q of selectedQuestions) {
-        const r = incoming[q.id];
-        const selected = Array.isArray(r?.selected) ? r.selected.filter((n: unknown) => Number.isInteger(n) && Number(n) >= 0 && Number(n) < q.options.length) : [];
-        responses[q.id] = { selected, review: !!r?.review, time: Math.max(0, Math.min(100000, Number(r?.time) || 0)) };
-        if (selected.length) {
-          if (JSON.stringify([...selected].sort()) === JSON.stringify([...q.correctAnswers].sort())) { correct++; score += q.marks; }
-          else { incorrect++; if (useNegativeMarking) score -= q.negativeMarks; }
-        }
+
+      if (!selectedQuestions.length) {
+        return error("No valid questions found for this submission.", 400);
       }
-      const elapsed = Math.max(1, Math.round((Date.now() - attempt.startedAt.getTime()) / 1000));
-      const [updated] = await db.update(attempts).set({ responses, status: "completed", negativeMarking: useNegativeMarking, score, correct, incorrect, timeSpent: elapsed, completedAt: new Date() }).where(eq(attempts.id, attempt.id)).returning();
+
+      const incoming = typeof body.responses === "object" && body.responses !== null
+        ? (body.responses as Record<string, { selected?: unknown; review?: unknown; time?: unknown }>)
+        : {};
+      const useNegativeMarking = body.negativeMarking === true;
+      const rawMode = String(meta.mode ?? body.mode ?? "practice").trim();
+      const allowedModes = ["practice", "mock", "subject", "speed", "daily_ca", "weekly_mock", "ai_quiz"];
+      const mode = allowedModes.includes(rawMode) ? rawMode : "practice";
+      const title = String(meta.title ?? body.title ?? "Practice Test").trim().slice(0, 140) || "Practice Test";
+      const duration = Math.min(180, Math.max(0, Math.round(Number(meta.duration ?? body.duration) || 30)));
+      const startedAtIso = typeof meta.startedAt === "string" ? meta.startedAt : typeof body.startedAt === "string" ? body.startedAt : null;
+      const timeSpentSeconds = Number(body.timeSpent) || null;
+
+      const result = await submitTestAtomically({
+        userId: user.id,
+        attemptId: body.attemptId ? String(body.attemptId) : null,
+        examId: cleanExamId,
+        title,
+        mode,
+        duration,
+        negativeMarking: useNegativeMarking,
+        startedAtIso,
+        timeSpentSeconds,
+        selectedQuestions,
+        incomingResponses: incoming,
+      });
+
       return NextResponse.json({
-        attempt: updated,
-        negativePenalty: useNegativeMarking ? Number((incorrect * 0.25).toFixed(2)) : 0,
-        questions: selectedQuestions.map(q => ({
+        attempt: result.attempt,
+        stats: result.stats,
+        summary: result.summary,
+        mistakeIds: result.mistakeIds,
+        negativePenalty: result.negativePenalty,
+        questions: selectedQuestions.map((q) => ({
           ...safeQuestion(q),
           correctAnswers: q.correctAnswers,
           explanation: q.explanation,
@@ -599,50 +753,31 @@ export async function POST(request: NextRequest) {
         const active = body.active !== false;
         const rawId = String(body.id ?? "").trim();
         const previousNameHint = String(body.previousName ?? "").trim();
-        const { staticCatalog, dbCategories, dbExams } = await getMergedCatalog();
+        const { categories, catalog } = await getJsonCatalog();
 
-        const existingDb = rawId && UUID_RE.test(rawId)
-          ? dbCategories.find((c) => c.id === rawId)
-          : dbCategories.find((c) => c.slug === slug || c.name.toLowerCase() === name.toLowerCase());
-        const defaultMatch = DEFAULT_EXAM_CATEGORIES.find(
-          (c) => c.id === rawId || (previousNameHint && c.name.toLowerCase() === previousNameHint.toLowerCase())
-        );
-        const previousName = existingDb?.name || defaultMatch?.name || previousNameHint || "";
+        const existing = rawId
+          ? categories.find((c) => c.id === rawId)
+          : categories.find((c) => c.slug === slug || c.name.toLowerCase() === name.toLowerCase());
+        const previousName = existing?.name || previousNameHint || "";
 
-        const collision = dbCategories.find(
-          (c) => !c.deleted && c.id !== existingDb?.id && c.name.toLowerCase() === name.toLowerCase()
+        const collision = categories.find(
+          (c) => c.id !== existing?.id && c.name.toLowerCase() === name.toLowerCase()
         );
         if (collision) return error(`A category named "${name}" already exists.`);
 
-        if (existingDb) {
-          await db
-            .update(examCategories)
-            .set({ name, slug, description, active, deleted: false })
-            .where(eq(examCategories.id, existingDb.id));
-        } else if (rawId && UUID_RE.test(rawId)) {
-          await db.insert(examCategories).values({ id: rawId, name, slug, description, active, deleted: false });
-        } else {
-          await db.insert(examCategories).values({ name, slug, description, active, deleted: false });
-        }
+        const nextCategories = existing
+          ? categories.map((c) => (c.id === existing.id ? { ...c, name, slug, description, active, deleted: false } : c))
+          : [
+              ...categories,
+              { id: UUID_RE.test(rawId) ? rawId : randomUUID(), name, slug, description, active },
+            ];
+        await saveStaticCategories(nextCategories);
 
-        if (previousName && previousName !== name) {
-          await db.update(exams).set({ category: name }).where(eq(exams.category, previousName));
-          const dbExamIds = new Set(dbExams.map((e) => e.id));
-          for (const se of staticCatalog.exams) {
-            if (se.category === previousName && !dbExamIds.has(se.id)) {
-              await db.insert(exams).values({
-                id: se.id,
-                name: se.name,
-                slug: se.slug || slugify(se.name),
-                category: name,
-                description: se.description ?? "",
-                icon: se.icon || "book",
-                color: se.color || "blue",
-                active: se.active,
-                deleted: false,
-              });
-            }
-          }
+        if (previousName && previousName !== name && catalog.exams.some((e) => e.category === previousName)) {
+          await saveStaticCatalog({
+            ...catalog,
+            exams: catalog.exams.map((e) => (e.category === previousName ? { ...e, category: name } : e)),
+          });
         }
         return NextResponse.json({ ok: true });
       }
@@ -651,56 +786,23 @@ export async function POST(request: NextRequest) {
         const rawId = String(body.id ?? "").trim();
         const fallbackName = String(body.name ?? "").trim();
         const active = !!body.active;
-        const dbCats = await db.select().from(examCategories);
-        const existingDb = UUID_RE.test(rawId)
-          ? dbCats.find((c) => c.id === rawId)
-          : dbCats.find((c) => c.name.toLowerCase() === fallbackName.toLowerCase());
-        if (existingDb) {
-          await db.update(examCategories).set({ active }).where(eq(examCategories.id, existingDb.id));
-        } else {
-          const def = DEFAULT_EXAM_CATEGORIES.find((c) => c.id === rawId || c.name.toLowerCase() === fallbackName.toLowerCase());
-          const catName = def?.name || fallbackName;
-          if (!catName) return error("Category not found.", 404);
-          await db.insert(examCategories).values({
-            ...(def ? { id: def.id } : UUID_RE.test(rawId) ? { id: rawId } : {}),
-            name: catName,
-            slug: def?.slug || slugify(catName),
-            description: def?.description ?? null,
-            active,
-            deleted: false,
-          });
-        }
+        const categories = await getStaticCategories();
+        const target = categories.find(
+          (c) => (rawId && c.id === rawId) || (fallbackName && c.name.toLowerCase() === fallbackName.toLowerCase())
+        );
+        if (!target) return error("Category not found.", 404);
+        await saveStaticCategories(categories.map((c) => (c.id === target.id ? { ...c, active } : c)));
         return NextResponse.json({ ok: true });
       }
 
       if (action === "adminDeleteCategory") {
         const rawId = String(body.id ?? "").trim();
         const fallbackName = String(body.name ?? "").trim();
-        const dbCats = await db.select().from(examCategories);
-        const existingDb = UUID_RE.test(rawId)
-          ? dbCats.find((c) => c.id === rawId)
-          : dbCats.find((c) => c.name.toLowerCase() === fallbackName.toLowerCase());
-        const def = DEFAULT_EXAM_CATEGORIES.find((c) => c.id === rawId || c.name.toLowerCase() === fallbackName.toLowerCase());
-        if (existingDb) {
-          await db.update(examCategories).set({ active: false, deleted: true }).where(eq(examCategories.id, existingDb.id));
-        } else if (def) {
-          await db.insert(examCategories).values({
-            id: def.id,
-            name: def.name,
-            slug: def.slug,
-            description: def.description,
-            active: false,
-            deleted: true,
-          });
-        } else if (fallbackName) {
-          await db.insert(examCategories).values({
-            name: fallbackName,
-            slug: slugify(fallbackName),
-            description: null,
-            active: false,
-            deleted: true,
-          });
-        }
+        const categories = await getStaticCategories();
+        const nextCategories = categories.filter(
+          (c) => !((rawId && c.id === rawId) || (fallbackName && c.name.toLowerCase() === fallbackName.toLowerCase()))
+        );
+        await saveStaticCategories(nextCategories);
         return NextResponse.json({ ok: true });
       }
 
@@ -711,33 +813,51 @@ export async function POST(request: NextRequest) {
         const description = String(body.description || "").trim().slice(0, 500);
         const slug = slugify(name);
         const rawId = String(body.id ?? "").trim();
-        const { staticCatalog, dbExams } = await getMergedCatalog();
+        const { catalog } = await getJsonCatalog();
 
         if (rawId) {
-          const existingDb = dbExams.find((e) => e.id === rawId);
-          if (existingDb) {
-            await db
-              .update(exams)
-              .set({ name, slug, category, description, active: body.active !== false, deleted: false })
-              .where(eq(exams.id, rawId));
-          } else {
-            const staticExam = staticCatalog.exams.find((e) => e.id === rawId);
-            await db.insert(exams).values({
-              ...(UUID_RE.test(rawId) ? { id: rawId } : {}),
-              name,
-              slug,
-              category,
-              description,
-              icon: staticExam?.icon || "book",
-              color: staticExam?.color || "blue",
-              active: body.active !== false,
-              deleted: false,
-            });
-          }
+          const existing = catalog.exams.find((e) => e.id === rawId);
+          const nextExams = existing
+            ? catalog.exams.map((e) =>
+                e.id === rawId
+                  ? { ...e, name, slug, category, description, active: body.active !== false }
+                  : e
+              )
+            : [
+                ...catalog.exams,
+                {
+                  id: UUID_RE.test(rawId) ? rawId : randomUUID(),
+                  name,
+                  slug,
+                  category,
+                  description,
+                  icon: "book",
+                  color: "blue",
+                  active: body.active !== false,
+                  createdAt: new Date().toISOString(),
+                },
+              ];
+          await saveStaticCatalog({ ...catalog, exams: nextExams });
         } else {
-          const duplicate = dbExams.find((e) => !e.deleted && e.name.toLowerCase() === name.toLowerCase());
+          const duplicate = catalog.exams.find((e) => e.name.toLowerCase() === name.toLowerCase());
           if (duplicate) return error(`An examination named "${name}" already exists.`);
-          await db.insert(exams).values({ name, slug, category, description, active: body.active !== false, deleted: false });
+          await saveStaticCatalog({
+            ...catalog,
+            exams: [
+              ...catalog.exams,
+              {
+                id: randomUUID(),
+                name,
+                slug,
+                category,
+                description,
+                icon: "book",
+                color: "blue",
+                active: body.active !== false,
+                createdAt: new Date().toISOString(),
+              },
+            ],
+          });
         }
         return NextResponse.json({ ok: true });
       }
@@ -745,58 +865,35 @@ export async function POST(request: NextRequest) {
       if (action === "adminToggleExam") {
         const rawId = String(body.id ?? "").trim();
         const active = !!body.active;
-        const { staticCatalog, dbExams } = await getMergedCatalog();
-        const existingDb = dbExams.find((e) => e.id === rawId);
-        if (existingDb) {
-          await db.update(exams).set({ active }).where(eq(exams.id, rawId));
-        } else {
-          const se = staticCatalog.exams.find((e) => e.id === rawId);
-          if (!se) return error("Examination not found.", 404);
-          await db.insert(exams).values({
-            id: se.id,
-            name: se.name,
-            slug: se.slug || slugify(se.name),
-            category: se.category,
-            description: se.description ?? "",
-            icon: se.icon || "book",
-            color: se.color || "blue",
-            active,
-            deleted: false,
-          });
-        }
+        const { catalog } = await getJsonCatalog();
+        const existing = catalog.exams.find((e) => e.id === rawId);
+        if (!existing) return error("Examination not found.", 404);
+        await saveStaticCatalog({
+          ...catalog,
+          exams: catalog.exams.map((e) => (e.id === rawId ? { ...e, active } : e)),
+        });
         return NextResponse.json({ ok: true });
       }
 
       if (action === "adminDeleteExam") {
         const rawId = String(body.id ?? "").trim();
         if (!rawId) return error("Examination ID is required.");
-        const { staticCatalog, dbExams } = await getMergedCatalog();
-        const staticExam = staticCatalog.exams.find((e) => e.id === rawId);
-        const existingDb = dbExams.find((e) => e.id === rawId);
-
-        if (staticExam) {
-          if (existingDb) {
-            await db.update(exams).set({ active: false, deleted: true }).where(eq(exams.id, rawId));
-          } else {
-            await db.insert(exams).values({
-              id: staticExam.id,
-              name: staticExam.name,
-              slug: staticExam.slug || slugify(staticExam.name),
-              category: staticExam.category,
-              description: staticExam.description ?? "",
-              icon: staticExam.icon || "book",
-              color: staticExam.color || "blue",
-              active: false,
-              deleted: true,
-            });
-          }
-          await db.update(subjects).set({ examId: null }).where(eq(subjects.examId, rawId));
-          await db.update(examQuestions).set({ deleted: true }).where(eq(examQuestions.examId, rawId));
-        } else if (existingDb) {
-          await db.update(subjects).set({ examId: null }).where(eq(subjects.examId, rawId));
-          await db.update(questions).set({ examId: null }).where(eq(questions.examId, rawId));
-          await db.delete(examQuestions).where(eq(examQuestions.examId, rawId));
-          await db.delete(exams).where(eq(exams.id, rawId));
+        const { catalog, hiCatalog } = await getJsonCatalog();
+        const nextHiExams = { ...hiCatalog.exams };
+        delete nextHiExams[rawId];
+        await saveStaticCatalog(
+          {
+            ...catalog,
+            exams: catalog.exams.filter((e) => e.id !== rawId),
+            subjects: catalog.subjects.map((s) => (s.examId === rawId ? { ...s, examId: null } : s)),
+          },
+          { ...hiCatalog, exams: nextHiExams }
+        );
+        if (UUID_RE.test(rawId)) {
+          await Promise.all([
+            db.update(questions).set({ examId: null }).where(eq(questions.examId, rawId)),
+            db.delete(examQuestions).where(eq(examQuestions.examId, rawId)),
+          ]);
         }
         return NextResponse.json({ ok: true });
       }
@@ -809,7 +906,7 @@ export async function POST(request: NextRequest) {
         if (!examId || !rawIds.length) return error("Select an exam and at least one question.");
         if (rawIds.length > 500) return error("You can add up to 500 questions at a time.");
 
-        const { mergedExams } = await getMergedCatalog();
+        const { mergedExams } = await getJsonCatalog();
         if (!mergedExams.some((e) => e.id === examId)) return error("Examination not found.", 404);
 
         const [allQs, existingMappings] = await Promise.all([
@@ -941,30 +1038,25 @@ export async function POST(request: NextRequest) {
         const name = String(body.name ?? "").trim();
         if (name.length < 1 || name.length > 120) return error("Enter a valid subject name (1–120 characters).");
         const rawId = String(body.id ?? "").trim();
-        if (rawId) {
-          const existingDb = (await db.select().from(subjects).where(eq(subjects.id, rawId)).limit(1))[0];
-          if (existingDb) {
-            await db.update(subjects).set({ examId, name, deleted: false }).where(eq(subjects.id, rawId));
-          } else {
-            await db.insert(subjects).values({ ...(UUID_RE.test(rawId) ? { id: rawId } : {}), examId, name, deleted: false });
-          }
-        } else {
-          await db.insert(subjects).values({ examId, name, deleted: false });
-        }
+        const { catalog } = await getJsonCatalog();
+        const existing = rawId ? catalog.subjects.find((s) => s.id === rawId) : undefined;
+        const nextSubjects = existing
+          ? catalog.subjects.map((s) => (s.id === rawId ? { ...s, examId, name } : s))
+          : [...catalog.subjects, { id: UUID_RE.test(rawId) ? rawId : randomUUID(), examId, name }];
+        await saveStaticCatalog({ ...catalog, subjects: nextSubjects });
         return NextResponse.json({ ok: true });
       }
 
       if (action === "adminDeleteSubject") {
         const rawId = String(body.id ?? "").trim();
         if (!rawId) return error("Subject ID is required.");
-        const [{ staticCatalog, mergedSubjects, mergedTopics }, allQuestions] = await Promise.all([
-          getMergedCatalog(),
+        const [{ catalog, hiCatalog, mergedSubjects, mergedTopics }, allQuestions] = await Promise.all([
+          getJsonCatalog(),
           getCombinedQuestions(),
         ]);
 
-        const staticSub = staticCatalog.subjects.find((s) => s.id === rawId);
-        const existingDb = (await db.select().from(subjects).where(eq(subjects.id, rawId)).limit(1))[0];
-        const deletingName = (existingDb?.name ?? staticSub?.name ?? "").trim().toLowerCase();
+        const targetSub = catalog.subjects.find((s) => s.id === rawId);
+        const deletingName = (targetSub?.name ?? "").trim().toLowerCase();
 
         const siblingCandidates = deletingName
           ? mergedSubjects.filter((s) => s.id !== rawId && s.name.trim().toLowerCase() === deletingName)
@@ -975,21 +1067,20 @@ export async function POST(request: NextRequest) {
         const dependentQuestionsCount = allQuestions.filter((q) => q.subjectId === rawId).length;
 
         if (siblingTarget) {
-          await Promise.all([
-            db.update(topics).set({ subjectId: siblingTarget.id }).where(eq(topics.subjectId, rawId)),
-            db.update(questions).set({ subjectId: siblingTarget.id, updatedAt: new Date() }).where(eq(questions.subjectId, rawId)),
-          ]);
+          await db.update(questions).set({ subjectId: siblingTarget.id, updatedAt: new Date() }).where(eq(questions.subjectId, rawId));
         }
 
-        if (staticSub) {
-          if (existingDb) {
-            await db.update(subjects).set({ deleted: true }).where(eq(subjects.id, rawId));
-          } else {
-            await db.insert(subjects).values({ id: staticSub.id, examId: staticSub.examId, name: staticSub.name, deleted: true });
-          }
-        } else if (existingDb) {
-          await db.delete(subjects).where(eq(subjects.id, rawId));
-        }
+        const nextSubjects = catalog.subjects.filter((s) => s.id !== rawId);
+        const nextTopics = siblingTarget
+          ? catalog.topics.map((tp) => (tp.subjectId === rawId ? { ...tp, subjectId: siblingTarget.id } : tp))
+          : catalog.topics;
+        const nextHiSubjects = { ...hiCatalog.subjects };
+        delete nextHiSubjects[rawId];
+
+        await saveStaticCatalog(
+          { ...catalog, subjects: nextSubjects, topics: nextTopics },
+          { ...hiCatalog, subjects: nextHiSubjects }
+        );
 
         return NextResponse.json({
           ok: true,
@@ -1005,24 +1096,20 @@ export async function POST(request: NextRequest) {
         if (!subjectId || name.length < 1 || name.length > 120) return error("Select a subject and enter a valid topic name.");
         const subtopics = parseTagsInput(body.subtopics);
         const rawId = String(body.id ?? "").trim();
-        if (rawId) {
-          const existingDb = (await db.select().from(topics).where(eq(topics.id, rawId)).limit(1))[0];
-          if (existingDb) {
-            await db.update(topics).set({ subjectId, name, subtopics, deleted: false }).where(eq(topics.id, rawId));
-          } else {
-            await db.insert(topics).values({ ...(UUID_RE.test(rawId) ? { id: rawId } : {}), subjectId, name, subtopics, deleted: false });
-          }
-        } else {
-          await db.insert(topics).values({ subjectId, name, subtopics, deleted: false });
-        }
+        const { catalog } = await getJsonCatalog();
+        const existing = rawId ? catalog.topics.find((tp) => tp.id === rawId) : undefined;
+        const nextTopics = existing
+          ? catalog.topics.map((tp) => (tp.id === rawId ? { ...tp, subjectId, name, subtopics } : tp))
+          : [...catalog.topics, { id: UUID_RE.test(rawId) ? rawId : randomUUID(), subjectId, name, subtopics }];
+        await saveStaticCatalog({ ...catalog, topics: nextTopics });
         return NextResponse.json({ ok: true });
       }
 
       if (action === "adminDeleteTopic") {
         const rawId = String(body.id ?? "").trim();
         if (!rawId) return error("Topic ID is required.");
-        const [{ staticCatalog }, allQuestions] = await Promise.all([
-          getMergedCatalog(),
+        const [{ catalog, hiCatalog }, allQuestions] = await Promise.all([
+          getJsonCatalog(),
           getCombinedQuestions(),
         ]);
         const dependentQuestions = allQuestions.filter((q) => q.topicId === rawId);
@@ -1032,18 +1119,12 @@ export async function POST(request: NextRequest) {
           );
         }
 
-        const staticTp = staticCatalog.topics.find((tp) => tp.id === rawId);
-        const existingDb = (await db.select().from(topics).where(eq(topics.id, rawId)).limit(1))[0];
-
-        if (staticTp) {
-          if (existingDb) {
-            await db.update(topics).set({ deleted: true }).where(eq(topics.id, rawId));
-          } else {
-            await db.insert(topics).values({ id: staticTp.id, subjectId: staticTp.subjectId, name: staticTp.name, subtopics: staticTp.subtopics ?? [], deleted: true });
-          }
-        } else if (existingDb) {
-          await db.delete(topics).where(eq(topics.id, rawId));
-        }
+        const nextHiTopics = { ...hiCatalog.topics };
+        delete nextHiTopics[rawId];
+        await saveStaticCatalog(
+          { ...catalog, topics: catalog.topics.filter((tp) => tp.id !== rawId) },
+          { ...hiCatalog, topics: nextHiTopics }
+        );
         return NextResponse.json({ ok: true });
       }
 
@@ -1068,21 +1149,25 @@ export async function POST(request: NextRequest) {
             ? (body.examId ? String(body.examId).trim() : null)
             : existingDb?.examId ?? existingStatic?.examId ?? null;
 
+        const jsonbCols = questionInputToJsonbColumns({
+          text: text.slice(0, 3000),
+          textHi: body.textHi ? String(body.textHi).trim().slice(0, 3000) || null : null,
+          options,
+          optionsHi: optionsHi.length === options.length ? optionsHi : null,
+          explanation: String(body.explanation ?? "").trim().slice(0, 4000) || "See solution key.",
+          explanationHi: body.explanationHi ? String(body.explanationHi).trim().slice(0, 4000) || null : null,
+        });
+
         const values = {
           examId: resolvedExamId,
           questionCode: String(body.questionCode ?? "").trim().slice(0, 32) || existingDb?.questionCode || existingStatic?.questionCode || makeQuestionCode(),
           subjectId: String(body.subjectId),
           topicId: body.topicId ? String(body.topicId) : null,
           subtopic: body.subtopic ? String(body.subtopic).trim().slice(0, 120) || null : null,
-          text: text.slice(0, 3000),
-          textHi: body.textHi ? String(body.textHi).trim().slice(0, 3000) || null : null,
           image: sanitizeImageInput(body.image),
           solutionImage: sanitizeImageInput(body.solutionImage),
-          options,
-          optionsHi: optionsHi.length === options.length ? optionsHi : null,
+          ...jsonbCols,
           correctAnswers,
-          explanation: String(body.explanation ?? "").trim().slice(0, 4000) || "See solution key.",
-          explanationHi: body.explanationHi ? String(body.explanationHi).trim().slice(0, 4000) || null : null,
           difficulty: ["Easy", "Medium", "Hard"].includes(String(body.difficulty)) ? String(body.difficulty) : "Medium",
           language: String(body.language ?? (body.textHi ? "Bilingual" : "English")),
           type: body.type === "multiple" || correctAnswers.length > 1 ? "multiple" : "single",
@@ -1117,6 +1202,15 @@ export async function POST(request: NextRequest) {
         const src = all.find((q) => q.id === rawId);
         if (!src) return error("Question not found.", 404);
 
+        const cloneJsonb = questionInputToJsonbColumns({
+          text: `${src.text} (Copy)`.slice(0, 3000),
+          textHi: src.textHi ? `${src.textHi} (प्रतिलिपि)`.slice(0, 3000) : null,
+          options: src.options,
+          optionsHi: src.optionsHi,
+          explanation: src.explanation,
+          explanationHi: src.explanationHi,
+        });
+
         const [cloned] = await db
           .insert(questions)
           .values({
@@ -1125,16 +1219,11 @@ export async function POST(request: NextRequest) {
             subjectId: src.subjectId,
             topicId: src.topicId,
             subtopic: src.subtopic ?? null,
-            text: `${src.text} (Copy)`.slice(0, 3000),
-            textHi: src.textHi ? `${src.textHi} (प्रतिलिपि)`.slice(0, 3000) : null,
             image: src.image,
             solutionImage: src.solutionImage ?? null,
             type: src.type,
-            options: src.options,
-            optionsHi: src.optionsHi,
+            ...cloneJsonb,
             correctAnswers: src.correctAnswers,
-            explanation: src.explanation,
-            explanationHi: src.explanationHi,
             difficulty: src.difficulty,
             marks: src.marks,
             negativeMarks: src.negativeMarks,
@@ -1159,7 +1248,7 @@ export async function POST(request: NextRequest) {
         const [allQuestions, dbMappings, { mergedExams }] = await Promise.all([
           getCombinedQuestions(),
           db.select().from(examQuestions),
-          getMergedCatalog(),
+          getJsonCatalog(),
         ]);
 
         const inUseExams = findExamsUsingQuestion(rawId, allQuestions, dbMappings, mergedExams);
@@ -1193,15 +1282,17 @@ export async function POST(request: NextRequest) {
                 subjectId: staticQ.subjectId,
                 topicId: staticQ.topicId,
                 subtopic: staticQ.subtopic ?? null,
-                text: staticQ.text,
-                textHi: staticQ.textHi,
                 image: staticQ.image ?? null,
                 solutionImage: staticQ.solutionImage ?? null,
-                options: staticQ.options,
-                optionsHi: staticQ.optionsHi,
+                ...questionInputToJsonbColumns({
+                  text: staticQ.text,
+                  textHi: staticQ.textHi,
+                  options: staticQ.options,
+                  optionsHi: staticQ.optionsHi,
+                  explanation: staticQ.explanation,
+                  explanationHi: staticQ.explanationHi,
+                }),
                 correctAnswers: staticQ.correctAnswers,
-                explanation: staticQ.explanation,
-                explanationHi: staticQ.explanationHi,
                 difficulty: staticQ.difficulty,
                 marks: Math.round(Number(staticQ.marks) || 1),
                 negativeMarks: Math.round(Number(staticQ.negativeMarks) || 0),
@@ -1215,7 +1306,6 @@ export async function POST(request: NextRequest) {
             }
           } else {
             await db.delete(examQuestions).where(eq(examQuestions.questionId, rawId));
-            await db.delete(bookmarks).where(eq(bookmarks.questionId, rawId));
             if (existingDb) {
               await db.delete(questions).where(eq(questions.id, rawId));
             }
@@ -1239,7 +1329,7 @@ export async function POST(request: NextRequest) {
         const [allQuestions, dbMappings, { mergedExams }, staticAll] = await Promise.all([
           getCombinedQuestions(),
           db.select().from(examQuestions),
-          getMergedCatalog(),
+          getJsonCatalog(),
           getStaticAllQuestions(),
         ]);
 
@@ -1269,15 +1359,17 @@ export async function POST(request: NextRequest) {
                   subjectId: staticQ.subjectId,
                   topicId: staticQ.topicId,
                   subtopic: staticQ.subtopic ?? null,
-                  text: staticQ.text,
-                  textHi: staticQ.textHi,
                   image: staticQ.image ?? null,
                   solutionImage: staticQ.solutionImage ?? null,
-                  options: staticQ.options,
-                  optionsHi: staticQ.optionsHi,
+                  ...questionInputToJsonbColumns({
+                    text: staticQ.text,
+                    textHi: staticQ.textHi,
+                    options: staticQ.options,
+                    optionsHi: staticQ.optionsHi,
+                    explanation: staticQ.explanation,
+                    explanationHi: staticQ.explanationHi,
+                  }),
                   correctAnswers: staticQ.correctAnswers,
-                  explanation: staticQ.explanation,
-                  explanationHi: staticQ.explanationHi,
                   difficulty: staticQ.difficulty,
                   marks: Math.round(Number(staticQ.marks) || 1),
                   negativeMarks: Math.round(Number(staticQ.negativeMarks) || 0),
@@ -1291,7 +1383,6 @@ export async function POST(request: NextRequest) {
               }
             } else {
               await db.delete(examQuestions).where(eq(examQuestions.questionId, qId));
-              await db.delete(bookmarks).where(eq(bookmarks.questionId, qId));
               if (existingDb) {
                 await db.delete(questions).where(eq(questions.id, qId));
               }
@@ -1325,7 +1416,9 @@ export async function POST(request: NextRequest) {
         const autoCreateHierarchy = body.autoCreateHierarchy !== false;
         const batchImportSheet = String(body.importSheet ?? body.fileName ?? "").trim().slice(0, 160) || null;
 
-        const { mergedExams, mergedSubjects, mergedTopics } = await getMergedCatalog();
+        const { catalog, mergedExams, mergedSubjects, mergedTopics } = await getJsonCatalog();
+        const nextSubjects = [...catalog.subjects];
+        const nextTopics = [...catalog.topics];
         const examById = new Map(mergedExams.map((e) => [e.id, e]));
         const examByName = new Map(mergedExams.map((e) => [e.name.trim().toLowerCase(), e]));
         const subjectById = new Map(mergedSubjects.map((s) => [s.id, s]));
@@ -1368,24 +1461,12 @@ export async function POST(request: NextRequest) {
             (!subjectNameRaw && defaultSubjectId ? subjectById.get(defaultSubjectId) : undefined);
 
           if (!resolvedSubject && subjectNameRaw && autoCreateHierarchy) {
-            try {
-              const [createdSub] = await db
-                .insert(subjects)
-                .values({ examId: null, name: subjectNameRaw.slice(0, 120), deleted: false })
-                .returning();
-              resolvedSubject = { id: createdSub.id, examId: null, name: createdSub.name, deleted: false };
-              subjectById.set(resolvedSubject.id, resolvedSubject);
-              subjectByExamKey.set(`global:${subjectNameRaw.toLowerCase()}`, resolvedSubject);
-              subjectByName.set(subjectNameRaw.toLowerCase(), resolvedSubject);
-              createdSubjectsCount++;
-            } catch (subErr) {
-              console.error("adminBulkQuestions subject auto-create error:", subErr);
-              failedRows.push({
-                rowNumber,
-                reason: `Could not create Subject "${subjectNameRaw}": ${subErr instanceof Error ? subErr.message : "Database error"}`,
-              });
-              continue;
-            }
+            resolvedSubject = { id: randomUUID(), examId: null, name: subjectNameRaw.slice(0, 120) };
+            nextSubjects.push(resolvedSubject);
+            subjectById.set(resolvedSubject.id, resolvedSubject);
+            subjectByExamKey.set(`global:${subjectNameRaw.toLowerCase()}`, resolvedSubject);
+            subjectByName.set(subjectNameRaw.toLowerCase(), resolvedSubject);
+            createdSubjectsCount++;
           }
 
           if (!resolvedSubject) {
@@ -1405,23 +1486,11 @@ export async function POST(request: NextRequest) {
             (!topicNameRaw && defaultTopicId ? topicById.get(defaultTopicId) : undefined);
 
           if (!resolvedTopic && topicNameRaw && autoCreateHierarchy) {
-            try {
-              const [createdTp] = await db
-                .insert(topics)
-                .values({ subjectId: resolvedSubject.id, name: topicNameRaw.slice(0, 120), subtopics: [], deleted: false })
-                .returning();
-              resolvedTopic = { id: createdTp.id, subjectId: createdTp.subjectId, name: createdTp.name, subtopics: [], deleted: false };
-              topicById.set(resolvedTopic.id, resolvedTopic);
-              topicByKey.set(`${resolvedSubject.id}:${topicNameRaw.toLowerCase()}`, resolvedTopic);
-              createdTopicsCount++;
-            } catch (tpErr) {
-              console.error("adminBulkQuestions topic auto-create error:", tpErr);
-              failedRows.push({
-                rowNumber,
-                reason: `Could not create Topic "${topicNameRaw}": ${tpErr instanceof Error ? tpErr.message : "Database error"}`,
-              });
-              continue;
-            }
+            resolvedTopic = { id: randomUUID(), subjectId: resolvedSubject.id, name: topicNameRaw.slice(0, 120), subtopics: [] };
+            nextTopics.push(resolvedTopic);
+            topicById.set(resolvedTopic.id, resolvedTopic);
+            topicByKey.set(`${resolvedSubject.id}:${topicNameRaw.toLowerCase()}`, resolvedTopic);
+            createdTopicsCount++;
           }
 
           const text = String(row.text ?? row.question ?? "").trim().slice(0, 3000);
@@ -1470,15 +1539,17 @@ export async function POST(request: NextRequest) {
               subjectId: resolvedSubject.id,
               topicId: resolvedTopic?.subjectId === resolvedSubject.id ? resolvedTopic.id : null,
               subtopic: row.subtopic ? String(row.subtopic).trim().slice(0, 120) || null : null,
-              text,
-              textHi,
               image: sanitizeImageInput(row.image),
               solutionImage: sanitizeImageInput(row.solutionImage),
-              options,
-              optionsHi: optionsHi.length === options.length ? optionsHi : null,
+              ...questionInputToJsonbColumns({
+                text,
+                textHi,
+                options,
+                optionsHi: optionsHi.length === options.length ? optionsHi : null,
+                explanation,
+                explanationHi,
+              }),
               correctAnswers,
-              explanation,
-              explanationHi,
               difficulty,
               language,
               type: correctAnswers.length > 1 ? "multiple" : "single",
@@ -1503,6 +1574,10 @@ export async function POST(request: NextRequest) {
             },
             { status: 400 }
           );
+        }
+
+        if (createdSubjectsCount > 0 || createdTopicsCount > 0) {
+          await saveStaticCatalog({ ...catalog, subjects: nextSubjects, topics: nextTopics });
         }
 
         const insertedQs: Array<typeof questions.$inferSelect> = [];
@@ -1558,44 +1633,115 @@ export async function POST(request: NextRequest) {
         if (!titleEn) return error("Article title is required.");
         const rawCategory = String(body.category ?? "latest_jobs");
         const category = (ALLOWED_POST_CATEGORIES as readonly string[]).includes(rawCategory) ? rawCategory : "latest_jobs";
+        const { en: enList, hi: hiMap } = await getStaticUpdatesRaw();
         const baseSlug = slugify(titleEn);
-        const existingSlug = await db.select({ id: examPosts.id }).from(examPosts).where(eq(examPosts.slug, baseSlug)).limit(1);
-        const slug = existingSlug.length ? `${baseSlug}-${Date.now().toString(36).slice(-4)}` : baseSlug;
+        const slugTaken = enList.some((p) => p.slug === baseSlug);
+        const slug = slugTaken ? `${baseSlug}-${Date.now().toString(36).slice(-4)}` : baseSlug;
+        const postId = randomUUID();
 
-        const [created] = await db.insert(examPosts).values({
+        const rawImportantDates = Array.isArray(body.importantDates)
+          ? (body.importantDates as Array<{ labelEn?: unknown; labelHi?: unknown; dateEn?: unknown; dateHi?: unknown }>)
+          : [];
+        const rawVacancyBreakdown = Array.isArray(body.vacancyBreakdown)
+          ? (body.vacancyBreakdown as Array<{ postEn?: unknown; postHi?: unknown; count?: unknown; eligibilityEn?: unknown; eligibilityHi?: unknown }>)
+          : [];
+        const rawSyllabus = Array.isArray(body.syllabus)
+          ? (body.syllabus as Array<{
+              stageEn?: unknown;
+              stageHi?: unknown;
+              subjects?: Array<{ nameEn?: unknown; nameHi?: unknown; marks?: unknown; topicsEn?: unknown[]; topicsHi?: unknown[] }>;
+            }>)
+          : [];
+
+        const newPostEn: RawPostEn = {
+          id: postId,
           slug,
           examId: body.examId ? String(body.examId) : null,
           category,
           organizationEn: String(body.organizationEn || "Government Exam Commission"),
-          organizationHi: String(body.organizationHi || body.organizationEn || "सरकारी परीक्षा आयोग"),
           titleEn,
-          titleHi,
           summaryEn: String(body.summaryEn || titleEn),
-          summaryHi: String(body.summaryHi || body.summaryEn || titleHi),
           bodyEn: String(body.bodyEn || body.summaryEn || titleEn),
-          bodyHi: String(body.bodyHi || body.summaryHi || titleHi),
           vacancies: String(body.vacancies || "To be announced"),
           eligibilityEn: String(body.eligibilityEn || "Graduate / 12th Pass"),
-          eligibilityHi: String(body.eligibilityHi || "स्नातक / 12वीं पास"),
           applicationFeeEn: body.applicationFeeEn ? String(body.applicationFeeEn) : "As per Official Notification",
-          applicationFeeHi: body.applicationFeeHi ? String(body.applicationFeeHi) : "आधिकारिक अधिसूचना के अनुसार",
           ageLimitEn: body.ageLimitEn ? String(body.ageLimitEn) : "18–32 Years (Govt Relaxation)",
-          ageLimitHi: body.ageLimitHi ? String(body.ageLimitHi) : "18–32 वर्ष (सरकारी छूट)",
           selectionProcessEn: body.selectionProcessEn ? String(body.selectionProcessEn) : "Written Exam → Skill / DV",
-          selectionProcessHi: body.selectionProcessHi ? String(body.selectionProcessHi) : "लिखित परीक्षा → कौशल / दस्तावेज़ सत्यापन",
           officialUrl: sanitizeHttpsUrl(body.officialUrl),
           statusBadgeEn: body.statusBadgeEn ? String(body.statusBadgeEn) : "New Update",
-          statusBadgeHi: body.statusBadgeHi ? String(body.statusBadgeHi) : "नया अपडेट",
           applyDeadline: String(body.applyDeadline || "Upcoming"),
           examDateLabel: String(body.examDateLabel || "Upcoming"),
-          importantDates: Array.isArray(body.importantDates) ? body.importantDates : [],
-          vacancyBreakdown: Array.isArray(body.vacancyBreakdown) ? body.vacancyBreakdown : [],
-          syllabus: Array.isArray(body.syllabus) ? body.syllabus : [],
+          importantDates: rawImportantDates.map((d) => ({
+            labelEn: String(d.labelEn ?? ""),
+            dateEn: String(d.dateEn ?? ""),
+          })),
+          vacancyBreakdown: rawVacancyBreakdown.map((v) => ({
+            postEn: String(v.postEn ?? ""),
+            count: String(v.count ?? ""),
+            eligibilityEn: String(v.eligibilityEn ?? ""),
+          })),
+          syllabus: rawSyllabus.map((st) => ({
+            stageEn: String(st.stageEn ?? ""),
+            subjects: Array.isArray(st.subjects)
+              ? st.subjects.map((sub) => ({
+                  nameEn: String(sub.nameEn ?? ""),
+                  marks: String(sub.marks ?? ""),
+                  topicsEn: Array.isArray(sub.topicsEn) ? sub.topicsEn.map(String) : [],
+                }))
+              : [],
+          })),
           featured: Boolean(body.featured),
-        }).returning();
-        return NextResponse.json({ ok: true, post: created });
+          publishedAt: new Date().toISOString(),
+        };
+
+        const newPostHi: RawPostHiMap[string] = {
+          organizationHi: String(body.organizationHi || body.organizationEn || "सरकारी परीक्षा आयोग"),
+          titleHi,
+          summaryHi: String(body.summaryHi || body.summaryEn || titleHi),
+          bodyHi: String(body.bodyHi || body.summaryHi || titleHi),
+          eligibilityHi: String(body.eligibilityHi || "स्नातक / 12वीं पास"),
+          applicationFeeHi: body.applicationFeeHi ? String(body.applicationFeeHi) : "आधिकारिक अधिसूचना के अनुसार",
+          ageLimitHi: body.ageLimitHi ? String(body.ageLimitHi) : "18–32 वर्ष (सरकारी छूट)",
+          selectionProcessHi: body.selectionProcessHi ? String(body.selectionProcessHi) : "लिखित परीक्षा → कौशल / दस्तावेज़ सत्यापन",
+          statusBadgeHi: body.statusBadgeHi ? String(body.statusBadgeHi) : "नया अपडेट",
+          importantDatesHi: rawImportantDates.map((d) => ({
+            labelHi: String(d.labelHi ?? d.labelEn ?? ""),
+            dateHi: String(d.dateHi ?? d.dateEn ?? ""),
+          })),
+          vacancyBreakdownHi: rawVacancyBreakdown.map((v) => ({
+            postHi: String(v.postHi ?? v.postEn ?? ""),
+            eligibilityHi: String(v.eligibilityHi ?? v.eligibilityEn ?? ""),
+          })),
+          syllabusHi: rawSyllabus.map((st) => ({
+            stageHi: String(st.stageHi ?? st.stageEn ?? ""),
+            subjectsHi: Array.isArray(st.subjects)
+              ? st.subjects.map((sub) => ({
+                  nameHi: String(sub.nameHi ?? sub.nameEn ?? ""),
+                  topicsHi: Array.isArray(sub.topicsHi)
+                    ? sub.topicsHi.map(String)
+                    : Array.isArray(sub.topicsEn)
+                    ? sub.topicsEn.map(String)
+                    : [],
+                }))
+              : [],
+          })),
+        };
+
+        await saveStaticUpdates([newPostEn, ...enList], { ...hiMap, [postId]: newPostHi });
+        return NextResponse.json({ ok: true, post: { ...newPostEn, ...newPostHi } });
       }
-      if (action === "adminDeletePost") { await db.delete(examPosts).where(eq(examPosts.id, String(body.id))); return NextResponse.json({ ok: true }); }
+      if (action === "adminDeletePost") {
+        const targetId = String(body.id ?? "").trim();
+        if (!targetId) return error("Post ID is required.");
+        const { en: enList, hi: hiMap } = await getStaticUpdatesRaw();
+        const nextHi = { ...hiMap };
+        delete nextHi[targetId];
+        await saveStaticUpdates(
+          enList.filter((p) => p.id !== targetId),
+          nextHi
+        );
+        return NextResponse.json({ ok: true });
+      }
       if (action === "adminPaymentSettings") {
         const upiVpa = validateUpiVpa(body.upiVpa);
         if (!upiVpa) return error("Enter a valid UPI ID (e.g. yourname@okaxis or merchant@paytm).");
@@ -1645,7 +1791,6 @@ export async function POST(request: NextRequest) {
           for (let i = 0; i < dbOnlyIds.length; i += 200) {
             const chunk = dbOnlyIds.slice(i, i + 200);
             await db.delete(examQuestions).where(inArray(examQuestions.questionId, chunk));
-            await db.delete(bookmarks).where(inArray(bookmarks.questionId, chunk));
             await db.delete(questions).where(inArray(questions.id, chunk));
           }
         }
@@ -1662,15 +1807,17 @@ export async function POST(request: NextRequest) {
               subjectId: staticQ.subjectId,
               topicId: staticQ.topicId,
               subtopic: staticQ.subtopic ?? null,
-              text: staticQ.text,
-              textHi: staticQ.textHi,
               image: staticQ.image ?? null,
               solutionImage: staticQ.solutionImage ?? null,
-              options: staticQ.options,
-              optionsHi: staticQ.optionsHi,
+              ...questionInputToJsonbColumns({
+                text: staticQ.text,
+                textHi: staticQ.textHi,
+                options: staticQ.options,
+                optionsHi: staticQ.optionsHi,
+                explanation: staticQ.explanation,
+                explanationHi: staticQ.explanationHi,
+              }),
               correctAnswers: staticQ.correctAnswers,
-              explanation: staticQ.explanation,
-              explanationHi: staticQ.explanationHi,
               difficulty: staticQ.difficulty,
               marks: Math.round(Number(staticQ.marks) || 1),
               negativeMarks: Math.round(Number(staticQ.negativeMarks) || 0),
@@ -1806,6 +1953,9 @@ export async function POST(request: NextRequest) {
 
     return error("Unknown action.");
   } catch (e) {
+    if (e instanceof StaticCatalogReadOnlyError) {
+      return NextResponse.json({ error: e.message, readOnlyCatalog: true }, { status: 409 });
+    }
     console.error(e);
     const causeText = e instanceof Error && e.cause ? String((e.cause as Error).message ?? e.cause) : "";
     const msgText = e instanceof Error ? e.message : "";

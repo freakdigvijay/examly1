@@ -37,11 +37,17 @@ export const DEFAULT_EXAM_CATEGORIES: CategoryItem[] = [
 
 export function mergeCategoryLists(
   dbCategories: CategoryItem[] = [],
-  examCategoriesFromExams: string[] = []
+  examCategoriesFromExams: string[] = [],
+  useDefaultFallback = true
 ): CategoryItem[] {
   const byId = new Map<string, CategoryItem>();
-  for (const cat of DEFAULT_EXAM_CATEGORIES) {
-    byId.set(cat.id, cat);
+  if (useDefaultFallback && dbCategories.length === 0) {
+    for (const cat of DEFAULT_EXAM_CATEGORIES) {
+      byId.set(cat.id, cat);
+    }
+  }
+  for (const dbCat of dbCategories) {
+    byId.set(dbCat.id, dbCat);
   }
   for (const rawName of examCategoriesFromExams) {
     const trimmed = rawName.trim();
@@ -57,15 +63,6 @@ export function mergeCategoryLists(
         active: true,
       });
     }
-  }
-  for (const dbCat of dbCategories) {
-    const existingBySlugOrId = Array.from(byId.values()).find(
-      (c) => c.id === dbCat.id || c.slug === dbCat.slug || c.name.toLowerCase() === dbCat.name.toLowerCase()
-    );
-    if (existingBySlugOrId && existingBySlugOrId.id !== dbCat.id) {
-      byId.delete(existingBySlugOrId.id);
-    }
-    byId.set(dbCat.id, dbCat);
   }
   return Array.from(byId.values()).filter((c) => !c.deleted);
 }
@@ -87,6 +84,7 @@ export type Topic = { id: string; subjectId: string; name: string; subtopics?: s
 
 export type Question = {
   id: string;
+  numericId?: number | null;
   examId: string | null;
   questionCode?: string | null;
   subjectId: string;
@@ -144,6 +142,7 @@ export type Attempt = {
   timeSpent: number;
   startedAt: string;
   completedAt: string | null;
+  isLocalOnly?: boolean;
 };
 
 export type MistakeQuestion = Question & {

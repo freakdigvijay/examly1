@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import ExamlyApp from "@/components/ExamlyApp";
-import { getWorkspaceData } from "@/lib/workspace";
+import { SESSION_COOKIE } from "@/lib/auth";
+import { getGuestWorkspaceData } from "@/lib/workspace";
 import { getStaticUpdates } from "@/lib/static-data";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +25,8 @@ export const metadata: Metadata = {
 };
 
 export default async function LatestJobUpdatesPage() {
-  const [initialData, staticPosts] = await Promise.all([getWorkspaceData(), getStaticUpdates()]);
+  const hasSession = (await cookies()).has(SESSION_COOKIE);
+  const [initialData, staticPosts] = await Promise.all([getGuestWorkspaceData(), getStaticUpdates()]);
   const seoPosts = initialData.posts.length ? initialData.posts : staticPosts;
 
   const jsonLd = {
@@ -58,7 +61,7 @@ export default async function LatestJobUpdatesPage() {
           ))}
         </ul>
       </article>
-      <ExamlyApp initialData={initialData} initialPage="Exam Updates" />
+      <ExamlyApp initialData={initialData} initialPage="Exam Updates" pendingAuthSync={hasSession} />
     </>
   );
 }

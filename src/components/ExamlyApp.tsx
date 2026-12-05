@@ -69,12 +69,13 @@ import {
 } from "lucide-react";
 import { dict, type Lang } from "@/lib/i18n";
 import { PerformanceAreaChart } from "./Charts";
-import { AdBanner, Empty, PageHeading, StatCard } from "./SharedUi";
+import { AdBanner, DashboardSkeleton, Empty, PageHeading, StatCard } from "./SharedUi";
 import SupportChatDrawer from "./SupportChatDrawer";
 import type {
   AiExplanation,
   AiStudyPlan,
   Attempt,
+  CategoryItem,
   Exam,
   ExamPost,
   MockTestTemplate,
@@ -179,24 +180,54 @@ const modes = [
   { name: "Incorrect Questions" as const, icon: RotateCcw, color: "indigo" },
 ];
 
+const ACTIVE_TEST_STORAGE_KEY = "aimt_active_test_v1";
+const DEMO_WORKSPACE_STORAGE_KEY = "aimt_demo_workspace_v1";
+const DEMO_USER_ID = "demo-client-user";
+
+type PersistedActiveTest = {
+  attempt: Attempt;
+  testQuestions: Question[];
+  responses: Record<string, Response>;
+  visitedIds: Record<string, boolean>;
+  questionIndex: number;
+  secondsLeft: number;
+  sectionSecondsLeft: Record<string, number>;
+  activeSectionId: string;
+  activeNegativeMarking: boolean;
+  testBilingual: boolean;
+  savedAt: number;
+};
+
 let hiBundlePromise: Promise<{
   exHi: RawExamsHi | null;
   upHi: RawUpdatesHi | null;
   qMap: RawQuestionHiMap;
 }> | null = null;
 
+function createClientAttemptId(prefix: string) {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export default function ExamlyApp({
   initialData,
   initialPage = "Overview",
   initialExamSlug,
   initialPostSlug,
+  pendingAuthSync = false,
 }: {
   initialData?: WorkspaceData;
   initialPage?: string;
   initialExamSlug?: string;
   initialPostSlug?: string;
+  pendingAuthSync?: boolean;
 }) {
   const [data, setData] = useState<WorkspaceData | null>(() => initialData ?? null);
+  const [dashboardLoading, setDashboardLoading] = useState<boolean>(() => Boolean(pendingAuthSync && !initialData?.user));
+  const [demoQuestionsPool, setDemoQuestionsPool] = useState<Question[] | null>(null);
+  const [staticCategoriesEn, setStaticCategoriesEn] = useState<CategoryItem[] | null>(null);
   const [staticCatalogEn, setStaticCatalogEn] = useState<RawExamsEn | null>(null);
   const [staticUpdatesEn, setStaticUpdatesEn] = useState<RawPostEn[] | null>(null);
   const [hiExamsDict, setHiExamsDict] = useState<RawExamsHi | null>(null);
@@ -351,6 +382,11 @@ export default function ExamlyApp({
   const [utrInput, setUtrInput] = useState("");
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const restoredActiveTestRef = useRef(false);
+  const lastSavedTickAtRef = useRef(0);
+  const latestActiveTestRef = useRef<PersistedActiveTest | null>(null);
+  const secondsLeftRef = useRef(0);
+  const sectionSecondsLeftRef = useRef<Record<string, number>>({});
   const t = dict[lang];
 
   const readStorage = (key: string) => {
@@ -359,6 +395,15 @@ export default function ExamlyApp({
   const writeStorage = (key: string, value: string) => {
     try { localStorage.setItem(key, value); } catch {}
   };
+  const removeStorage = (key: string) => {
+    try { localStorage.removeItem(key); } catch {}
+  };
+
+  const isDemoClient = data?.user?.id === DEMO_USER_ID;
+
+  const persistActiveTest = useCallback((snapshot: PersistedActiveTest) => {
+    writeStorage(ACTIVE_TEST_STORAGE_KEY, JSON.stringify(snapshot));
+  }, []);
 
   const ensureHindiLoaded = useCallback(async () => {
     if (hiExamsDict && hiUpdatesDict && hiQuestionsDict) return;
@@ -400,13 +445,37 @@ export default function ExamlyApp({
     }
   };
 
-  const load = useCallback(async () => {
+  const fetchStaticCatalogPayload = useCallback(async (bypassCache = false) => {
+    const opts: RequestInit = bypassCache ? { cache: "no-store" } : {};
+    const [catRes, exRes, upRes] = await Promise.all([
+      fetch("/data/categories.json", opts),
+      fetch("/data/exams-en.json", opts),
+      fetch("/data/updates-en.json", opts),
+    ]);
+    const [catJson, exJson, upJson] = await Promise.all([
+      catRes.ok ? catRes.json() : null,
+      exRes.ok ? exRes.json() : null,
+      upRes.ok ? upRes.json() : null,
+    ]);
+    return { catJson, exJson, upJson };
+  }, []);
+
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setDashboardLoading(true);
     try {
       setError("");
       const r = await fetch("/api/app", { cache: "no-store" });
       const j = await r.json();
       if (r.ok) {
         setData(j);
+        if (j.user?.role === "admin") {
+          try {
+            const { catJson, exJson, upJson } = await fetchStaticCatalogPayload(true);
+            if (Array.isArray(catJson)) setStaticCategoriesEn(catJson as CategoryItem[]);
+            if (exJson) setStaticCatalogEn(exJson as RawExamsEn);
+            if (Array.isArray(upJson)) setStaticUpdatesEn(upJson as RawPostEn[]);
+          } catch {}
+        }
         if (j.upiSettings) {
           setUpiForm({
             upiVpa: j.upiSettings.upiVpa || "allindiamocktest@upi",
@@ -415,6 +484,7 @@ export default function ExamlyApp({
           });
         }
         if (j.user) {
+          removeStorage(DEMO_WORKSPACE_STORAGE_KEY);
           setProfile((p) => ({ ...p, name: j.user.name, mobile: j.user.mobile || "", avatar: j.user.avatar || "" }));
           setNewsletterEmail((prev) => prev || j.user.email || "");
           if (j.user.theme === "dark" || j.user.theme === "light") {
@@ -433,27 +503,26 @@ export default function ExamlyApp({
       }
     } catch {
       setError("Unable to connect. Please refresh the page.");
+    } finally {
+      setDashboardLoading(false);
     }
-  }, []);
+  }, [fetchStaticCatalogPayload]);
 
   // Load static English JSON datasets on demand via fetch('/data/...')
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([fetch("/data/exams-en.json"), fetch("/data/updates-en.json")])
-      .then(async ([exRes, upRes]) => {
-        const [exJson, upJson] = await Promise.all([
-          exRes.ok ? exRes.json() : null,
-          upRes.ok ? upRes.json() : null,
-        ]);
+    void fetchStaticCatalogPayload(false)
+      .then(({ catJson, exJson, upJson }) => {
         if (cancelled) return;
+        if (Array.isArray(catJson)) setStaticCategoriesEn(catJson as CategoryItem[]);
         if (exJson) setStaticCatalogEn(exJson as RawExamsEn);
-        if (upJson) setStaticUpdatesEn(upJson as RawPostEn[]);
+        if (Array.isArray(upJson)) setStaticUpdatesEn(upJson as RawPostEn[]);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [fetchStaticCatalogPayload]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -480,8 +549,60 @@ export default function ExamlyApp({
           if (Array.isArray(parsed)) setLocalMockCats(parsed.map(String));
         } catch {}
       }
+
+      // Restore active test session from localStorage (survives page reloads with zero DB reads)
+      if (!restoredActiveTestRef.current) {
+        restoredActiveTestRef.current = true;
+        const savedTestRaw = readStorage(ACTIVE_TEST_STORAGE_KEY);
+        if (savedTestRaw) {
+          try {
+            const parsed = JSON.parse(savedTestRaw) as PersistedActiveTest;
+            const ageMs = Date.now() - Number(parsed.savedAt || 0);
+            if (parsed?.attempt?.id && Array.isArray(parsed.testQuestions) && parsed.testQuestions.length > 0 && ageMs >= 0 && ageMs < 6 * 3600 * 1000) {
+              const elapsedSec = Math.floor(ageMs / 1000);
+              const nextSecondsLeft = parsed.attempt.duration > 0 ? Math.max(1, Number(parsed.secondsLeft || 0) - elapsedSec) : 0;
+              setActiveAttempt(parsed.attempt);
+              setTestQuestions(parsed.testQuestions);
+              setResponses(parsed.responses || {});
+              setVisitedIds(parsed.visitedIds || {});
+              setQuestionIndex(Math.min(Math.max(0, Number(parsed.questionIndex) || 0), parsed.testQuestions.length - 1));
+              secondsLeftRef.current = nextSecondsLeft;
+              sectionSecondsLeftRef.current = parsed.sectionSecondsLeft || {};
+              setSecondsLeft(nextSecondsLeft);
+              setSectionSecondsLeft(parsed.sectionSecondsLeft || {});
+              setActiveSectionId(parsed.activeSectionId || parsed.testQuestions[0]?.subjectId || "");
+              setActiveNegativeMarking(Boolean(parsed.activeNegativeMarking));
+              setTestBilingual(Boolean(parsed.testBilingual));
+              if (parsed.testBilingual) void ensureHindiLoaded();
+              setNotice(savedLang === "hi" ? "आपका अधूरा टेस्ट पुनः लोड किया गया।" : "Resumed your in-progress test.");
+            } else {
+              removeStorage(ACTIVE_TEST_STORAGE_KEY);
+            }
+          } catch {
+            removeStorage(ACTIVE_TEST_STORAGE_KEY);
+          }
+        }
+      }
+
       const hasQueryAction = Boolean(window.location.search);
-      if (!initialData || hasQueryAction) {
+      // Pure anonymous guests stay Zero-DB; restore cached Demo Mode workspace if previously opened
+      if (!pendingAuthSync && !hasQueryAction) {
+        const cachedDemoRaw = readStorage(DEMO_WORKSPACE_STORAGE_KEY);
+        if (cachedDemoRaw) {
+          try {
+            const demoData = JSON.parse(cachedDemoRaw) as WorkspaceData;
+            if (demoData?.user?.id === DEMO_USER_ID) {
+              setData((prev) => ({
+                ...(prev ?? demoData),
+                ...demoData,
+              }));
+              setProfile((p) => ({ ...p, name: demoData.user?.name || "Riya Sharma (Demo)" }));
+            }
+          } catch {}
+        }
+      }
+
+      if (!initialData || pendingAuthSync || hasQueryAction) {
         void load();
       }
       const code = new URLSearchParams(window.location.search).get("authError");
@@ -499,7 +620,7 @@ export default function ExamlyApp({
       }
     }, 0);
     return () => clearTimeout(timer);
-  }, [initialData, load, ensureHindiLoaded]);
+  }, [initialData, pendingAuthSync, load, ensureHindiLoaded]);
 
   useEffect(() => {
     if (!notice) return;
@@ -637,8 +758,13 @@ export default function ExamlyApp({
   }, [staticCatalogEn, data?.topics, mergedSubjects, lang, hiExamsDict]);
 
   const mergedCategories = useMemo(
-    () => mergeCategoryLists(data?.categories ?? [], mergedExams.map((e) => e.category)),
-    [data?.categories, mergedExams]
+    () =>
+      mergeCategoryLists(
+        staticCategoriesEn ?? data?.categories ?? [],
+        mergedExams.map((e) => e.category),
+        staticCategoriesEn === null && !(data?.categories?.length)
+      ),
+    [staticCategoriesEn, data?.categories, mergedExams]
   );
 
   const distinctSubjectCards = useMemo(() => {
@@ -820,28 +946,170 @@ export default function ExamlyApp({
   const mockCategoriesUsed = Array.from(new Set([...(data?.mockCategoriesUsed ?? []), ...localMockCats]));
   const aiQuota = aiQuotaOverride ?? data?.aiQuota ?? { used: 0, remaining: 30, limit: 30 };
 
-  const launchAttemptSession = (attempt: Attempt, qs: Question[], useNeg: boolean) => {
-    setActiveAttempt(attempt);
-    setTestQuestions(qs);
-    setResponses({});
-    setQuestionIndex(0);
-    setActiveNegativeMarking(useNeg);
-    setVisitedIds(qs[0]?.id ? { [qs[0].id]: true } : {});
-    setSecondsLeft(attempt.duration * 60);
-    const totalSec = Math.max(0, attempt.duration * 60);
-    const countsBySub: Record<string, number> = {};
-    for (const q of qs) countsBySub[q.subjectId] = (countsBySub[q.subjectId] || 0) + 1;
-    const secMap: Record<string, number> = {};
-    if (totalSec > 0 && qs.length > 0) {
-      for (const [sid, cnt] of Object.entries(countsBySub)) {
-        secMap[sid] = Math.max(60, Math.round((cnt / qs.length) * totalSec));
+  const fetchStaticQuestionsClient = useCallback(async (): Promise<Question[]> => {
+    if (demoQuestionsPool && demoQuestionsPool.length > 0) return demoQuestionsPool;
+    const [qRes, caRes] = await Promise.all([fetch("/data/questions-en.json"), fetch("/data/daily-ca-en.json")]);
+    const [qList, caList] = await Promise.all([
+      qRes.ok ? (qRes.json() as Promise<Question[]>) : Promise.resolve([]),
+      caRes.ok ? (caRes.json() as Promise<Question[]>) : Promise.resolve([]),
+    ]);
+    const combined = [...qList, ...caList];
+    setDemoQuestionsPool(combined);
+    return combined;
+  }, [demoQuestionsPool]);
+
+  const activateClientDemoMode = useCallback(async () => {
+    await run(async () => {
+      if (lang === "hi") void ensureHindiLoaded();
+      const staticQs = await fetchStaticQuestionsClient();
+      const now = Date.now();
+      const examCounts: Record<string, number> = {};
+      const subjectCounts: Record<string, number> = {};
+      for (const q of staticQs) {
+        if (q.examId) examCounts[q.examId] = (examCounts[q.examId] ?? 0) + 1;
+        if (q.subjectId) subjectCounts[q.subjectId] = (subjectCounts[q.subjectId] ?? 0) + 1;
       }
-    }
-    setSectionSecondsLeft(secMap);
-    setActiveSectionId(qs[0]?.subjectId ?? "");
-    setConfigOpen(false);
-    setAiQuizOpen(false);
-  };
+
+      const sampleBm = staticQs.slice(0, 3);
+      const sampleMistakes = staticQs.slice(3, 7);
+      const sampleAttempts: Attempt[] = [0, 1, 2, 3, 4].map((idx) => {
+        const subset = staticQs.slice(idx * 5, idx * 5 + 10);
+        const corr = 7 + (idx % 3);
+        const incorr = Math.max(0, 10 - corr);
+        const resMap: Record<string, Response> = {};
+        subset.forEach((sq, qi) => {
+          const rightIdx = sq.correctAnswers?.[0] ?? 0;
+          resMap[sq.id] = {
+            selected: qi < corr ? [rightIdx] : [(rightIdx + 1) % Math.max(2, sq.options.length)],
+            review: false,
+            time: 24 + qi * 3,
+          };
+        });
+        return {
+          id: `demo-att-${idx + 1}`,
+          examId: subset[0]?.examId ?? null,
+          title: idx % 2 === 0 ? "SSC CGL Tier-I Demo Mock" : "Quantitative & Reasoning Drill",
+          mode: idx % 2 === 0 ? "mock" : "practice",
+          status: "completed",
+          questionIds: subset.map((q) => q.id),
+          responses: resMap,
+          duration: 20,
+          negativeMarking: true,
+          score: Math.round(corr - incorr * 0.25),
+          maxScore: subset.length,
+          correct: corr,
+          incorrect: incorr,
+          timeSpent: 420 + idx * 45,
+          startedAt: new Date(now - (idx + 1) * 86400000).toISOString(),
+          completedAt: new Date(now - (idx + 1) * 86400000 + 450000).toISOString(),
+          isLocalOnly: true,
+        };
+      });
+
+      const demoUser: User = {
+        id: DEMO_USER_ID,
+        name: "Riya Sharma (Demo)",
+        email: "demo@allindiamocktest.com",
+        mobile: null,
+        avatar: null,
+        role: "student",
+        theme: dark ? "dark" : "light",
+        membershipTier: "free",
+        membershipExpiresAt: null,
+        isAdFree: false,
+      };
+
+      const base = data ?? ({} as WorkspaceData);
+      const demoWorkspace: WorkspaceData = {
+        ...base,
+        authOptions: base.authOptions ?? { google: false },
+        user: demoUser,
+        previewUser: null,
+        isAdFree: false,
+        exams: base.exams ?? [],
+        subjects: base.subjects ?? [],
+        topics: base.topics ?? [],
+        posts: base.posts ?? [],
+        examQuestionCounts: examCounts,
+        subjectQuestionCounts: subjectCounts,
+        attempts: sampleAttempts,
+        bookmarks: sampleBm.map((q, idx) => ({
+          id: `demo-bm-${idx}`,
+          questionId: q.id,
+          note: idx === 0 ? "Revise shortcut formula before exam." : null,
+          collection: "Saved questions",
+        })),
+        bookmarkQuestions: sampleBm,
+        mistakeQuestions: sampleMistakes.map((q) => ({
+          ...q,
+          examName: "Demo Practice",
+          subjectName: "Core Subject",
+          topicName: "High-Yield Topic",
+          wrongCount: 1,
+          lastWrongAt: new Date(now - 86400000).toISOString(),
+        })),
+        summary: {
+          totalTests: sampleAttempts.length,
+          totalQuestions: 50,
+          accuracy: 78,
+          averageScore: 74,
+          studyMinutes: 42,
+          streak: 4,
+        },
+        admin: null,
+        counts: { questions: staticQs.length, users: 1 },
+      };
+
+      setData(demoWorkspace);
+      writeStorage(DEMO_WORKSPACE_STORAGE_KEY, JSON.stringify(demoWorkspace));
+      setProfile((p) => ({ ...p, name: demoUser.name }));
+      setAuthOpen(false);
+      setNotice(lang === "hi" ? "डेमो छात्र खाते में आपका स्वागत है (शून्य DB लोड)!" : "Welcome to the Demo Student workspace (Zero-DB client mode)!");
+    });
+  }, [data, dark, ensureHindiLoaded, fetchStaticQuestionsClient, lang]);
+
+  const launchAttemptSession = useCallback(
+    (attempt: Attempt, qs: Question[], useNeg: boolean) => {
+      const totalSec = Math.max(0, attempt.duration * 60);
+      const countsBySub: Record<string, number> = {};
+      for (const q of qs) countsBySub[q.subjectId] = (countsBySub[q.subjectId] || 0) + 1;
+      const secMap: Record<string, number> = {};
+      if (totalSec > 0 && qs.length > 0) {
+        for (const [sid, cnt] of Object.entries(countsBySub)) {
+          secMap[sid] = Math.max(60, Math.round((cnt / qs.length) * totalSec));
+        }
+      }
+      const initialVisited = qs[0]?.id ? { [qs[0].id]: true } : {};
+      const firstSubId = qs[0]?.subjectId ?? "";
+      setActiveAttempt(attempt);
+      setTestQuestions(qs);
+      setResponses({});
+      setQuestionIndex(0);
+      setActiveNegativeMarking(useNeg);
+      setVisitedIds(initialVisited);
+      secondsLeftRef.current = totalSec;
+      sectionSecondsLeftRef.current = secMap;
+      setSecondsLeft(totalSec);
+      setSectionSecondsLeft(secMap);
+      setActiveSectionId(firstSubId);
+      setConfigOpen(false);
+      setAiQuizOpen(false);
+      persistActiveTest({
+        attempt,
+        testQuestions: qs,
+        responses: {},
+        visitedIds: initialVisited,
+        questionIndex: 0,
+        secondsLeft: totalSec,
+        sectionSecondsLeft: secMap,
+        activeSectionId: firstSubId,
+        activeNegativeMarking: useNeg,
+        testBilingual,
+        savedAt: Date.now(),
+      });
+    },
+    [persistActiveTest, testBilingual]
+  );
 
   const jumpToQuestion = (idx: number) => {
     if (idx < 0 || idx >= hydratedTestQuestions.length) return;
@@ -956,13 +1224,103 @@ export default function ExamlyApp({
   };
 
   const startDailyCAQuiz = async () => {
-    if (!requireLogin()) return;
     await run(async () => {
       if (lang === "hi") void ensureHindiLoaded();
-      const j = await post({ action: "startDailyCA" });
+      const res = await fetch("/data/daily-ca-en.json");
+      if (!res.ok) throw new Error("Daily Current Affairs quiz is currently unavailable.");
+      const allCa = (await res.json()) as Question[];
+      const picked = allCa.slice(0, 20);
+      if (!picked.length) throw new Error("Daily Current Affairs quiz is currently unavailable.");
+      const attemptId = createClientAttemptId("ca");
+      const attempt: Attempt = {
+        id: attemptId,
+        examId: picked[0].examId ?? null,
+        title: "Daily Current Affairs Quiz (20 MCQs)",
+        mode: "daily_ca",
+        status: "in_progress",
+        questionIds: picked.map((q) => q.id),
+        responses: {},
+        duration: 15,
+        negativeMarking: false,
+        score: 0,
+        maxScore: picked.reduce((n, q) => n + (Number(q.marks) || 1), 0),
+        correct: 0,
+        incorrect: 0,
+        timeSpent: 0,
+        startedAt: new Date().toISOString(),
+        completedAt: null,
+        isLocalOnly: !data?.user || isDemoClient,
+      };
       setTestBilingual(lang === "hi");
-      launchAttemptSession(j.attempt, j.questions, false);
+      launchAttemptSession(attempt, picked, false);
     });
+  };
+
+  const startDemoClientTest = async (opts: {
+    title: string;
+    mode: string;
+    examId?: string;
+    subjectIds?: string[];
+    topicIds?: string[];
+    difficulty?: string;
+    count?: number;
+    duration?: number;
+    negativeMarking?: boolean;
+    questionIds?: string[];
+    source?: string;
+  }) => {
+    const allStatic = await fetchStaticQuestionsClient();
+    let pool = allStatic;
+    if (opts.questionIds?.length) {
+      pool = allStatic.filter((q) => opts.questionIds!.includes(q.id));
+    } else {
+      if (opts.source === "bookmarked") {
+        const bmSet = new Set((data?.bookmarks ?? []).map((b) => b.questionId));
+        pool = pool.filter((q) => bmSet.has(q.id));
+      } else if (opts.source === "incorrect") {
+        const mSet = new Set((data?.mistakeQuestions ?? []).map((q) => q.id));
+        pool = pool.filter((q) => mSet.has(q.id));
+      }
+      if (opts.subjectIds?.length) {
+        const subFiltered = pool.filter((q) => opts.subjectIds!.includes(q.subjectId));
+        if (subFiltered.length) pool = subFiltered;
+      } else if (opts.examId) {
+        const exFiltered = pool.filter((q) => q.examId === opts.examId);
+        if (exFiltered.length) pool = exFiltered;
+      }
+      if (opts.topicIds?.length) {
+        const tpFiltered = pool.filter((q) => q.topicId && opts.topicIds!.includes(q.topicId));
+        if (tpFiltered.length) pool = tpFiltered;
+      }
+      if (opts.difficulty && opts.difficulty !== "Mixed") {
+        const diffFiltered = pool.filter((q) => q.difficulty === opts.difficulty);
+        if (diffFiltered.length) pool = diffFiltered;
+      }
+    }
+    const want = Math.min(pool.length, Math.max(1, opts.count ?? 10));
+    const picked = [...pool].sort(() => Math.random() - 0.5).slice(0, want);
+    if (!picked.length) throw new Error("No matching demo questions found.");
+    const attempt: Attempt = {
+      id: createClientAttemptId("demo-live"),
+      examId: opts.examId ?? picked[0].examId ?? null,
+      title: opts.title,
+      mode: opts.mode,
+      status: "in_progress",
+      questionIds: picked.map((q) => q.id),
+      responses: {},
+      duration: opts.duration ?? 20,
+      negativeMarking: Boolean(opts.negativeMarking),
+      score: 0,
+      maxScore: picked.reduce((n, q) => n + (Number(q.marks) || 1), 0),
+      correct: 0,
+      incorrect: 0,
+      timeSpent: 0,
+      startedAt: new Date().toISOString(),
+      completedAt: null,
+      isLocalOnly: true,
+    };
+    setTestBilingual(lang === "hi");
+    launchAttemptSession(attempt, picked, Boolean(opts.negativeMarking));
   };
 
   const startWeeklyLiveMock = async () => {
@@ -976,6 +1334,16 @@ export default function ExamlyApp({
     if (!requireLogin()) return;
     await run(async () => {
       if (lang === "hi") void ensureHindiLoaded();
+      if (isDemoClient) {
+        await startDemoClientTest({
+          title: "All-India Live Weekly Mock",
+          mode: "weekly_mock",
+          count: 25,
+          duration: 30,
+          negativeMarking: true,
+        });
+        return;
+      }
       const j = await post({ action: "startWeeklyMock", negativeMarking: true });
       setTestBilingual(lang === "hi");
       launchAttemptSession(j.attempt, j.questions, true);
@@ -993,6 +1361,18 @@ export default function ExamlyApp({
     if (!requireLogin()) return;
     await run(async () => {
       if (lang === "hi") void ensureHindiLoaded();
+      if (isDemoClient) {
+        await startDemoClientTest({
+          title: "Mistake Re-attempt Drill",
+          mode: "practice",
+          questionIds,
+          source: "incorrect",
+          count: 25,
+          duration: 15,
+          negativeMarking: false,
+        });
+        return;
+      }
       const j = await post({ action: "startWrongQuestions", questionIds, previewPaid: isPaidMember });
       setTestBilingual(lang === "hi");
       launchAttemptSession(j.attempt, j.questions, false);
@@ -1143,12 +1523,147 @@ export default function ExamlyApp({
     });
   };
 
+  const gradeAttemptLocally = useCallback(
+    (
+      attempt: Attempt,
+      questionsToGrade: Question[],
+      respMap: Record<string, Response>,
+      useNeg: boolean
+    ) => {
+      let score = 0;
+      let maxScore = 0;
+      let correct = 0;
+      let incorrect = 0;
+      let qTimeSum = 0;
+      const cleanResponses: Record<string, Response> = {};
+
+      for (const q of questionsToGrade) {
+        const marks = Number(q.marks) || 1;
+        const neg = Number(q.negativeMarks) || 0.25;
+        maxScore += marks;
+        const r = respMap[q.id];
+        const selected = Array.isArray(r?.selected) ? r.selected : [];
+        const time = Math.max(0, Math.round(Number(r?.time) || 0));
+        qTimeSum += time;
+        cleanResponses[q.id] = { selected, review: Boolean(r?.review), time };
+
+        if (selected.length > 0 && Array.isArray(q.correctAnswers)) {
+          const isRight =
+            JSON.stringify([...selected].sort()) === JSON.stringify([...q.correctAnswers].sort());
+          if (isRight) {
+            correct++;
+            score += marks;
+          } else {
+            incorrect++;
+            if (useNeg) score -= neg;
+          }
+        }
+      }
+
+      const startedMs = new Date(attempt.startedAt).getTime();
+      const elapsedSec = Math.max(
+        1,
+        qTimeSum || (Number.isFinite(startedMs) ? Math.round((Date.now() - startedMs) / 1000) : 60)
+      );
+      const completedAttempt: Attempt = {
+        ...attempt,
+        status: "completed",
+        responses: cleanResponses,
+        negativeMarking: useNeg,
+        score: Math.round(score),
+        maxScore: Math.round(maxScore),
+        correct,
+        incorrect,
+        timeSpent: elapsedSec,
+        completedAt: new Date().toISOString(),
+      };
+      return {
+        attempt: completedAttempt,
+        negativePenalty: useNeg ? Number((incorrect * 0.25).toFixed(2)) : 0,
+        questions: questionsToGrade,
+      };
+    },
+    []
+  );
+
   const submitTest = useCallback(async () => {
     if (!activeAttempt || busy) return;
     setConfirmSubmit(false);
     setBusy(true);
     try {
-      const j = await post({ action: "submit", attemptId: activeAttempt.id, responses, negativeMarking: activeNegativeMarking });
+      const elapsedSec = Math.max(
+        1,
+        activeAttempt.duration > 0
+          ? activeAttempt.duration * 60 - secondsLeft
+          : Math.round((Date.now() - new Date(activeAttempt.startedAt).getTime()) / 1000)
+      );
+
+      let submitPayload: { attempt: Attempt; questions: Question[]; negativePenalty?: number; summary?: WorkspaceData["summary"] };
+
+      if (!data?.user || activeAttempt.isLocalOnly || isDemoClient) {
+        // Zero-DB path: grade Guest Daily CA & Client Demo tests locally
+        submitPayload = gradeAttemptLocally(activeAttempt, hydratedTestQuestions, responses, activeNegativeMarking);
+
+        if (isDemoClient && data) {
+          const completedAtt = submitPayload.attempt;
+          const prevTests = data.summary.totalTests || 0;
+          const nextTotalTests = prevTests + 1;
+          const solved = Object.values(completedAtt.responses).filter((r) => r.selected.length > 0).length;
+          const prevCorrectApprox = Math.round((data.summary.accuracy / 100) * (data.summary.totalQuestions || 0));
+          const nextTotalQuestions = (data.summary.totalQuestions || 0) + solved;
+          const nextAccuracy =
+            nextTotalQuestions > 0
+              ? Math.round(((prevCorrectApprox + (completedAtt.correct ?? 0)) / nextTotalQuestions) * 100)
+              : 0;
+          const pct = Math.round(((completedAtt.score ?? 0) / Math.max(1, completedAtt.maxScore ?? 1)) * 100);
+          const nextAvgScore = Math.round(((data.summary.averageScore * prevTests) + pct) / nextTotalTests);
+          const nextDemoData: WorkspaceData = {
+            ...data,
+            attempts: [completedAtt, ...data.attempts].slice(0, 20),
+            summary: {
+              totalTests: nextTotalTests,
+              totalQuestions: nextTotalQuestions,
+              accuracy: nextAccuracy,
+              averageScore: nextAvgScore,
+              studyMinutes: (data.summary.studyMinutes || 0) + Math.max(1, Math.round(elapsedSec / 60)),
+              streak: Math.max(1, data.summary.streak || 1),
+            },
+          };
+          setData(nextDemoData);
+          writeStorage(DEMO_WORKSPACE_STORAGE_KEY, JSON.stringify(nextDemoData));
+        }
+      } else {
+        // Single-write atomic submission to Neon
+        const j = await post({
+          action: "submit",
+          attemptId: activeAttempt.id,
+          attemptMeta: {
+            examId: activeAttempt.examId,
+            title: activeAttempt.title,
+            mode: activeAttempt.mode,
+            questionIds: activeAttempt.questionIds,
+            duration: activeAttempt.duration,
+            startedAt: activeAttempt.startedAt,
+          },
+          responses,
+          negativeMarking: activeNegativeMarking,
+          timeSpent: elapsedSec,
+        });
+        submitPayload = j;
+        if (j.summary || j.attempt) {
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  attempts: j.attempt ? [j.attempt, ...prev.attempts.filter((a) => a.id !== j.attempt.id)].slice(0, 20) : prev.attempts,
+                  summary: j.summary ?? prev.summary,
+                }
+              : prev
+          );
+        }
+        void load(true);
+      }
+
       if (activeAttempt.mode === "practice" || activeAttempt.mode === "speed" || activeAttempt.mode === "subject") {
         const nextDelta = localTopicDelta + activeAttempt.questionIds.length;
         setLocalTopicDelta(nextDelta);
@@ -1162,16 +1677,97 @@ export default function ExamlyApp({
           writeStorage("aimt-mock-cats", JSON.stringify(updatedCats));
         }
       }
-      setResult(j);
+
+      removeStorage(ACTIVE_TEST_STORAGE_KEY);
+      latestActiveTestRef.current = null;
+      setResult(submitPayload);
       setActiveAttempt(null);
       setPage("Results");
-      await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Submission failed");
     } finally {
       setBusy(false);
     }
-  }, [activeAttempt, responses, activeNegativeMarking, busy, load, localTopicDelta, localMockCats, mergedExams]);
+  }, [
+    activeAttempt,
+    busy,
+    data,
+    gradeAttemptLocally,
+    hydratedTestQuestions,
+    isDemoClient,
+    load,
+    localMockCats,
+    localTopicDelta,
+    mergedExams,
+    responses,
+    activeNegativeMarking,
+    secondsLeft,
+  ]);
+
+  // Keep latest active test snapshot synchronized with localStorage (immediate on state changes + throttled on timer)
+  useEffect(() => {
+    if (!activeAttempt) {
+      latestActiveTestRef.current = null;
+      return;
+    }
+    const snapshot: PersistedActiveTest = {
+      attempt: activeAttempt,
+      testQuestions,
+      responses,
+      visitedIds,
+      questionIndex,
+      secondsLeft: secondsLeftRef.current,
+      sectionSecondsLeft: sectionSecondsLeftRef.current,
+      activeSectionId,
+      activeNegativeMarking,
+      testBilingual,
+      savedAt: Date.now(),
+    };
+    latestActiveTestRef.current = snapshot;
+    persistActiveTest(snapshot);
+  }, [
+    activeAttempt,
+    testQuestions,
+    responses,
+    visitedIds,
+    questionIndex,
+    activeSectionId,
+    activeNegativeMarking,
+    testBilingual,
+    persistActiveTest,
+  ]);
+
+  useEffect(() => {
+    secondsLeftRef.current = secondsLeft;
+    sectionSecondsLeftRef.current = sectionSecondsLeft;
+    if (!activeAttempt) return;
+    const now = Date.now();
+    if (latestActiveTestRef.current) {
+      latestActiveTestRef.current = {
+        ...latestActiveTestRef.current,
+        secondsLeft,
+        sectionSecondsLeft,
+        savedAt: now,
+      };
+    }
+    if (now - lastSavedTickAtRef.current >= 5000 && latestActiveTestRef.current) {
+      lastSavedTickAtRef.current = now;
+      persistActiveTest(latestActiveTestRef.current);
+    }
+  }, [activeAttempt, secondsLeft, sectionSecondsLeft, persistActiveTest]);
+
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      if (latestActiveTestRef.current) {
+        persistActiveTest({
+          ...latestActiveTestRef.current,
+          savedAt: Date.now(),
+        });
+      }
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [persistActiveTest]);
 
   useEffect(() => {
     if (!activeAttempt || activeAttempt.duration === 0) return;
@@ -1849,12 +2445,14 @@ export default function ExamlyApp({
                 </div>
               </section>
 
-              {!data.user && (
+              {!data.user && !dashboardLoading && (
                 <div className="preview-banner">
                   <div><Sparkles size={18} /><span>{t.previewBanner}</span></div>
-                  <button onClick={() => run(async () => { await post({ action: "demoLogin" }); await load(); setNotice(lang === "hi" ? "डेमो खाते में आपका स्वागत है!" : "Welcome to your demo account!"); })}>{t.tryDemo} <ArrowRight size={15} /></button>
+                  <button type="button" onClick={() => void activateClientDemoMode()}>{t.tryDemo} <ArrowRight size={15} /></button>
                 </div>
               )}
+
+              {dashboardLoading && !data.user && <DashboardSkeleton />}
 
               {mergedPosts.length > 0 && (
                 <div className="gazette-strip">
@@ -1958,35 +2556,39 @@ export default function ExamlyApp({
                 </section>
               </div>
 
-              <div className="stat-grid">
-                <StatCard icon={ClipboardList} label={t.statTests} value={stats?.totalTests ?? 0} note={t.statTestsNote} color="blue" />
-                <StatCard icon={Target} label={t.statSolved} value={stats?.totalQuestions ?? 0} note={t.statSolvedNote} color="purple" />
-                <StatCard icon={CheckCircle2} label={t.statAccuracy} value={`${stats?.accuracy ?? 0}%`} note={t.statAccuracyNote} color="green" />
-                <StatCard icon={Clock3} label={t.statTime} value={mins(stats?.studyMinutes ?? 0, lang)} note={t.statTimeNote} color="orange" />
-              </div>
+              {(!dashboardLoading || data.user) && (
+                <>
+                  <div className="stat-grid">
+                    <StatCard icon={ClipboardList} label={t.statTests} value={stats?.totalTests ?? 0} note={t.statTestsNote} color="blue" />
+                    <StatCard icon={Target} label={t.statSolved} value={stats?.totalQuestions ?? 0} note={t.statSolvedNote} color="purple" />
+                    <StatCard icon={CheckCircle2} label={t.statAccuracy} value={`${stats?.accuracy ?? 0}%`} note={t.statAccuracyNote} color="green" />
+                    <StatCard icon={Clock3} label={t.statTime} value={mins(stats?.studyMinutes ?? 0, lang)} note={t.statTimeNote} color="orange" />
+                  </div>
 
-              <div className="dashboard-grid">
-                <section className="card activity-card">
-                  <div className="card-heading">
-                    <div><h2>{t.perfOverview}</h2><p>{t.perfSubtitle}</p></div>
-                    <span className="subtle-select">{t.last7Tests} <ChevronDown size={15} /></span>
+                  <div className="dashboard-grid">
+                    <section className="card activity-card">
+                      <div className="card-heading">
+                        <div><h2>{t.perfOverview}</h2><p>{t.perfSubtitle}</p></div>
+                        <span className="subtle-select">{t.last7Tests} <ChevronDown size={15} /></span>
+                      </div>
+                      <div className="chart-summary"><strong className="tabular-nums">{stats?.averageScore ?? 0}%</strong><span>{t.avgScore}</span><span className="trend-pill"><TrendingUp size={13} /> {t.keepItUp}</span></div>
+                      <div className="area-chart">
+                        <PerformanceAreaChart data={chartShown} scoreLabel={t.score} height={178} />
+                      </div>
+                    </section>
+                    <section className="card goal-card">
+                      <div className="card-heading"><div><h2>{t.dailyGoal}</h2><p>{t.dailyGoalSub}</p></div><span className="tiny-icon orange"><Flame size={19} /></span></div>
+                      <div className="goal-main">
+                        <div className="goal-ring" style={{ background: `conic-gradient(#4968ef ${Math.min(100, Math.round((todayTopicUsed / 25) * 100))}%, #eef1f7 0)` }}>
+                          <div><strong className="tabular-nums">{Math.min(25, todayTopicUsed)}<small>/25</small></strong><span>{t.questionsUnit} today</span></div>
+                        </div>
+                      </div>
+                      <div className="goal-bottom"><div><span className="flame-emoji">🔥</span><strong className="tabular-nums">{stats?.streak ?? 0} {t.dayStreak}</strong></div><p>{!isPaidMember ? `${remainingTopicQuota}/25 free practice Qs left today` : t.streakMessage}</p></div>
+                      <button className="goal-link" onClick={() => openConfig()}>{t.continuePracticing} <ArrowRight size={16} /></button>
+                    </section>
                   </div>
-                  <div className="chart-summary"><strong className="tabular-nums">{stats?.averageScore ?? 0}%</strong><span>{t.avgScore}</span><span className="trend-pill"><TrendingUp size={13} /> {t.keepItUp}</span></div>
-                  <div className="area-chart">
-                    <PerformanceAreaChart data={chartShown} scoreLabel={t.score} height={178} />
-                  </div>
-                </section>
-                <section className="card goal-card">
-                  <div className="card-heading"><div><h2>{t.dailyGoal}</h2><p>{t.dailyGoalSub}</p></div><span className="tiny-icon orange"><Flame size={19} /></span></div>
-                  <div className="goal-main">
-                    <div className="goal-ring" style={{ background: `conic-gradient(#4968ef ${Math.min(100, Math.round((todayTopicUsed / 25) * 100))}%, #eef1f7 0)` }}>
-                      <div><strong className="tabular-nums">{Math.min(25, todayTopicUsed)}<small>/25</small></strong><span>{t.questionsUnit} today</span></div>
-                    </div>
-                  </div>
-                  <div className="goal-bottom"><div><span className="flame-emoji">🔥</span><strong className="tabular-nums">{stats?.streak ?? 0} {t.dayStreak}</strong></div><p>{!isPaidMember ? `${remainingTopicQuota}/25 free practice Qs left today` : t.streakMessage}</p></div>
-                  <button className="goal-link" onClick={() => openConfig()}>{t.continuePracticing} <ArrowRight size={16} /></button>
-                </section>
-              </div>
+                </>
+              )}
 
               {activeMockTests.length > 0 && (
                 <section className="section-block">
@@ -2460,128 +3062,163 @@ export default function ExamlyApp({
           {page === "My Tests" && (
             <>
               <PageHeading eyebrow={t.historyEyebrow} title={t.historyTitle} desc={t.historyDesc} action={<button className="btn btn-primary" onClick={() => openConfig()}><Plus size={17} /> {t.newTest}</button>} />
-              <div className="history-stats tabular-nums">
-                <div><span>{t.testsCompleted}</span><strong>{stats?.totalTests}</strong></div>
-                <div><span>{t.avgScore}</span><strong>{stats?.averageScore}%</strong></div>
-                <div><span>{t.questionsAnswered}</span><strong>{stats?.totalQuestions}</strong></div>
-              </div>
-              <div className="card history-card">
-                <div className="card-heading"><div><h2>{t.allAttempts}</h2><p>{t.allAttemptsSub}</p></div></div>
-                {completed.length ? (
-                  <div className="history-list">
-                    {completed.map((a) => (
-                      <div className="history-row" key={a.id}>
-                        <div className={`recent-icon ${a.mode === "mock" ? "purple" : a.mode === "subject" ? "teal" : "blue"}`}>
-                          {a.mode === "mock" ? <ClipboardList size={20} /> : a.mode === "subject" ? <BookOpen size={20} /> : <Target size={20} />}
-                        </div>
-                        <div className="history-name"><strong>{a.title}</strong><span>{fmtDate(a.startedAt, lang)} · {a.questionIds.length} {t.questionsUnit} · {Math.round(a.timeSpent / 60)} {lang === "hi" ? "मि" : "min"}</span></div>
-                        <span className={`tag ${a.mode === "mock" ? "purple" : a.mode === "subject" ? "success" : "neutral"}`}>
-                          {a.mode === "mock" ? t.mockTest : a.mode === "subject" ? (lang === "hi" ? "विषय टेस्ट" : "Subject Test") : t.practice}
-                        </span>
-                        <div className="history-score tabular-nums"><strong>{Math.round(((a.score ?? 0) / Math.max(1, a.maxScore ?? 1)) * 100)}%</strong><span>{t.score}</span></div>
-                        <button className="btn btn-outline btn-sm" onClick={() => openConfig(a.examId ?? "", a.mode)}>{t.retake} <ArrowRight size={15} /></button>
-                      </div>
-                    ))}
+              {dashboardLoading && !data.user ? (
+                <DashboardSkeleton />
+              ) : (
+                <>
+                  <div className="history-stats tabular-nums">
+                    <div><span>{t.testsCompleted}</span><strong>{stats?.totalTests}</strong></div>
+                    <div><span>{t.avgScore}</span><strong>{stats?.averageScore}%</strong></div>
+                    <div><span>{t.questionsAnswered}</span><strong>{stats?.totalQuestions}</strong></div>
                   </div>
-                ) : <Empty text={t.noTestsYet} />}
-              </div>
+                  <div className="card history-card">
+                    <div className="card-heading"><div><h2>{t.allAttempts}</h2><p>{t.allAttemptsSub}</p></div></div>
+                    {completed.length ? (
+                      <div className="history-list">
+                        {completed.map((a) => (
+                          <div className="history-row" key={a.id}>
+                            <div className={`recent-icon ${a.mode === "mock" ? "purple" : a.mode === "subject" ? "teal" : "blue"}`}>
+                              {a.mode === "mock" ? <ClipboardList size={20} /> : a.mode === "subject" ? <BookOpen size={20} /> : <Target size={20} />}
+                            </div>
+                            <div className="history-name"><strong>{a.title}</strong><span>{fmtDate(a.startedAt, lang)} · {a.questionIds.length} {t.questionsUnit} · {Math.round(a.timeSpent / 60)} {lang === "hi" ? "मि" : "min"}</span></div>
+                            <span className={`tag ${a.mode === "mock" ? "purple" : a.mode === "subject" ? "success" : "neutral"}`}>
+                              {a.mode === "mock" ? t.mockTest : a.mode === "subject" ? (lang === "hi" ? "विषय टेस्ट" : "Subject Test") : t.practice}
+                            </span>
+                            <div className="history-score tabular-nums"><strong>{Math.round(((a.score ?? 0) / Math.max(1, a.maxScore ?? 1)) * 100)}%</strong><span>{t.score}</span></div>
+                            <button className="btn btn-outline btn-sm" onClick={() => openConfig(a.examId ?? "", a.mode)}>{t.retake} <ArrowRight size={15} /></button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : <Empty text={t.noTestsYet} />}
+                  </div>
+                </>
+              )}
             </>
           )}
 
           {page === "Analytics" && (
-            <AnalyticsView
-              t={t}
-              lang={lang}
-              isAdFree={isAdFree}
-              isPaidMember={isPaidMember}
-              stats={stats ?? { totalTests: 0, totalQuestions: 0, accuracy: 0, averageScore: 0, studyMinutes: 0, streak: 0 }}
-              completed={completed}
-              chartShown={chartShown}
-              subjectChart={subjectChart}
-              topperSpeedCompare={topperSpeedCompare}
-              simulatedPercentile={simulatedPercentile}
-              simulatedAir={simulatedAir}
-              aiQuota={aiQuota}
-              aiStudyPlan={aiStudyPlan}
-              aiStudyPlanLoading={aiStudyPlanLoading}
-              generateAiStudyRoadmap={generateAiStudyRoadmap}
-              openUpgradeModal={openUpgradeModal}
-              openConfig={openConfig}
-              onPracticeTopic={(topic) => {
-                setAiQuizForm((f) => ({ ...f, topicName: topic }));
-                setAiQuizOpen(true);
-              }}
-            />
+            dashboardLoading && !data.user ? (
+              <DashboardSkeleton />
+            ) : (
+              <AnalyticsView
+                t={t}
+                lang={lang}
+                isAdFree={isAdFree}
+                isPaidMember={isPaidMember}
+                stats={stats ?? { totalTests: 0, totalQuestions: 0, accuracy: 0, averageScore: 0, studyMinutes: 0, streak: 0 }}
+                completed={completed}
+                chartShown={chartShown}
+                subjectChart={subjectChart}
+                topperSpeedCompare={topperSpeedCompare}
+                simulatedPercentile={simulatedPercentile}
+                simulatedAir={simulatedAir}
+                aiQuota={aiQuota}
+                aiStudyPlan={aiStudyPlan}
+                aiStudyPlanLoading={aiStudyPlanLoading}
+                generateAiStudyRoadmap={generateAiStudyRoadmap}
+                openUpgradeModal={openUpgradeModal}
+                openConfig={openConfig}
+                onPracticeTopic={(topic) => {
+                  setAiQuizForm((f) => ({ ...f, topicName: topic }));
+                  setAiQuizOpen(true);
+                }}
+              />
+            )
           )}
 
           {page === "Bookmarks" && (
-            <BookmarksView
-              t={t}
-              lang={lang}
-              isPaidMember={isPaidMember}
-              isAdFree={isAdFree}
-              bookmarkQuestions={hydratedBookmarkQuestions}
-              bookmarks={data.bookmarks}
-              subjects={mergedSubjects}
-              topics={mergedTopics}
-              noteDraft={noteDraft}
-              setNoteDraft={setNoteDraft}
-              openUpgradeModal={openUpgradeModal}
-              openConfig={openConfig}
-              onRemoveBookmark={(questionId) => {
-                if (!isPaidMember) {
-                  openUpgradeModal(
-                    lang === "hi" ? "बुकमार्क और रिवीजन नोट्स (Pro)" : "Bookmarks & Revision Notes",
-                    lang === "hi"
-                      ? "महत्वपूर्ण प्रश्नों को बुकमार्क करने और सहेजने के लिए प्रो सदस्यता लें।"
-                      : "Save important questions and manage revision notes with Pro Membership."
-                  );
-                  return;
-                }
-                void run(async () => {
-                  await post({ action: "bookmark", questionId, previewPaid: isPaidMember });
-                  await load();
-                  setNotice(lang === "hi" ? "बुकमार्क हटाया गया" : "Bookmark removed");
-                });
-              }}
-              onSaveNote={(questionId, note) => {
-                if (!isPaidMember) {
-                  openUpgradeModal(
-                    lang === "hi" ? "बुकमार्क और रिवीजन नोट्स (Pro)" : "Bookmarks & Revision Notes",
-                    lang === "hi"
-                      ? "प्रश्नों पर नोट्स सहेजने के लिए प्रो सदस्यता लें।"
-                      : "Attach personal revision notes to bookmarked questions with Pro Membership."
-                  );
-                  return;
-                }
-                void run(async () => {
-                  await post({ action: "bookmarkNote", questionId, note, previewPaid: isPaidMember });
-                  await load();
-                  setNotice(lang === "hi" ? "नोट सहेजा गया" : "Note saved");
-                });
-              }}
-              qPrimaryText={qPrimaryText}
-              optPrimary={optPrimary}
-            />
+            dashboardLoading && !data.user ? (
+              <DashboardSkeleton />
+            ) : (
+              <BookmarksView
+                t={t}
+                lang={lang}
+                isPaidMember={isPaidMember}
+                isAdFree={isAdFree}
+                bookmarkQuestions={hydratedBookmarkQuestions}
+                bookmarks={data.bookmarks}
+                subjects={mergedSubjects}
+                topics={mergedTopics}
+                noteDraft={noteDraft}
+                setNoteDraft={setNoteDraft}
+                openUpgradeModal={openUpgradeModal}
+                openConfig={openConfig}
+                onRemoveBookmark={(questionId) => {
+                  if (!isPaidMember) {
+                    openUpgradeModal(
+                      lang === "hi" ? "बुकमार्क और रिवीजन नोट्स (Pro)" : "Bookmarks & Revision Notes",
+                      lang === "hi"
+                        ? "महत्वपूर्ण प्रश्नों को बुकमार्क करने और सहेजने के लिए प्रो सदस्यता लें।"
+                        : "Save important questions and manage revision notes with Pro Membership."
+                    );
+                    return;
+                  }
+                  if (isDemoClient && data) {
+                    const nextBm = data.bookmarks.filter((b) => b.questionId !== questionId);
+                    const nextBmQs = data.bookmarkQuestions.filter((q) => q.id !== questionId);
+                    const nextDemo = { ...data, bookmarks: nextBm, bookmarkQuestions: nextBmQs };
+                    setData(nextDemo);
+                    writeStorage(DEMO_WORKSPACE_STORAGE_KEY, JSON.stringify(nextDemo));
+                    setNotice(lang === "hi" ? "बुकमार्क हटाया गया" : "Bookmark removed");
+                    return;
+                  }
+                  void run(async () => {
+                    await post({ action: "bookmark", questionId, previewPaid: isPaidMember });
+                    await load(true);
+                    setNotice(lang === "hi" ? "बुकमार्क हटाया गया" : "Bookmark removed");
+                  });
+                }}
+                onSaveNote={(questionId, note) => {
+                  if (!isPaidMember) {
+                    openUpgradeModal(
+                      lang === "hi" ? "बुकमार्क और रिवीजन नोट्स (Pro)" : "Bookmarks & Revision Notes",
+                      lang === "hi"
+                        ? "प्रश्नों पर नोट्स सहेजने के लिए प्रो सदस्यता लें।"
+                        : "Attach personal revision notes to bookmarked questions with Pro Membership."
+                    );
+                    return;
+                  }
+                  if (isDemoClient && data) {
+                    const nextBm = data.bookmarks.map((b) => (b.questionId === questionId ? { ...b, note } : b));
+                    const nextDemo = { ...data, bookmarks: nextBm };
+                    setData(nextDemo);
+                    writeStorage(DEMO_WORKSPACE_STORAGE_KEY, JSON.stringify(nextDemo));
+                    setNotice(lang === "hi" ? "नोट सहेजा गया" : "Note saved");
+                    return;
+                  }
+                  void run(async () => {
+                    await post({ action: "bookmarkNote", questionId, note, previewPaid: isPaidMember });
+                    await load(true);
+                    setNotice(lang === "hi" ? "नोट सहेजा गया" : "Note saved");
+                  });
+                }}
+                qPrimaryText={qPrimaryText}
+                optPrimary={optPrimary}
+              />
+            )
           )}
 
           {page === "Mistake Notebook" && (
-            <MistakeNotebookView
-              t={t}
-              lang={lang}
-              busy={busy}
-              isPaidMember={isPaidMember}
-              mistakeQuestions={hydratedMistakeQuestions}
-              aiExplanations={aiExplanations}
-              aiExplainLoading={aiExplainLoading}
-              aiQuota={aiQuota}
-              startWrongQuestionsDrill={startWrongQuestionsDrill}
-              openUpgradeModal={openUpgradeModal}
-              explainQuestionWithAi={explainQuestionWithAi}
-              openConfig={() => openConfig()}
-              qPrimaryText={qPrimaryText}
-              optPrimary={optPrimary}
-            />
+            dashboardLoading && !data.user ? (
+              <DashboardSkeleton />
+            ) : (
+              <MistakeNotebookView
+                t={t}
+                lang={lang}
+                busy={busy}
+                isPaidMember={isPaidMember}
+                mistakeQuestions={hydratedMistakeQuestions}
+                aiExplanations={aiExplanations}
+                aiExplainLoading={aiExplainLoading}
+                aiQuota={aiQuota}
+                startWrongQuestionsDrill={startWrongQuestionsDrill}
+                openUpgradeModal={openUpgradeModal}
+                explainQuestionWithAi={explainQuestionWithAi}
+                openConfig={() => openConfig()}
+                qPrimaryText={qPrimaryText}
+                optPrimary={optPrimary}
+              />
+            )
           )}
 
           {page === "Settings" && (
@@ -2678,8 +3315,25 @@ export default function ExamlyApp({
                       className="logout-button"
                       onClick={() =>
                         void run(async () => {
-                          await post({ action: "logout" });
-                          await load();
+                          if (isDemoClient) {
+                            removeStorage(DEMO_WORKSPACE_STORAGE_KEY);
+                            setData((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    user: null,
+                                    attempts: [],
+                                    bookmarks: [],
+                                    bookmarkQuestions: [],
+                                    mistakeQuestions: [],
+                                    summary: { totalTests: 0, totalQuestions: 0, accuracy: 0, averageScore: 0, studyMinutes: 0, streak: 0 },
+                                  }
+                                : prev
+                            );
+                          } else {
+                            await post({ action: "logout" });
+                            await load();
+                          }
                           go("Overview");
                           setNotice(lang === "hi" ? "आप साइन आउट हो गए हैं" : "You have been signed out");
                         })
@@ -2809,9 +3463,23 @@ export default function ExamlyApp({
                               );
                               return;
                             }
+                            if (isDemoClient && data) {
+                              const already = data.bookmarks.some((b) => b.questionId === q.id);
+                              const nextBm = already
+                                ? data.bookmarks.filter((b) => b.questionId !== q.id)
+                                : [{ id: `demo-bm-${q.id}`, questionId: q.id, note: null, collection: "Saved questions" }, ...data.bookmarks];
+                              const nextBmQs = already
+                                ? data.bookmarkQuestions.filter((bq) => bq.id !== q.id)
+                                : [q, ...data.bookmarkQuestions];
+                              const nextDemo = { ...data, bookmarks: nextBm, bookmarkQuestions: nextBmQs };
+                              setData(nextDemo);
+                              writeStorage(DEMO_WORKSPACE_STORAGE_KEY, JSON.stringify(nextDemo));
+                              setNotice(lang === "hi" ? "बुकमार्क अपडेट किया गया" : "Bookmark updated");
+                              return;
+                            }
                             void run(async () => {
                               await post({ action: "bookmark", questionId: q.id, previewPaid: isPaidMember });
-                              await load();
+                              await load(true);
                               setNotice(lang === "hi" ? "बुकमार्क अपडेट किया गया" : "Bookmark updated");
                             });
                           }}
@@ -3215,6 +3883,22 @@ export default function ExamlyApp({
                     if (config.language !== "English") {
                       void ensureHindiLoaded();
                     }
+                    if (isDemoClient) {
+                      if (config.language === "Hindi") switchLang("hi");
+                      await startDemoClientTest({
+                        title: config.customTitle || (config.mode === "mock" ? "Demo Full Mock Test" : config.mode === "subject" ? "Demo Sectional Test" : "Demo Practice Test"),
+                        mode: config.mode,
+                        examId: config.examId || undefined,
+                        subjectIds: config.subjectIds,
+                        topicIds: config.topicIds,
+                        difficulty: config.difficulty,
+                        count: effectiveCount,
+                        duration: config.duration,
+                        negativeMarking: config.negativeMarking,
+                        source: isPaidMember ? config.source : "all",
+                      });
+                      return;
+                    }
                     const j = await post({
                       action: "start",
                       ...config,
@@ -3419,8 +4103,8 @@ export default function ExamlyApp({
               <>
                 <div className="auth-divider">or try a demo account</div>
                 <div className="demo-buttons">
-                  <button onClick={() => void run(async () => { await post({ action: "demoLogin" }); await load(); setAuthOpen(false); setNotice("Welcome to the student demo workspace!"); })}><UserRound size={17} /> Student demo</button>
-                  <button onClick={() => void run(async () => { await post({ action: "demoLogin", admin: true }); await load(); setAuthOpen(false); setPage("Admin"); setNotice("Welcome to the admin dashboard!"); })}><Shield size={17} /> Admin demo</button>
+                  <button type="button" onClick={() => void activateClientDemoMode()}><UserRound size={17} /> Student demo</button>
+                  <button type="button" onClick={() => void run(async () => { await post({ action: "demoLogin", admin: true }); await load(); setAuthOpen(false); setPage("Admin"); setNotice("Welcome to the admin dashboard!"); })}><Shield size={17} /> Admin demo</button>
                 </div>
               </>
             )}
@@ -3444,16 +4128,10 @@ export default function ExamlyApp({
       <SupportChatDrawer
         open={supportChatOpen}
         onClose={() => setSupportChatOpen(false)}
-        user={data.user}
+        user={isDemoClient ? null : data.user}
         lang={lang}
         onOpenAuth={() => setAuthOpen(true)}
-        onTryDemo={() =>
-          void run(async () => {
-            await post({ action: "demoLogin" });
-            await load();
-            setNotice(lang === "hi" ? "डेमो छात्र खाते में लॉग इन हो गया!" : "Signed in as Demo Student!");
-          })
-        }
+        onTryDemo={() => void activateClientDemoMode()}
         onUnreadChange={setSupportUnread}
       />
 

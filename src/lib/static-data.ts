@@ -1,6 +1,24 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { ExamDateItem, VacancyRow, SyllabusSection } from "@/db/schema";
+import categoriesBundle from "../../public/data/categories.json";
+import examsEnBundle from "../../public/data/exams-en.json";
+import examsHiBundle from "../../public/data/exams-hi.json";
+import questionsEnBundle from "../../public/data/questions-en.json";
+import questionsHiBundle from "../../public/data/questions-hi.json";
+import dailyCaEnBundle from "../../public/data/daily-ca-en.json";
+import dailyCaHiBundle from "../../public/data/daily-ca-hi.json";
+import updatesEnBundle from "../../public/data/updates-en.json";
+import updatesHiBundle from "../../public/data/updates-hi.json";
+
+export type StaticCategory = {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  active: boolean;
+  deleted?: boolean;
+};
 
 export type StaticExam = {
   id: string;
@@ -11,6 +29,7 @@ export type StaticExam = {
   icon: string;
   color: string;
   active: boolean;
+  deleted?: boolean;
   createdAt: string;
 };
 
@@ -18,6 +37,7 @@ export type StaticSubject = {
   id: string;
   examId: string | null;
   name: string;
+  deleted?: boolean;
 };
 
 export type StaticTopic = {
@@ -25,6 +45,7 @@ export type StaticTopic = {
   subjectId: string;
   name: string;
   subtopics?: string[];
+  deleted?: boolean;
 };
 
 export type StaticQuestion = {
@@ -89,7 +110,13 @@ export type StaticExamPost = {
   publishedAt: string;
 };
 
-type RawExamsEn = { exams: StaticExam[]; subjects: StaticSubject[]; topics: StaticTopic[] };
+export type RawExamsEn = { exams: StaticExam[]; subjects: StaticSubject[]; topics: StaticTopic[] };
+export type RawExamsHi = {
+  exams: Record<string, { nameHi: string; categoryHi: string; descriptionHi: string }>;
+  subjects: Record<string, string>;
+  topics: Record<string, string>;
+};
+
 type RawQuestionEn = Omit<StaticQuestion, "textHi" | "optionsHi" | "explanationHi" | "questionCode" | "subtopic" | "solutionImage" | "createdAt"> & {
   questionCode?: string;
   subtopic?: string | null;
@@ -98,7 +125,7 @@ type RawQuestionEn = Omit<StaticQuestion, "textHi" | "optionsHi" | "explanationH
 };
 type RawQuestionHiMap = Record<string, { textHi: string; optionsHi: string[]; explanationHi: string }>;
 
-type RawPostEn = {
+export type RawPostEn = {
   id: string;
   slug: string;
   examId: string | null;
@@ -123,7 +150,7 @@ type RawPostEn = {
   publishedAt: string;
 };
 
-type RawPostHiMap = Record<
+export type RawPostHiMap = Record<
   string,
   {
     organizationHi: string;
@@ -141,19 +168,82 @@ type RawPostHiMap = Record<
   }
 >;
 
-const dataDir = path.join(process.cwd(), "public", "data");
+const bundledJsonMap: Record<string, unknown> = {
+  "categories.json": categoriesBundle,
+  "exams-en.json": examsEnBundle,
+  "exams-hi.json": examsHiBundle,
+  "questions-en.json": questionsEnBundle,
+  "questions-hi.json": questionsHiBundle,
+  "daily-ca-en.json": dailyCaEnBundle,
+  "daily-ca-hi.json": dailyCaHiBundle,
+  "updates-en.json": updatesEnBundle,
+  "updates-hi.json": updatesHiBundle,
+};
+
+const WRITABLE_JSON_FILES = new Set([
+  "categories.json",
+  "exams-en.json",
+  "exams-hi.json",
+  "updates-en.json",
+  "updates-hi.json",
+]);
+
 const cache = new Map<string, unknown>();
+
+export class StaticCatalogReadOnlyError extends Error {
+  constructor(message = "Static JSON catalog (/public/data/*.json) is read-only in Cloudflare Workers runtime. Edit the JSON files locally and redeploy.") {
+    super(message);
+    this.name = "StaticCatalogReadOnlyError";
+  }
+}
+
+function resolveStaticDataFile(filename: string): string {
+  const baseDir = path.resolve(process.cwd(), "public", "data");
+  const resolved = path.resolve(baseDir, filename);
+  if (!resolved.startsWith(baseDir + path.sep)) {
+    throw new Error(`Invalid static JSON path: ${filename}`);
+  }
+  return resolved;
+}
 
 function readJson<T>(filename: string, fallback: T): T {
   if (cache.has(filename)) return cache.get(filename) as T;
+  // Prefer local disk JSON when running on Node.js so local admin edits persist across reloads;
+  // fall back cleanly to ES-bundled JSON in Cloudflare Workers runtime.
   try {
-    const raw = fs.readFileSync(path.join(dataDir, filename), "utf8");
-    const parsed = JSON.parse(raw) as T;
-    cache.set(filename, parsed);
-    return parsed;
+    const resolved = resolveStaticDataFile(filename);
+    if (fs.existsSync(resolved)) {
+      const raw = fs.readFileSync(resolved, "utf8");
+      const parsed = JSON.parse(raw) as T;
+      cache.set(filename, parsed);
+      return parsed;
+    }
+  } catch {
+    // Expected inside edge Worker isolates without filesystem access
+  }
+  const bundled = bundledJsonMap[filename];
+  if (bundled !== undefined) {
+    cache.set(filename, bundled);
+    return bundled as T;
+  }
+  return fallback;
+}
+
+function writeJson<T>(filename: string, payload: T): void {
+  if (!WRITABLE_JSON_FILES.has(filename)) {
+    throw new Error(`Disallowed static JSON write target: ${filename}`);
+  }
+  const resolved = resolveStaticDataFile(filename);
+  try {
+    fs.writeFileSync(resolved, JSON.stringify(payload, null, 2) + "\n", "utf8");
+    bundledJsonMap[filename] = payload;
+    cache.set(filename, payload);
   } catch (err) {
-    console.warn(`[static-data] Failed reading ${filename}:`, err instanceof Error ? err.message : err);
-    return fallback;
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === "EROFS" || code === "EACCES" || code === "EPERM" || code === "ENOSYS" || code === "ENOENT") {
+      throw new StaticCatalogReadOnlyError();
+    }
+    throw err;
   }
 }
 
@@ -169,8 +259,32 @@ export function slugify(value: string): string {
   );
 }
 
+export async function getStaticCategories(): Promise<StaticCategory[]> {
+  return readJson<StaticCategory[]>("categories.json", []).filter((c) => !c.deleted);
+}
+
+export async function saveStaticCategories(categories: StaticCategory[]): Promise<void> {
+  writeJson("categories.json", categories.filter((c) => !c.deleted));
+}
+
 export async function getStaticCatalog(): Promise<RawExamsEn> {
-  return readJson<RawExamsEn>("exams-en.json", { exams: [], subjects: [], topics: [] });
+  const raw = readJson<RawExamsEn>("exams-en.json", { exams: [], subjects: [], topics: [] });
+  return {
+    exams: (raw.exams ?? []).filter((e) => !e.deleted),
+    subjects: (raw.subjects ?? []).filter((s) => !s.deleted),
+    topics: (raw.topics ?? []).filter((tp) => !tp.deleted),
+  };
+}
+
+export async function getStaticCatalogHi(): Promise<RawExamsHi> {
+  return readJson<RawExamsHi>("exams-hi.json", { exams: {}, subjects: {}, topics: {} });
+}
+
+export async function saveStaticCatalog(catalog: RawExamsEn, hiCatalog?: RawExamsHi): Promise<void> {
+  writeJson("exams-en.json", catalog);
+  if (hiCatalog) {
+    writeJson("exams-hi.json", hiCatalog);
+  }
 }
 
 function mergeQuestions(enList: RawQuestionEn[], hiMap: RawQuestionHiMap, prefix = "Q"): StaticQuestion[] {
@@ -207,9 +321,20 @@ export async function getStaticAllQuestions(): Promise<StaticQuestion[]> {
   return [...practice, ...dailyCa];
 }
 
+export async function getStaticUpdatesRaw(): Promise<{ en: RawPostEn[]; hi: RawPostHiMap }> {
+  return {
+    en: readJson<RawPostEn[]>("updates-en.json", []),
+    hi: readJson<RawPostHiMap>("updates-hi.json", {}),
+  };
+}
+
+export async function saveStaticUpdates(enList: RawPostEn[], hiMap: RawPostHiMap): Promise<void> {
+  writeJson("updates-en.json", enList);
+  writeJson("updates-hi.json", hiMap);
+}
+
 export async function getStaticUpdates(): Promise<StaticExamPost[]> {
-  const enList = readJson<RawPostEn[]>("updates-en.json", []);
-  const hiMap = readJson<RawPostHiMap>("updates-hi.json", {});
+  const { en: enList, hi: hiMap } = await getStaticUpdatesRaw();
   return enList.map((p) => {
     const hi = hiMap[p.id];
     return {
@@ -239,25 +364,25 @@ export async function getStaticUpdates(): Promise<StaticExamPost[]> {
       statusBadgeHi: hi?.statusBadgeHi ?? p.statusBadgeEn,
       applyDeadline: p.applyDeadline,
       examDateLabel: p.examDateLabel,
-      importantDates: p.importantDates.map((d, idx) => ({
+      importantDates: (p.importantDates ?? []).map((d, idx) => ({
         labelEn: d.labelEn,
         dateEn: d.dateEn,
         labelHi: hi?.importantDatesHi?.[idx]?.labelHi ?? d.labelEn,
         dateHi: hi?.importantDatesHi?.[idx]?.dateHi ?? d.dateEn,
       })),
-      vacancyBreakdown: p.vacancyBreakdown.map((v, idx) => ({
+      vacancyBreakdown: (p.vacancyBreakdown ?? []).map((v, idx) => ({
         postEn: v.postEn,
         count: v.count,
         eligibilityEn: v.eligibilityEn,
         postHi: hi?.vacancyBreakdownHi?.[idx]?.postHi ?? v.postEn,
         eligibilityHi: hi?.vacancyBreakdownHi?.[idx]?.eligibilityHi ?? v.eligibilityEn,
       })),
-      syllabus: p.syllabus.map((st, sIdx) => {
+      syllabus: (p.syllabus ?? []).map((st, sIdx) => {
         const stHi = hi?.syllabusHi?.[sIdx];
         return {
           stageEn: st.stageEn,
           stageHi: stHi?.stageHi ?? st.stageEn,
-          subjects: st.subjects.map((sub, subIdx) => {
+          subjects: (st.subjects ?? []).map((sub, subIdx) => {
             const subHi = stHi?.subjectsHi?.[subIdx];
             return {
               nameEn: sub.nameEn,

@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import { Column, getTableColumns, getTableName, is, Param, SQL, StringChunk, Table } from "drizzle-orm";
 import { drizzle, type NeonHttpDatabase } from "drizzle-orm/neon-http";
-import { neon } from "@neondatabase/serverless";
+import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 import * as schema from "./schema";
 
 type Database = NeonHttpDatabase;
@@ -11,6 +11,7 @@ type ColumnWithTable = Column & { table?: Table };
 const globalForDb = globalThis as typeof globalThis & {
   __examlyDb?: Database;
   __examlyMemoryStore?: Map<string, Row[]>;
+  __examlySerialCounter?: Record<string, number>;
 };
 
 function getTableColumnMap(table: Table): Record<string, string> {
@@ -26,15 +27,9 @@ const tableRegistry = new Map<string, Table>([
   [getTableName(schema.users), schema.users],
   [getTableName(schema.sessions), schema.sessions],
   [getTableName(schema.passwordResets), schema.passwordResets],
-  [getTableName(schema.examCategories), schema.examCategories],
-  [getTableName(schema.exams), schema.exams],
-  [getTableName(schema.subjects), schema.subjects],
-  [getTableName(schema.topics), schema.topics],
   [getTableName(schema.questions), schema.questions],
   [getTableName(schema.examQuestions), schema.examQuestions],
-  [getTableName(schema.attempts), schema.attempts],
-  [getTableName(schema.bookmarks), schema.bookmarks],
-  [getTableName(schema.examPosts), schema.examPosts],
+  [getTableName(schema.testAttempts), schema.testAttempts],
   [getTableName(schema.newsletterSubscribers), schema.newsletterSubscribers],
   [getTableName(schema.paymentOrders), schema.paymentOrders],
   [getTableName(schema.paymentSettings), schema.paymentSettings],
@@ -45,13 +40,26 @@ const tableRegistry = new Map<string, Table>([
   [getTableName(schema.supportMessages), schema.supportMessages],
 ]);
 
+function nextMemorySerial(key: string): number {
+  if (!globalForDb.__examlySerialCounter) {
+    globalForDb.__examlySerialCounter = {};
+  }
+  const current = globalForDb.__examlySerialCounter[key] ?? 20000;
+  const next = current + 1;
+  globalForDb.__examlySerialCounter[key] = next;
+  return next;
+}
+
 function applyDefaults(table: Table, values: Row): Row {
+  const tName = getTableName(table);
   const cols = getTableColumns(table);
   const row: Row = { ...values };
   for (const [jsKey, col] of Object.entries(cols)) {
     if (row[jsKey] === undefined) {
       if (col.primary && col.columnType === "PgUUID") {
         row[jsKey] = randomUUID();
+      } else if (col.columnType === "PgSerial") {
+        row[jsKey] = nextMemorySerial(`${tName}.${jsKey}`);
       } else if (col.columnType === "PgTimestamp" && col.hasDefault) {
         row[jsKey] = new Date();
       } else if (col.defaultFn) {
@@ -498,7 +506,7 @@ function createMemoryDb(): Database {
   return api as unknown as Database;
 }
 
-function isValidPostgresUrl(url: string | undefined): url is string {
+export function isValidPostgresUrl(url: string | undefined): url is string {
   if (!url) return false;
   try {
     const parsed = new URL(url);
@@ -508,25 +516,44 @@ function isValidPostgresUrl(url: string | undefined): url is string {
   }
 }
 
+export function isNeonConfigured(): boolean {
+  return isValidPostgresUrl(process.env.DATABASE_URL?.trim());
+}
+
+/**
+ * Creates a stateless HTTP Neon client via `@neondatabase/serverless` (`neon()`).
+ * Over HTTP, Neon never holds persistent TCP connections open, so compute scales to zero
+ * immediately after each query or single-roundtrip `sql.transaction([...])`.
+ */
+export function getNeonSql(): NeonQueryFunction<false, false> | null {
+  const connectionString = process.env.DATABASE_URL?.trim();
+  if (!isValidPostgresUrl(connectionString)) return null;
+  return neon(connectionString);
+}
+
 function getDb(): Database {
-  if (!globalForDb.__examlyDb) {
-    const connectionString = process.env.DATABASE_URL?.trim();
-    if (isValidPostgresUrl(connectionString)) {
+  const connectionString = process.env.DATABASE_URL?.trim();
+  if (isValidPostgresUrl(connectionString)) {
+    // Re-use HTTP drizzle wrapper per isolate; `neon()` itself is stateless HTTP fetch per query
+    if (!globalForDb.__examlyDb) {
       try {
         const sqlClient = neon(connectionString);
         globalForDb.__examlyDb = drizzle({ client: sqlClient });
       } catch (err) {
-        console.warn("[AllIndiamocktest] Failed to initialize Neon database client — falling back gracefully:", err);
+        console.warn("[AllIndiamocktest] Failed to initialize Neon HTTP client — falling back gracefully:", err);
         globalForDb.__examlyDb = createMemoryDb();
       }
-    } else {
-      if (connectionString) {
-        console.warn("[AllIndiamocktest] Invalid DATABASE_URL format — falling back gracefully");
-      } else {
-        console.warn("[AllIndiamocktest] DATABASE_URL not configured — using in-memory AllIndiamocktest database");
-      }
-      globalForDb.__examlyDb = createMemoryDb();
     }
+    return globalForDb.__examlyDb;
+  }
+
+  if (!globalForDb.__examlyDb) {
+    if (connectionString) {
+      console.warn("[AllIndiamocktest] Invalid DATABASE_URL format — falling back gracefully");
+    } else {
+      console.warn("[AllIndiamocktest] DATABASE_URL not configured — using in-memory AllIndiamocktest store");
+    }
+    globalForDb.__examlyDb = createMemoryDb();
   }
   return globalForDb.__examlyDb;
 }
