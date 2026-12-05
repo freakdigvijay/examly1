@@ -64,16 +64,20 @@ import {
   Wand2,
   Radio,
   BookOpenCheck,
+  LayoutGrid,
+  MessageSquare,
 } from "lucide-react";
 import { dict, type Lang } from "@/lib/i18n";
 import { PerformanceAreaChart } from "./Charts";
 import { AdBanner, Empty, PageHeading, StatCard } from "./SharedUi";
+import SupportChatDrawer from "./SupportChatDrawer";
 import type {
   AiExplanation,
   AiStudyPlan,
   Attempt,
   Exam,
   ExamPost,
+  MockTestTemplate,
   Question,
   Response,
   Subject,
@@ -167,9 +171,10 @@ const nav = [
 
 const modes = [
   { name: "Topic Practice" as const, icon: Layers3, color: "blue" },
+  { name: "Subject-Wise Test" as const, icon: BookOpen, color: "teal" },
   { name: "Full Mock Test" as const, icon: ClipboardList, color: "purple" },
   { name: "Daily Quiz" as const, icon: Zap, color: "orange" },
-  { name: "Speed Test" as const, icon: Clock3, color: "teal" },
+  { name: "Speed Test" as const, icon: Clock3, color: "indigo" },
   { name: "Bookmarked" as const, icon: Bookmark, color: "rose" },
   { name: "Incorrect Questions" as const, icon: RotateCcw, color: "indigo" },
 ];
@@ -226,6 +231,12 @@ export default function ExamlyApp({
     language: "Bilingual",
     includeBookmarked: false,
     negativeMarking: true,
+    mockTestId: "",
+    customTitle: "",
+    useQuestionMix: false,
+    mixEasy: 8,
+    mixMedium: 12,
+    mixHard: 5,
   });
   const [testBilingual, setTestBilingual] = useState(false);
   const [activeAttempt, setActiveAttempt] = useState<Attempt | null>(null);
@@ -238,6 +249,7 @@ export default function ExamlyApp({
   const [questionIndex, setQuestionIndex] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
+  const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
   const [result, setResult] = useState<{ attempt: Attempt; questions: Question[]; negativePenalty?: number } | null>(null);
 
   // Freemium vs Paid Role & Retention States
@@ -246,6 +258,8 @@ export default function ExamlyApp({
   const [weeklyWindowOpen, setWeeklyWindowOpen] = useState(true);
   const [localTopicDelta, setLocalTopicDelta] = useState(0);
   const [localMockCats, setLocalMockCats] = useState<string[]>([]);
+  const [supportChatOpen, setSupportChatOpen] = useState(false);
+  const [supportUnread, setSupportUnread] = useState(0);
 
   // AI Mentor states (Explain, Weak-Topic Quiz, Study Plan)
   const [aiQuotaOverride, setAiQuotaOverride] = useState<{ used: number; remaining: number; limit: number } | null>(null);
@@ -627,6 +641,32 @@ export default function ExamlyApp({
     [data?.categories, mergedExams]
   );
 
+  const distinctSubjectCards = useMemo(() => {
+    const map = new Map<string, { id: string; bestCount: number; name: string; examIds: string[]; count: number }>();
+    for (const s of mergedSubjects) {
+      const key = s.name.trim().toLowerCase();
+      const existing = map.get(key);
+      const qCount = data?.subjectQuestionCounts?.[s.id] ?? 0;
+      if (existing) {
+        if (s.examId) existing.examIds.push(s.examId);
+        existing.count += qCount;
+        if (qCount > existing.bestCount) {
+          existing.id = s.id;
+          existing.bestCount = qCount;
+        }
+      } else {
+        map.set(key, {
+          id: s.id,
+          bestCount: qCount,
+          name: s.name,
+          examIds: s.examId ? [s.examId] : [],
+          count: qCount,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }, [mergedSubjects, data?.subjectQuestionCounts]);
+
   const mergedPosts = useMemo(() => {
     const map = new Map<string, ExamPost>();
     for (const p of staticUpdatesEn ?? []) {
@@ -813,17 +853,62 @@ export default function ExamlyApp({
     }
   };
 
-  const openConfig = (examId = "", mode = "practice", source = "all") => {
+  const activeMockTests = useMemo(
+    () => (data?.mockTests ?? []).filter((m) => m.active),
+    [data?.mockTests]
+  );
+
+  const applyMockPreset = (preset: MockTestTemplate) => {
+    const mixTotal = preset.easyCount + preset.mediumCount + preset.hardCount;
+    setConfig((c) => ({
+      ...c,
+      mockTestId: preset.id,
+      customTitle: preset.title,
+      examId: preset.examId ?? "",
+      subjectIds: [...preset.subjectIds],
+      topicIds: [...preset.topicIds],
+      mode: "mock",
+      duration: preset.defaultDuration,
+      count: mixTotal > 0 ? mixTotal : preset.questionCount,
+      useQuestionMix: mixTotal > 0,
+      mixEasy: preset.easyCount,
+      mixMedium: preset.mediumCount,
+      mixHard: preset.hardCount,
+      difficulty: "Mixed",
+      negativeMarking: preset.negativeMarking,
+      source: isPaidMember ? c.source : "all",
+      language: lang === "hi" ? "Hindi" : "English",
+    }));
+  };
+
+  const openMockTestConfig = (preset: MockTestTemplate) => {
     if (!requireLogin()) return;
-    if (!isPaidMember && source === "incorrect") {
+    applyMockPreset(preset);
+    setConfigOpen(true);
+  };
+
+  const openConfig = (examId = "", mode = "practice", source = "all", subjectId = "") => {
+    if (!requireLogin()) return;
+    if (!isPaidMember && source && source !== "all") {
+      const featureLabel =
+        source === "bookmarked"
+          ? (lang === "hi" ? "बुकमार्क प्रश्न और संग्रह" : "Bookmarked Questions Pool")
+          : source === "incorrect"
+          ? (lang === "hi" ? "मिस्टेक नोटबुक और गलत प्रश्न री-अटेम्प्ट" : "Re-attempt Wrong Questions Only")
+          : (lang === "hi" ? "कस्टम प्रश्न पूल फ़िल्टर" : "Custom Question Pool Filters");
       openUpgradeModal(
-        lang === "hi" ? "मिस्टेक नोटबुक और गलत प्रश्न री-अटेम्प्ट" : "Re-attempt Wrong Questions Only",
-        lang === "hi" ? "केवल गलत हुए प्रश्नों का एक-क्लिक पुनः अभ्यास प्रो सदस्यों के लिए है।" : "Instantly re-practice all your wrong questions in one focused drill with Pro Membership (from ₹29/month)."
+        featureLabel,
+        lang === "hi"
+          ? "बुकमार्क, अनअटेम्प्टेड, अटेम्प्टेड और गलत प्रश्न पूल केवल प्रो सदस्यों के लिए उपलब्ध हैं।"
+          : "Filtering tests by Unattempted, Attempted, Bookmarked, or Incorrect question pools is a Pro Membership feature (from ₹29/month)."
       );
       return;
     }
-    const targetExamId = examId || config.examId || mergedExams[0]?.id || "";
-    const targetExam = mergedExams.find((e) => e.id === targetExamId);
+    const isSubjectMode = mode === "subject";
+    const targetExamId = isSubjectMode && subjectId && !examId
+      ? ""
+      : examId || config.examId || mergedExams[0]?.id || "";
+    const targetExam = targetExamId ? mergedExams.find((e) => e.id === targetExamId) : undefined;
     if (!isPaidMember && mode === "mock" && targetExam && mockCategoriesUsed.includes(targetExam.category)) {
       openUpgradeModal(
         lang === "hi" ? `असीमित ${targetExam.category} मॉक टेस्ट` : `Unlimited ${targetExam.category} Full Mock Tests`,
@@ -838,18 +923,34 @@ export default function ExamlyApp({
       );
       return;
     }
-    const maxCount = !isPaidMember && mode !== "mock" ? Math.min(remainingTopicQuota, 10) : mode === "mock" ? 25 : 10;
+    const maxCount = !isPaidMember && mode !== "mock"
+      ? Math.min(remainingTopicQuota, isSubjectMode ? 25 : 10)
+      : mode === "mock" || isSubjectMode
+      ? 25
+      : 10;
+    const safeSource = isPaidMember ? source : "all";
     setConfig((c) => ({
       ...c,
+      mockTestId: "",
+      customTitle: "",
+      useQuestionMix: false,
+      mixEasy: 8,
+      mixMedium: 12,
+      mixHard: 5,
       examId: targetExamId,
-      subjectIds: [],
+      subjectIds: subjectId ? [subjectId] : [],
       topicIds: [],
       mode,
-      source,
-      count: source === "bookmarked" || source === "incorrect" ? Math.min(10, maxCount || 10) : mode === "mock" ? 25 : Math.max(5, maxCount),
-      duration: mode === "mock" ? 45 : mode === "speed" ? 10 : 20,
+      source: safeSource,
+      includeBookmarked: isPaidMember ? c.includeBookmarked : false,
+      count: safeSource === "bookmarked" || safeSource === "incorrect"
+        ? Math.min(10, maxCount || 10)
+        : mode === "mock" || isSubjectMode
+        ? Math.min(25, maxCount || 25)
+        : Math.max(5, maxCount),
+      duration: mode === "mock" ? (data?.systemSettings?.defaultTestDuration ?? 45) : isSubjectMode ? 20 : mode === "speed" ? 10 : 20,
       language: lang === "hi" ? "Hindi" : "English",
-      negativeMarking: mode === "mock",
+      negativeMarking: mode === "mock" || isSubjectMode ? (data?.systemSettings?.defaultNegativeMarking ?? true) : false,
     }));
     setConfigOpen(true);
   };
@@ -892,7 +993,7 @@ export default function ExamlyApp({
     if (!requireLogin()) return;
     await run(async () => {
       if (lang === "hi") void ensureHindiLoaded();
-      const j = await post({ action: "startWrongQuestions", questionIds });
+      const j = await post({ action: "startWrongQuestions", questionIds, previewPaid: isPaidMember });
       setTestBilingual(lang === "hi");
       launchAttemptSession(j.attempt, j.questions, false);
     });
@@ -1048,7 +1149,7 @@ export default function ExamlyApp({
     setBusy(true);
     try {
       const j = await post({ action: "submit", attemptId: activeAttempt.id, responses, negativeMarking: activeNegativeMarking });
-      if (activeAttempt.mode === "practice" || activeAttempt.mode === "speed") {
+      if (activeAttempt.mode === "practice" || activeAttempt.mode === "speed" || activeAttempt.mode === "subject") {
         const nextDelta = localTopicDelta + activeAttempt.questionIds.length;
         setLocalTopicDelta(nextDelta);
         writeStorage(`aimt-topic-delta-${new Date().toISOString().slice(0, 10)}`, String(nextDelta));
@@ -1145,6 +1246,14 @@ export default function ExamlyApp({
   const allExams = mergedExams.filter((e) => e.active && !inactiveCategoryNames.has(e.category.toLowerCase()));
   const matchedExamDetail = initialExamSlug ? allExams.find((e) => e.slug === initialExamSlug) : undefined;
   const selectedExamSubjects = useMemo(() => {
+    const ensureSelectedIncluded = (base: Array<{ id: string; examId: string | null; name: string }>) => {
+      const seen = new Set(base.map((s) => s.id));
+      const extras = mergedSubjects.filter((s) => config.subjectIds.includes(s.id) && !seen.has(s.id));
+      return [...base, ...extras];
+    };
+    if (!config.examId) {
+      return ensureSelectedIncluded(distinctSubjectCards.map((c) => ({ id: c.id, examId: null, name: c.name })));
+    }
     const mappedQuestionIds = new Set(
       (data?.examQuestions ?? []).filter((m) => m.examId === config.examId && !m.deleted).map((m) => m.questionId)
     );
@@ -1154,10 +1263,12 @@ export default function ExamlyApp({
         .map((q) => q.subjectId)
     );
     const directOrMapped = mergedSubjects.filter((s) => s.examId === config.examId || mappedSubIds.has(s.id));
-    return directOrMapped.length ? directOrMapped : mergedSubjects.filter((s) => !s.examId);
-  }, [mergedSubjects, config.examId, data?.examQuestions, data?.admin?.questions]);
+    const baseList = directOrMapped.length ? directOrMapped : distinctSubjectCards.map((c) => ({ id: c.id, examId: null, name: c.name }));
+    return ensureSelectedIncluded(baseList);
+  }, [mergedSubjects, config.examId, config.subjectIds, data?.examQuestions, data?.admin?.questions, distinctSubjectCards]);
   const selectedTopics = mergedTopics.filter((tp) =>
-    config.subjectIds.length ? config.subjectIds.includes(tp.subjectId) : selectedExamSubjects.some((s) => s.id === tp.subjectId)
+    config.topicIds.includes(tp.id) ||
+    (config.subjectIds.length ? config.subjectIds.includes(tp.subjectId) : selectedExamSubjects.some((s) => s.id === tp.subjectId))
   );
   const filteredExams = allExams.filter((e) => `${e.name} ${examDisplayName(e)} ${e.category}`.toLowerCase().includes(search.toLowerCase()));
   const completed = data?.attempts.filter((a) => a.status === "completed") ?? [];
@@ -1258,27 +1369,28 @@ export default function ExamlyApp({
         <header className="exam-header">
           <div className="exam-brand">
             <span className="brand-icon"><GraduationCap size={20} /></span>
-            <span>allindiamocktest<span className="brand-dot">.</span></span>
+            <span className="exam-brand-text">Allindiamocktest<span className="brand-dot">.</span>com</span>
             <span className="exam-header-divider" />
             <span className="exam-title">{activeAttempt.title}</span>
+            <span className="exam-mobile-qcount tabular-nums">Q {questionIndex + 1}/{hydratedTestQuestions.length}</span>
           </div>
           <div className="exam-header-right">
             <button
               type="button"
-              className="btn btn-sm btn-outline"
+              className="btn btn-sm btn-outline exam-desktop-control"
               onClick={() => setActiveNegativeMarking((n) => !n)}
               title="Toggle -0.25 negative marking"
             >
               <SlidersHorizontal size={13} />
               {activeNegativeMarking ? (lang === "hi" ? "निगेटिव: -0.25" : "Neg: -0.25") : (lang === "hi" ? "निगेटिव: बंद" : "Neg: Off")}
             </button>
-            <div className="lang-switch" role="group" aria-label="Language toggle">
+            <div className="lang-switch exam-desktop-control" role="group" aria-label="Language toggle">
               <button type="button" className={lang === "en" ? "active" : ""} onClick={() => switchLang("en")}>EN</button>
               <button type="button" className={lang === "hi" ? "active" : ""} onClick={() => switchLang("hi")}>हिंदी</button>
             </div>
             <button
               type="button"
-              className={`btn btn-sm ${testBilingual ? "btn-primary" : "btn-outline"}`}
+              className={`btn btn-sm exam-desktop-control ${testBilingual ? "btn-primary" : "btn-outline"}`}
               onClick={() => {
                 const next = !testBilingual;
                 setTestBilingual(next);
@@ -1288,10 +1400,19 @@ export default function ExamlyApp({
             >
               <Languages size={14} /> {lang === "hi" ? "द्विभाषी" : "EN+HI"}
             </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-outline mobile-palette-btn"
+              onClick={() => setMobilePaletteOpen(true)}
+              title="View Question Palette"
+            >
+              <LayoutGrid size={14} />
+              <span>{answeredCount}/{hydratedTestQuestions.length}</span>
+            </button>
             <span className="exam-progress-label tabular-nums">{t.questionOf} {questionIndex + 1} {t.of} {hydratedTestQuestions.length}</span>
             {activeAttempt.duration > 0 && (
               <div className={`exam-timer tabular-nums ${secondsLeft < 60 ? "urgent" : ""}`}>
-                <Clock3 size={17} />
+                <Clock3 size={16} />
                 {String(Math.floor(secondsLeft / 60)).padStart(2, "0")}:{String(secondsLeft % 60).padStart(2, "0")}
               </div>
             )}
@@ -1305,6 +1426,31 @@ export default function ExamlyApp({
             <button className="btn btn-primary btn-sm" onClick={() => setConfirmSubmit(true)}>{t.submitTest}</button>
           </div>
         </header>
+        <div className="exam-mobile-subbar">
+          <button
+            type="button"
+            className="btn btn-sm btn-outline"
+            onClick={() => setActiveNegativeMarking((n) => !n)}
+          >
+            <SlidersHorizontal size={13} />
+            {activeNegativeMarking ? (lang === "hi" ? "निगेटिव: -0.25" : "Neg: -0.25") : (lang === "hi" ? "निगेटिव: बंद" : "Neg: Off")}
+          </button>
+          <div className="lang-switch" role="group" aria-label="Language toggle">
+            <button type="button" className={lang === "en" ? "active" : ""} onClick={() => switchLang("en")}>EN</button>
+            <button type="button" className={lang === "hi" ? "active" : ""} onClick={() => switchLang("hi")}>हिंदी</button>
+          </div>
+          <button
+            type="button"
+            className={`btn btn-sm ${testBilingual ? "btn-primary" : "btn-outline"}`}
+            onClick={() => {
+              const next = !testBilingual;
+              setTestBilingual(next);
+              if (next) void ensureHindiLoaded();
+            }}
+          >
+            <Languages size={14} /> {lang === "hi" ? "द्विभाषी" : "EN+HI"}
+          </button>
+        </div>
 
         {examSections.length > 0 && (
           <div className="tcs-sections-bar">
@@ -1405,6 +1551,13 @@ export default function ExamlyApp({
               >
                 <RotateCcw size={15} />{t.clearResponse}
               </button>
+              <button
+                type="button"
+                className="text-action mobile-palette-action"
+                onClick={() => setMobilePaletteOpen(true)}
+              >
+                <LayoutGrid size={15} />{lang === "hi" ? "प्रश्न पैलेट" : "Question Palette"} ({answeredCount}/{hydratedTestQuestions.length})
+              </button>
             </div>
             <div className="exam-nav">
               <button className="btn btn-outline" disabled={questionIndex === 0} onClick={() => jumpToQuestion(questionIndex - 1)}>
@@ -1419,7 +1572,7 @@ export default function ExamlyApp({
               </button>
             </div>
           </main>
-          <aside className="palette-panel">
+          <aside className="palette-panel desktop-palette">
             <div className="palette-heading"><h3>{t.questionPalette}</h3><p>TCS iON Exam Palette</p></div>
             <div className="palette-stats tcs-stats tabular-nums">
               <div><strong>{answeredCount}</strong><span>{t.answered}</span></div>
@@ -1463,6 +1616,71 @@ export default function ExamlyApp({
             <div className="exam-tip"><Lightbulb size={18} /><p>{t.examTipText}</p></div>
           </aside>
         </div>
+
+        {mobilePaletteOpen && (
+          <div className="mobile-palette-overlay" onClick={() => setMobilePaletteOpen(false)}>
+            <div className="mobile-palette-sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="mobile-palette-sheet-header">
+                <div>
+                  <h3>{t.questionPalette}</h3>
+                  <p>{answeredCount}/{hydratedTestQuestions.length} {t.answered} · TCS iON Palette</p>
+                </div>
+                <button className="icon-button" onClick={() => setMobilePaletteOpen(false)} aria-label="Close palette">
+                  <X size={20} />
+                </button>
+              </div>
+              <div className="palette-stats tcs-stats tabular-nums">
+                <div><strong>{answeredCount}</strong><span>{t.answered}</span></div>
+                <div><strong>{notAnsweredCount}</strong><span>{t.notAnswered}</span></div>
+                <div><strong>{markedCount}</strong><span>{t.forReview}</span></div>
+                <div><strong>{notVisitedCount}</strong><span>{t.notVisited}</span></div>
+              </div>
+              <div className="palette-grid">
+                {hydratedTestQuestions.map((item, i) => {
+                  const resp = responses[item.id];
+                  const hasAns = (resp?.selected.length ?? 0) > 0;
+                  const isMarked = Boolean(resp?.review);
+                  const isVisited = Boolean(visitedIds[item.id]);
+                  const stateClass =
+                    hasAns && isMarked
+                      ? "answered-review"
+                      : isMarked
+                      ? "review"
+                      : hasAns
+                      ? "done"
+                      : isVisited
+                      ? "not-answered"
+                      : "";
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        jumpToQuestion(i);
+                        setMobilePaletteOpen(false);
+                      }}
+                      className={`palette-number ${questionIndex === i ? "current" : ""} ${stateClass}`}
+                    >
+                      {i + 1}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="palette-legend tcs-palette-legend">
+                <span><i className="legend-dot done" />{t.answered}</span>
+                <span><i className="legend-dot not-answered" />{t.notAnswered}</span>
+                <span><i className="legend-dot review" />{t.forReview}</span>
+                <span><i className="legend-dot" />{t.notVisited}</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary mobile-palette-sheet-close"
+                onClick={() => setMobilePaletteOpen(false)}
+              >
+                {lang === "hi" ? "प्रश्न पर लौटें" : "Back to Question"}
+              </button>
+            </div>
+          </div>
+        )}
         {confirmSubmit && (
           <div className="modal-backdrop">
             <div className="modal-card confirm-modal">
@@ -1492,7 +1710,7 @@ export default function ExamlyApp({
     <div className={`app-shell ${dark ? "dark" : ""}`}>
       <aside className={`sidebar ${mobileOpen ? "open" : ""}`}>
         <div className="sidebar-head">
-          <Link href="/" className="brand"><span className="brand-icon"><GraduationCap size={20} strokeWidth={2.5} /></span><span>allindiamocktest<span className="brand-dot">.</span></span></Link>
+          <Link href="/" className="brand"><span className="brand-icon"><GraduationCap size={20} strokeWidth={2.5} /></span><span>Allindiamocktest<span className="brand-dot">.</span>com</span></Link>
           <button className="mobile-close icon-button" onClick={() => setMobileOpen(false)}><X size={20} /></button>
         </div>
         <div className="sidebar-scroll">
@@ -1500,12 +1718,14 @@ export default function ExamlyApp({
           <nav className="side-nav">
             {nav.map(({ key, href, icon: Icon }) => {
               const isActive = page === key || (page === "Results" && key === "My Tests");
+              const isProLocked = !isPaidMember && (key === "Analytics" || key === "Bookmarks" || key === "Mistake Notebook");
               const content = (
                 <>
                   <Icon size={18} strokeWidth={1.9} />
                   <span>{t.nav[key]}</span>
-                  {key === "Bookmarks" && data.bookmarks.length > 0 && <span className="nav-count tabular-nums">{data.bookmarks.length}</span>}
-                  {key === "Mistake Notebook" && (data.mistakeQuestions?.length ?? 0) > 0 && <span className="nav-count tabular-nums">{data.mistakeQuestions!.length}</span>}
+                  {isProLocked && <Lock size={13} className="nav-lock" aria-label="Pro only" />}
+                  {key === "Bookmarks" && isPaidMember && data.bookmarks.length > 0 && <span className="nav-count tabular-nums">{data.bookmarks.length}</span>}
+                  {key === "Mistake Notebook" && isPaidMember && (data.mistakeQuestions?.length ?? 0) > 0 && <span className="nav-count tabular-nums">{data.mistakeQuestions!.length}</span>}
                   {key === "Exam Updates" && mergedPosts.length > 0 && <span className="nav-count tabular-nums">{mergedPosts.length}</span>}
                   {key === "Membership" && isAdFree && <span className="nav-count">PRO</span>}
                 </>
@@ -1523,6 +1743,18 @@ export default function ExamlyApp({
           </nav>
           <div className="nav-caption nav-caption-second">{t.account}</div>
           <nav className="side-nav">
+            <button
+              type="button"
+              className={`nav-item ${supportChatOpen ? "active" : ""}`}
+              onClick={() => {
+                setMobileOpen(false);
+                setSupportChatOpen(true);
+              }}
+            >
+              <MessageSquare size={18} />
+              <span>{lang === "hi" ? "सहायता चैट" : "Support Chat"}</span>
+              {supportUnread > 0 && <span className="nav-count tabular-nums">{supportUnread}</span>}
+            </button>
             <button type="button" className={`nav-item ${page === "Settings" ? "active" : ""}`} onClick={() => go("Settings")}><Settings size={18} /><span>{t.nav.Settings}</span></button>
             {data.user?.role === "admin" && <button type="button" className={`nav-item ${page === "Admin" ? "active" : ""}`} onClick={() => go("Admin")}><Shield size={18} /><span>{t.nav.Admin}</span></button>}
           </nav>
@@ -1534,6 +1766,12 @@ export default function ExamlyApp({
           </div>
         </div>
         <div className="sidebar-bottom">
+          {data.user?.role === "admin" && (
+            <div className="mobile-drawer-role" role="group" aria-label="Developer role view switch">
+              <button type="button" className={!isPaidMember ? "active free" : ""} onClick={() => setRoleState("FREE_USER")}>FREE_USER</button>
+              <button type="button" className={isPaidMember ? "active paid" : ""} onClick={() => setRoleState("PAID_MEMBER")}>PAID_MEMBER</button>
+            </div>
+          )}
           <button type="button" role="switch" aria-checked={dark} className="theme-toggle" onClick={toggleDark}>
             {dark ? <Sun size={18} /> : <Moon size={18} />}
             <span>{dark ? t.lightMode : t.darkMode}</span>
@@ -1554,15 +1792,17 @@ export default function ExamlyApp({
       <div className="main-column">
         <header className="topbar">
           <div className="topbar-left">
-            <button className="mobile-menu icon-button" onClick={() => setMobileOpen(true)}><Menu size={23} /></button>
-            <div className="breadcrumb">{t.breadcrumbWorkspace} <ChevronRight size={14} /> <strong>{currentNavLabel}</strong></div>
+            <button className="mobile-menu icon-button" onClick={() => setMobileOpen(true)} aria-label="Open menu"><Menu size={22} /></button>
+            <div className="breadcrumb"><span className="breadcrumb-prefix">{t.breadcrumbWorkspace}</span> <ChevronRight size={14} className="breadcrumb-prefix" /> <strong>{currentNavLabel}</strong></div>
           </div>
           <div className="topbar-right">
-            <div className="role-toggle" role="group" aria-label="Developer role view switch">
-              <span className="role-toggle-label">VIEW:</span>
-              <button type="button" className={!isPaidMember ? "active free" : ""} onClick={() => setRoleState("FREE_USER")}>FREE_USER</button>
-              <button type="button" className={isPaidMember ? "active paid" : ""} onClick={() => setRoleState("PAID_MEMBER")}>PAID_MEMBER</button>
-            </div>
+            {data.user?.role === "admin" && (
+              <div className="role-toggle topbar-role-toggle" role="group" aria-label="Developer role view switch">
+                <span className="role-toggle-label">VIEW:</span>
+                <button type="button" className={!isPaidMember ? "active free" : ""} onClick={() => setRoleState("FREE_USER")}>FREE_USER</button>
+                <button type="button" className={isPaidMember ? "active paid" : ""} onClick={() => setRoleState("PAID_MEMBER")}>PAID_MEMBER</button>
+              </div>
+            )}
             <div className="top-search">
               <Search size={18} />
               <input
@@ -1580,7 +1820,7 @@ export default function ExamlyApp({
               <button type="button" className={lang === "hi" ? "active" : ""} onClick={() => switchLang("hi")}>हिंदी</button>
             </div>
             {!isAdFree && (
-              <Link href="/membership" className="btn btn-outline btn-sm">
+              <Link href="/membership" className="btn btn-outline btn-sm topbar-pro-btn">
                 <Crown size={14} /> {t.removeAdsCta}
               </Link>
             )}
@@ -1748,6 +1988,55 @@ export default function ExamlyApp({
                 </section>
               </div>
 
+              {activeMockTests.length > 0 && (
+                <section className="section-block">
+                  <div className="section-title">
+                    <div>
+                      <h2>{lang === "hi" ? "विशेष मॉक टेस्ट सीरीज़" : "Curated Mock Tests"}</h2>
+                      <p>{lang === "hi" ? "एडमिन द्वारा निर्धारित डिफ़ॉल्ट समय, प्रश्न मिश्रण व विषयों के साथ — शुरू करने से पहले आप इसे बदल सकते हैं" : "Admin-configured time, Easy/Medium/Hard mix, negative marking & topics — customize any setting before starting"}</p>
+                    </div>
+                    <button type="button" className="link-button" onClick={() => go("Practice Zone")}>
+                      {lang === "hi" ? "सभी मॉक देखें" : "View All Mocks"} <ArrowRight size={17} />
+                    </button>
+                  </div>
+                  <div className="subject-test-grid">
+                    {activeMockTests.slice(0, 4).map((mt) => {
+                      const subNames = mt.subjectIds
+                        .map((sid) => mergedSubjects.find((s) => s.id === sid)?.name)
+                        .filter((n): n is string => Boolean(n));
+                      const topicNames = mt.topicIds
+                        .map((tid) => mergedTopics.find((tp) => tp.id === tid)?.name)
+                        .filter((n): n is string => Boolean(n));
+                      return (
+                        <div className="subject-test-card card" key={mt.id}>
+                          <div className="subject-test-top">
+                            <span className="subject-test-icon"><ClipboardList size={20} /></span>
+                            <div className="subject-test-info">
+                              <h4>{mt.title}</h4>
+                              <span className="subject-test-meta tabular-nums">
+                                {mt.defaultDuration === 0 ? "Untimed" : `${mt.defaultDuration} min`} · {mt.questionCount} Qs ({mt.easyCount}E/{mt.mediumCount}M/{mt.hardCount}H) · {mt.negativeMarking ? "-0.25 Neg" : "No Neg"}
+                              </span>
+                            </div>
+                          </div>
+                          <p className="subject-test-desc">
+                            {mt.description || (subNames.length ? `Subjects: ${subNames.slice(0, 3).join(", ")}${topicNames.length ? ` · Topics: ${topicNames.slice(0, 2).join(", ")}` : ""}` : "Balanced mock test ready to attempt or customize.")}
+                          </p>
+                          <div className="subject-test-actions">
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => openMockTestConfig(mt)}
+                            >
+                              <SlidersHorizontal size={14} /> {lang === "hi" ? "कस्टमाइज़ व शुरू करें" : "Customize & Start"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
               <section className="section-block">
                 <div className="section-title">
                   <div><h2>{t.explorePopular}</h2><p>{t.explorePopularSub}</p></div>
@@ -1860,7 +2149,17 @@ export default function ExamlyApp({
                     <p>{examDisplayDesc(matchedExamDetail)}</p>
                     <div className="exam-detail-subjects">
                       {mergedSubjects.filter((s) => s.examId === matchedExamDetail.id).map((s) => (
-                        <span key={s.id}><BookOpen size={13} /> {s.name}</span>
+                        <button
+                          key={s.id}
+                          type="button"
+                          className="subject-chip-button"
+                          onClick={() => openConfig(matchedExamDetail.id, "subject", "all", s.id)}
+                          title={`${s.name} Sectional Test`}
+                        >
+                          <BookOpen size={13} />
+                          <span>{s.name}</span>
+                          <span className="pill-cta">{t.takeSubjectTest}</span>
+                        </button>
                       ))}
                     </div>
                   </div>
@@ -1887,6 +2186,42 @@ export default function ExamlyApp({
                 <div className="explore-search"><Search size={19} /><input placeholder={t.exploreSearch} value={search} onChange={(e) => setSearch(e.target.value)} /></div>
                 <span className="tabular-nums"><Filter size={17} /> {filteredExams.length} {t.examinationsCount}</span>
               </div>
+              {activeMockTests.length > 0 && (
+                <section className="section-block">
+                  <div className="section-title">
+                    <div>
+                      <h2>{lang === "hi" ? "प्रकाशित मॉक टेस्ट" : "Published Mock Tests"}</h2>
+                      <p>{lang === "hi" ? "डिफ़ॉल्ट समय, प्रश्न मिश्रण व निगेटिव मार्किंग के साथ — आप किसी भी विकल्प को बदल सकते हैं" : "Pre-configured with default time, question mix, negative marking & subjects — editable before you begin"}</p>
+                    </div>
+                  </div>
+                  <div className="mock-series-grid">
+                    {activeMockTests.map((mt) => {
+                      const subCount = mt.subjectIds.length;
+                      const topicCount = mt.topicIds.length;
+                      return (
+                        <button
+                          key={mt.id}
+                          type="button"
+                          className="mock-series-card"
+                          onClick={() => openMockTestConfig(mt)}
+                        >
+                          <div>
+                            <strong>{mt.title}</strong>
+                            <small className="tabular-nums">
+                              {mt.defaultDuration === 0 ? "Untimed" : `${mt.defaultDuration} min`} · {mt.questionCount} Qs ({mt.easyCount}E/{mt.mediumCount}M/{mt.hardCount}H) · {mt.negativeMarking ? "-0.25 Neg" : "No Neg"}
+                              {subCount > 0 ? ` · ${subCount} Sub` : ""}
+                              {topicCount > 0 ? ` · ${topicCount} Topic${topicCount === 1 ? "" : "s"}` : ""}
+                            </small>
+                          </div>
+                          <span className="tag success">
+                            <SlidersHorizontal size={11} /> Customize &amp; Start
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
               {[...new Set(filteredExams.map((e) => e.category))].map((category) => {
                 const catUsed = mockCategoriesUsed.includes(category);
                 const catExam = filteredExams.find((e) => e.category === category);
@@ -1978,7 +2313,7 @@ export default function ExamlyApp({
               <div className="section-title"><div><h2>{t.chooseMode}</h2><p>{t.chooseModeSub}</p></div></div>
               <div className="mode-grid">
                 {modes.map((m) => {
-                  const locked = !isPaidMember && m.name === "Incorrect Questions";
+                  const locked = !isPaidMember && (m.name === "Incorrect Questions" || m.name === "Bookmarked");
                   return (
                     <button
                       className="mode-card"
@@ -1986,6 +2321,7 @@ export default function ExamlyApp({
                       onClick={() => {
                         if (m.name === "Daily Quiz") { void startDailyCAQuiz(); return; }
                         if (m.name === "Incorrect Questions") { void startWrongQuestionsDrill(); return; }
+                        if (m.name === "Subject-Wise Test") { openConfig("", "subject"); return; }
                         openConfig("", m.name === "Full Mock Test" ? "mock" : m.name === "Speed Test" ? "speed" : "practice", m.name === "Bookmarked" ? "bookmarked" : "all");
                       }}
                     >
@@ -1999,6 +2335,100 @@ export default function ExamlyApp({
                     </button>
                   );
                 })}
+              </div>
+
+              {activeMockTests.length > 0 && (
+                <>
+                  <div className="section-title" style={{ marginTop: "28px" }}>
+                    <div>
+                      <h2>{lang === "hi" ? "क्यूरेटेड मॉक टेस्ट (कस्टमाइज़ेबल)" : "Curated Mock Tests (Customizable)"}</h2>
+                      <p>{lang === "hi" ? "एडमिन द्वारा बनाए गए मॉक टेस्ट — आप समय, प्रश्न मिश्रण, निगेटिव मार्किंग व विषय बदल सकते हैं" : "Admin-created mock tests with default time, mix, negative marking & subjects — change anything before starting"}</p>
+                    </div>
+                  </div>
+                  <div className="subject-test-grid">
+                    {activeMockTests.map((mt) => {
+                      const subNames = mt.subjectIds
+                        .map((sid) => mergedSubjects.find((s) => s.id === sid)?.name)
+                        .filter((n): n is string => Boolean(n));
+                      const topicNames = mt.topicIds
+                        .map((tid) => mergedTopics.find((tp) => tp.id === tid)?.name)
+                        .filter((n): n is string => Boolean(n));
+                      return (
+                        <div className="subject-test-card card" key={mt.id}>
+                          <div className="subject-test-top">
+                            <span className="subject-test-icon"><ClipboardList size={20} /></span>
+                            <div className="subject-test-info">
+                              <h4>{mt.title}</h4>
+                              <span className="subject-test-meta tabular-nums">
+                                {mt.defaultDuration === 0 ? "Untimed" : `${mt.defaultDuration} min`} · {mt.questionCount} Qs ({mt.easyCount}E/{mt.mediumCount}M/{mt.hardCount}H) · {mt.negativeMarking ? "-0.25 Neg" : "No Neg"}
+                              </span>
+                            </div>
+                          </div>
+                          <p className="subject-test-desc">
+                            {mt.description || (
+                              <>
+                                {subNames.length ? `Subjects: ${subNames.join(", ")}` : "All Subjects"}
+                                {topicNames.length ? ` · Topics: ${topicNames.slice(0, 3).join(", ")}${topicNames.length > 3 ? ` +${topicNames.length - 3}` : ""}` : ""}
+                              </>
+                            )}
+                          </p>
+                          <div className="subject-test-actions">
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => openMockTestConfig(mt)}
+                            >
+                              <SlidersHorizontal size={14} /> {lang === "hi" ? "कस्टमाइज़ व शुरू करें" : "Customize & Start"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              <div className="section-title">
+                <div>
+                  <h2>{t.subjectWiseTests}</h2>
+                  <p>{t.subjectWiseDesc}</p>
+                </div>
+              </div>
+              <div className="subject-test-grid">
+                {distinctSubjectCards.map((sub) => (
+                  <div className="subject-test-card card" key={sub.id}>
+                    <div className="subject-test-top">
+                      <span className="subject-test-icon"><BookOpen size={20} /></span>
+                      <div className="subject-test-info">
+                        <h4>{sub.name}</h4>
+                        <span className="subject-test-meta">
+                          {sub.count > 0 ? `${sub.count} ${t.questionsUnit}` : t.allSubjects} · 25 Qs · 20 min · -0.25
+                        </span>
+                      </div>
+                    </div>
+                    <p className="subject-test-desc">
+                      {lang === "hi"
+                        ? `25 समयबद्ध प्रश्नों और -0.25 निगेटिव मार्किंग के साथ ${sub.name} का सेक्शनल टेस्ट दें।`
+                        : `Timed 25-MCQ sectional test with -0.25 negative marking for ${sub.name}.`}
+                    </p>
+                    <div className="subject-test-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => openConfig("", "subject", "all", sub.id)}
+                      >
+                        <Play size={14} /> {t.startSubjectTest}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => openConfig("", "subject", "all", sub.id)}
+                      >
+                        <SlidersHorizontal size={14} /> {t.customTest}
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </>
           )}
@@ -2041,9 +2471,13 @@ export default function ExamlyApp({
                   <div className="history-list">
                     {completed.map((a) => (
                       <div className="history-row" key={a.id}>
-                        <div className={`recent-icon ${a.mode === "mock" ? "purple" : "blue"}`}>{a.mode === "mock" ? <ClipboardList size={20} /> : <Target size={20} />}</div>
+                        <div className={`recent-icon ${a.mode === "mock" ? "purple" : a.mode === "subject" ? "teal" : "blue"}`}>
+                          {a.mode === "mock" ? <ClipboardList size={20} /> : a.mode === "subject" ? <BookOpen size={20} /> : <Target size={20} />}
+                        </div>
                         <div className="history-name"><strong>{a.title}</strong><span>{fmtDate(a.startedAt, lang)} · {a.questionIds.length} {t.questionsUnit} · {Math.round(a.timeSpent / 60)} {lang === "hi" ? "मि" : "min"}</span></div>
-                        <span className="tag neutral">{a.mode === "mock" ? t.mockTest : t.practice}</span>
+                        <span className={`tag ${a.mode === "mock" ? "purple" : a.mode === "subject" ? "success" : "neutral"}`}>
+                          {a.mode === "mock" ? t.mockTest : a.mode === "subject" ? (lang === "hi" ? "विषय टेस्ट" : "Subject Test") : t.practice}
+                        </span>
                         <div className="history-score tabular-nums"><strong>{Math.round(((a.score ?? 0) / Math.max(1, a.maxScore ?? 1)) * 100)}%</strong><span>{t.score}</span></div>
                         <button className="btn btn-outline btn-sm" onClick={() => openConfig(a.examId ?? "", a.mode)}>{t.retake} <ArrowRight size={15} /></button>
                       </div>
@@ -2084,27 +2518,48 @@ export default function ExamlyApp({
             <BookmarksView
               t={t}
               lang={lang}
+              isPaidMember={isPaidMember}
+              isAdFree={isAdFree}
               bookmarkQuestions={hydratedBookmarkQuestions}
               bookmarks={data.bookmarks}
               subjects={mergedSubjects}
               topics={mergedTopics}
               noteDraft={noteDraft}
               setNoteDraft={setNoteDraft}
+              openUpgradeModal={openUpgradeModal}
               openConfig={openConfig}
-              onRemoveBookmark={(questionId) =>
+              onRemoveBookmark={(questionId) => {
+                if (!isPaidMember) {
+                  openUpgradeModal(
+                    lang === "hi" ? "बुकमार्क और रिवीजन नोट्स (Pro)" : "Bookmarks & Revision Notes",
+                    lang === "hi"
+                      ? "महत्वपूर्ण प्रश्नों को बुकमार्क करने और सहेजने के लिए प्रो सदस्यता लें।"
+                      : "Save important questions and manage revision notes with Pro Membership."
+                  );
+                  return;
+                }
                 void run(async () => {
-                  await post({ action: "bookmark", questionId });
+                  await post({ action: "bookmark", questionId, previewPaid: isPaidMember });
                   await load();
                   setNotice(lang === "hi" ? "बुकमार्क हटाया गया" : "Bookmark removed");
-                })
-              }
-              onSaveNote={(questionId, note) =>
+                });
+              }}
+              onSaveNote={(questionId, note) => {
+                if (!isPaidMember) {
+                  openUpgradeModal(
+                    lang === "hi" ? "बुकमार्क और रिवीजन नोट्स (Pro)" : "Bookmarks & Revision Notes",
+                    lang === "hi"
+                      ? "प्रश्नों पर नोट्स सहेजने के लिए प्रो सदस्यता लें।"
+                      : "Attach personal revision notes to bookmarked questions with Pro Membership."
+                  );
+                  return;
+                }
                 void run(async () => {
-                  await post({ action: "bookmarkNote", questionId, note });
+                  await post({ action: "bookmarkNote", questionId, note, previewPaid: isPaidMember });
                   await load();
                   setNotice(lang === "hi" ? "नोट सहेजा गया" : "Note saved");
-                })
-              }
+                });
+              }}
               qPrimaryText={qPrimaryText}
               optPrimary={optPrimary}
             />
@@ -2342,9 +2797,30 @@ export default function ExamlyApp({
                         </div>
                       )}
                       <div className="review-card-footer">
-                        <button className="text-action" onClick={() => void run(async () => { await post({ action: "bookmark", questionId: q.id }); await load(); setNotice(lang === "hi" ? "बुकमार्क अपडेट किया गया" : "Bookmark updated"); })}>
-                          <Bookmark size={16} fill={data.bookmarks.some((b) => b.questionId === q.id) ? "currentColor" : "none"} />
-                          {data.bookmarks.some((b) => b.questionId === q.id) ? (lang === "hi" ? "सहेजा गया" : "Saved") : (lang === "hi" ? "प्रश्न बुकमार्क करें" : "Bookmark question")}
+                        <button
+                          className="text-action"
+                          onClick={() => {
+                            if (!isPaidMember) {
+                              openUpgradeModal(
+                                lang === "hi" ? "प्रश्न बुकमार्क करें (Pro)" : "Bookmark Questions & Notes",
+                                lang === "hi"
+                                  ? "महत्वपूर्ण प्रश्नों को बुकमार्क करने और व्यक्तिगत नोट्स लिखने के लिए प्रो सदस्यता लें।"
+                                  : "Save tricky questions, attach revision notes, and practice bookmarked pools exclusively with Pro Membership."
+                              );
+                              return;
+                            }
+                            void run(async () => {
+                              await post({ action: "bookmark", questionId: q.id, previewPaid: isPaidMember });
+                              await load();
+                              setNotice(lang === "hi" ? "बुकमार्क अपडेट किया गया" : "Bookmark updated");
+                            });
+                          }}
+                        >
+                          {!isPaidMember && <Lock size={13} />}
+                          <Bookmark size={16} fill={isPaidMember && data.bookmarks.some((b) => b.questionId === q.id) ? "currentColor" : "none"} />
+                          {isPaidMember && data.bookmarks.some((b) => b.questionId === q.id)
+                            ? (lang === "hi" ? "सहेजा गया" : "Saved")
+                            : (lang === "hi" ? "प्रश्न बुकमार्क करें" : "Bookmark question")}
                         </button>
                         <button
                           type="button"
@@ -2388,22 +2864,228 @@ export default function ExamlyApp({
 
           <footer className="footer">© {new Date().getFullYear()} {t.footerText} <span>{t.footerTagline}</span></footer>
         </main>
+        <nav className="mobile-bottom-bar" aria-label="Mobile Navigation">
+          <button
+            type="button"
+            className={`m-nav-item ${page === "Overview" ? "active" : ""}`}
+            onClick={() => go("Overview")}
+          >
+            <LayoutDashboard size={20} />
+            <span>{t.nav.Overview}</span>
+          </button>
+          <button
+            type="button"
+            className={`m-nav-item ${page === "Explore Exams" ? "active" : ""}`}
+            onClick={() => go("Explore Exams")}
+          >
+            <BookOpen size={20} />
+            <span>{t.nav["Explore Exams"]}</span>
+          </button>
+          <button
+            type="button"
+            className={`m-nav-item ${page === "Practice Zone" ? "active" : ""}`}
+            onClick={() => go("Practice Zone")}
+          >
+            <Target size={20} />
+            <span>{t.nav["Practice Zone"]}</span>
+          </button>
+          <button
+            type="button"
+            className={`m-nav-item ${page === "Exam Updates" ? "active" : ""}`}
+            onClick={() => go("Exam Updates")}
+          >
+            <Newspaper size={20} />
+            <span>{t.nav["Exam Updates"]}</span>
+          </button>
+          <button
+            type="button"
+            className={`m-nav-item ${page === "My Tests" ? "active" : ""}`}
+            onClick={() => go("My Tests")}
+          >
+            <ClipboardList size={20} />
+            <span>{t.nav["My Tests"]}</span>
+          </button>
+        </nav>
       </div>
 
       {configOpen && (
         <div className="modal-backdrop" onClick={() => setConfigOpen(false)}>
           <div className="modal-card config-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <div><span className="eyebrow">{t.buildPractice}</span><h2>{t.customizeTest}</h2><p>{t.customizeSub}</p></div>
+              <div>
+                <span className="eyebrow">{config.mockTestId ? (lang === "hi" ? "मॉक टेस्ट प्रीसेट" : "MOCK TEST PRESET") : t.buildPractice}</span>
+                <h2>{config.customTitle || t.customizeTest}</h2>
+                <p>{config.mockTestId ? (lang === "hi" ? "एडमिन डिफ़ॉल्ट पहले से लोड हैं — आप समय, प्रश्न मिश्रण, निगेटिव मार्किंग व विषय बदल सकते हैं।" : "Defaults loaded from admin preset — customize time, question mix, negative marking, subjects or topics below.") : t.customizeSub}</p>
+              </div>
               <button className="icon-button" onClick={() => setConfigOpen(false)}><X size={21} /></button>
             </div>
             <div className="config-body">
-              <div className="field-grid">
-                <label className="field"><span>{t.examination}</span><select value={config.examId} onChange={(e) => setConfig((c) => ({ ...c, examId: e.target.value, subjectIds: [], topicIds: [] }))}>{allExams.map((e) => <option value={e.id} key={e.id}>{examDisplayName(e)}</option>)}</select></label>
-                <label className="field"><span>{t.difficulty}</span><select value={config.difficulty} onChange={(e) => setConfig((c) => ({ ...c, difficulty: e.target.value }))}>{["Mixed", "Easy", "Medium", "Hard"].map((x) => <option key={x}>{x}</option>)}</select></label>
-              </div>
+              {activeMockTests.length > 0 && (
+                <div className="field">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
+                    <span>{lang === "hi" ? "मॉक टेस्ट प्रीसेट लोड करें (वैकल्पिक)" : "Load Curated Mock Test Preset (Optional)"}</span>
+                    {config.mockTestId && (
+                      <button
+                        type="button"
+                        className="text-action"
+                        onClick={() => {
+                          const found = activeMockTests.find((m) => m.id === config.mockTestId);
+                          if (found) applyMockPreset(found);
+                        }}
+                      >
+                        <RotateCcw size={12} /> {lang === "hi" ? "डिफ़ॉल्ट रीसेट करें" : "Reset to Preset Defaults"}
+                      </button>
+                    )}
+                  </div>
+                  <select
+                    value={config.mockTestId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      if (!id) {
+                        setConfig((c) => ({ ...c, mockTestId: "", customTitle: "", useQuestionMix: false }));
+                        return;
+                      }
+                      const found = activeMockTests.find((m) => m.id === id);
+                      if (found) applyMockPreset(found);
+                    }}
+                  >
+                    <option value="">{lang === "hi" ? "— कस्टम टेस्ट (कोई प्रीसेट नहीं) —" : "— Custom Setup (No Preset) —"}</option>
+                    {activeMockTests.map((mt) => (
+                      <option key={mt.id} value={mt.id}>
+                        {mt.title} ({mt.defaultDuration === 0 ? "Untimed" : `${mt.defaultDuration}m`} · {mt.questionCount} Qs · {mt.negativeMarking ? "-0.25 Neg" : "No Neg"})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div className="field">
-                <span>{t.subjects}</span>
+                <span>{lang === "hi" ? "टेस्ट प्रकार (Mode)" : "Test Mode"}</span>
+                <div className="config-mode-tabs">
+                  {[
+                    { id: "practice", label: lang === "hi" ? "टॉपिक अभ्यास" : "Topic Practice", defaultCount: 10, defaultDuration: 0, defaultNeg: false },
+                    { id: "subject", label: lang === "hi" ? "विषयवार टेस्ट" : "Subject Test (25 Qs)", defaultCount: 25, defaultDuration: 20, defaultNeg: true },
+                    { id: "mock", label: lang === "hi" ? "पूर्ण मॉक टेस्ट" : "Full Mock Test", defaultCount: 25, defaultDuration: 45, defaultNeg: true },
+                    { id: "speed", label: lang === "hi" ? "स्पीड ड्रिल" : "Speed Drill", defaultCount: 15, defaultDuration: 10, defaultNeg: true },
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      className={`config-mode-tab ${config.mode === m.id ? "active" : ""}`}
+                      onClick={() =>
+                        setConfig((c) => ({
+                          ...c,
+                          mode: m.id,
+                          count: c.mockTestId ? c.count : m.defaultCount,
+                          duration: c.mockTestId ? c.duration : m.defaultDuration,
+                          negativeMarking: c.mockTestId ? c.negativeMarking : m.defaultNeg,
+                        }))
+                      }
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="field-grid">
+                <label className="field">
+                  <span>{t.examination}</span>
+                  <select value={config.examId} onChange={(e) => setConfig((c) => ({ ...c, examId: e.target.value, subjectIds: [], topicIds: [] }))}>
+                    <option value="">{lang === "hi" ? "सभी परीक्षाएं (All Exams)" : "All Examinations"}</option>
+                    {allExams.map((e) => <option value={e.id} key={e.id}>{examDisplayName(e)}</option>)}
+                  </select>
+                </label>
+                <div className="field">
+                  <span>{lang === "hi" ? "प्रश्न मिश्रण मोड" : "Question Selection"}</span>
+                  <div className="config-mode-tabs" style={{ marginTop: 0 }}>
+                    <button
+                      type="button"
+                      className={`config-mode-tab ${!config.useQuestionMix ? "active" : ""}`}
+                      onClick={() => setConfig((c) => ({ ...c, useQuestionMix: false }))}
+                    >
+                      {lang === "hi" ? "एक स्तर (Single)" : "Single Difficulty"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`config-mode-tab ${config.useQuestionMix ? "active" : ""}`}
+                      onClick={() => setConfig((c) => ({ ...c, useQuestionMix: true }))}
+                    >
+                      {lang === "hi" ? "ईज़ी/मीडियम/हार्ड मिक्स" : "Custom Mix (E/M/H)"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {config.useQuestionMix ? (
+                <div className="field">
+                  <span>
+                    {lang === "hi" ? "प्रश्न मिश्रण (Easy / Medium / Hard) — कुल: " : "Question Mix (Easy / Medium / Hard) — Total: "}
+                    <strong className="tabular-nums">{config.mixEasy + config.mixMedium + config.mixHard} {t.questionsUnit}</strong>
+                  </span>
+                  <div className="field-grid triple">
+                    <label className="field" style={{ marginBottom: 0 }}>
+                      <span>Easy</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={config.mixEasy}
+                        onChange={(e) => {
+                          const mixEasy = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+                          setConfig((c) => ({ ...c, mixEasy, count: Math.max(1, mixEasy + c.mixMedium + c.mixHard) }));
+                        }}
+                      />
+                    </label>
+                    <label className="field" style={{ marginBottom: 0 }}>
+                      <span>Medium</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={config.mixMedium}
+                        onChange={(e) => {
+                          const mixMedium = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+                          setConfig((c) => ({ ...c, mixMedium, count: Math.max(1, c.mixEasy + mixMedium + c.mixHard) }));
+                        }}
+                      />
+                    </label>
+                    <label className="field" style={{ marginBottom: 0 }}>
+                      <span>Hard</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={config.mixHard}
+                        onChange={(e) => {
+                          const mixHard = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+                          setConfig((c) => ({ ...c, mixHard, count: Math.max(1, c.mixEasy + c.mixMedium + mixHard) }));
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
+              ) : (
+                <div className="field-grid">
+                  <label className="field">
+                    <span>{t.difficulty}</span>
+                    <select value={config.difficulty} onChange={(e) => setConfig((c) => ({ ...c, difficulty: e.target.value }))}>
+                      {["Mixed", "Easy", "Medium", "Hard"].map((x) => <option key={x}>{x}</option>)}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>{t.questionsLabel}</span>
+                    <select value={config.count} onChange={(e) => setConfig((c) => ({ ...c, count: Number(e.target.value) }))}>
+                      {Array.from(new Set([5, 10, 15, 20, 25, 30, 50, 100, config.count])).sort((a, b) => a - b).map((n) => {
+                        const blocked = !isPaidMember && config.mode !== "mock" && n > remainingTopicQuota;
+                        return <option value={n} key={n} disabled={blocked}>{n} {t.questionsUnit}{blocked ? " (Over daily limit)" : ""}</option>;
+                      })}
+                    </select>
+                  </label>
+                </div>
+              )}
+
+              <div className="field">
+                <span>{t.subjects} ({config.subjectIds.length === 0 ? (lang === "hi" ? "सभी" : "All") : config.subjectIds.length})</span>
                 <div className="chip-list">
                   {selectedExamSubjects.map((s) => (
                     <button key={s.id} className={`filter-chip ${config.subjectIds.includes(s.id) ? "chosen" : ""}`} onClick={() => setConfig((c) => ({ ...c, subjectIds: c.subjectIds.includes(s.id) ? c.subjectIds.filter((x) => x !== s.id) : [...c.subjectIds, s.id], topicIds: [] }))}>
@@ -2413,32 +3095,97 @@ export default function ExamlyApp({
                 </div>
               </div>
               <div className="field">
-                <span>{t.topics}</span>
+                <span>{t.topics} ({config.topicIds.length === 0 ? (lang === "hi" ? "सभी" : "All") : config.topicIds.length})</span>
                 <div className="chip-list topics-list">
-                  {selectedTopics.slice(0, 20).map((tp) => (
-                    <button key={tp.id} className={`filter-chip ${config.topicIds.includes(tp.id) ? "chosen" : ""}`} onClick={() => setConfig((c) => ({ ...c, topicIds: c.topicIds.includes(tp.id) ? c.topicIds.filter((x) => x !== tp.id) : [...c.topicIds, tp.id] }))}>{tp.name}</button>
+                  {selectedTopics.slice(0, 60).map((tp) => (
+                    <button key={tp.id} className={`filter-chip ${config.topicIds.includes(tp.id) ? "chosen" : ""}`} onClick={() => setConfig((c) => ({ ...c, topicIds: c.topicIds.includes(tp.id) ? c.topicIds.filter((x) => x !== tp.id) : [...c.topicIds, tp.id] }))}>
+                      {config.topicIds.includes(tp.id) && <Check size={12} />} {tp.name}
+                    </button>
                   ))}
                 </div>
               </div>
-              <div className="field-grid triple">
+              <div className="field-grid">
                 <label className="field">
-                  <span>{t.questionsLabel}</span>
-                  <select value={config.count} onChange={(e) => setConfig((c) => ({ ...c, count: Number(e.target.value) }))}>
-                    {[5, 10, 15, 20, 25, 50, 100].map((n) => {
-                      const blocked = !isPaidMember && config.mode !== "mock" && n > remainingTopicQuota;
-                      return <option value={n} key={n} disabled={blocked}>{n} {t.questionsUnit}{blocked ? " (Over daily limit)" : ""}</option>;
-                    })}
-                  </select>
+                  <span>{t.durationLabel} (min, 0 = Untimed)</span>
+                  <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                    <input
+                      type="number"
+                      min={0}
+                      max={180}
+                      style={{ width: "86px", flex: "none" }}
+                      value={config.duration}
+                      onChange={(e) => setConfig((c) => ({ ...c, duration: Math.min(180, Math.max(0, Number(e.target.value) || 0)) }))}
+                    />
+                    <select
+                      value={[0, 10, 15, 20, 30, 45, 60, 90, 120].includes(config.duration) ? config.duration : ""}
+                      onChange={(e) => {
+                        if (e.target.value !== "") setConfig((c) => ({ ...c, duration: Number(e.target.value) }));
+                      }}
+                    >
+                      <option value="">Custom ({config.duration}m)</option>
+                      {[0, 10, 15, 20, 30, 45, 60, 90, 120].map((n) => (
+                        <option value={n} key={n}>{n === 0 ? (lang === "hi" ? "बिना समय सीमा" : "Untimed") : `${n} min`}</option>
+                      ))}
+                    </select>
+                  </div>
                 </label>
-                <label className="field"><span>{t.durationLabel}</span><select value={config.duration} onChange={(e) => setConfig((c) => ({ ...c, duration: Number(e.target.value) }))}>{[0, 10, 15, 20, 30, 45, 60, 90].map((n) => <option value={n} key={n}>{n === 0 ? (lang === "hi" ? "बिना समय सीमा" : "Untimed") : `${n} min`}</option>)}</select></label>
                 <label className="field"><span>{t.languageLabel}</span><select value={config.language} onChange={(e) => setConfig((c) => ({ ...c, language: e.target.value }))}><option value="Bilingual">Bilingual (EN + हिंदी)</option><option value="English">English</option><option value="Hindi">हिंदी (Hindi)</option></select></label>
               </div>
               <div className="field-grid">
-                <label className="field"><span>{t.questionPool}</span><select value={config.source} onChange={(e) => setConfig((c) => ({ ...c, source: e.target.value }))}><option value="all">All questions</option><option value="unattempted">Unattempted only</option><option value="attempted">Previously attempted</option><option value="bookmarked">Bookmarked only</option>{isPaidMember && <option value="incorrect">Incorrect only</option>}</select></label>
+                <label className="field">
+                  <span className="field-head-inline">
+                    <span>{t.questionPool}</span>
+                    {!isPaidMember && <span className="tag warning"><Lock size={10} /> Pro</span>}
+                  </span>
+                  <select
+                    value={isPaidMember ? config.source : "all"}
+                    onChange={(e) => {
+                      const nextSource = e.target.value;
+                      if (!isPaidMember && nextSource !== "all") {
+                        openUpgradeModal(
+                          lang === "hi" ? "कस्टम प्रश्न पूल (Pro)" : "Custom Question Pool Selection",
+                          lang === "hi"
+                            ? "Unattempted, Attempted, Bookmarked और Incorrect प्रश्न पूल चुनने के लिए प्रो सदस्यता लें।"
+                            : "Choosing Unattempted, Previously Attempted, Bookmarked, or Incorrect question pools is reserved for Pro members."
+                        );
+                        return;
+                      }
+                      setConfig((c) => ({ ...c, source: nextSource }));
+                    }}
+                  >
+                    <option value="all">{lang === "hi" ? "सभी प्रश्न (All)" : "All questions"}</option>
+                    <option value="unattempted">{lang === "hi" ? "केवल नए (Unattempted)" : "Unattempted only"}{!isPaidMember ? " (Pro 🔒)" : ""}</option>
+                    <option value="attempted">{lang === "hi" ? "पहले हल किए गए (Attempted)" : "Previously attempted"}{!isPaidMember ? " (Pro 🔒)" : ""}</option>
+                    <option value="bookmarked">{lang === "hi" ? "केवल बुकमार्क (Bookmarked)" : "Bookmarked only"}{!isPaidMember ? " (Pro 🔒)" : ""}</option>
+                    <option value="incorrect">{lang === "hi" ? "केवल गलत (Incorrect)" : "Incorrect only"}{!isPaidMember ? " (Pro 🔒)" : ""}</option>
+                  </select>
+                </label>
                 <label className="field"><span>{t.questionOrder}</span><select value={config.order} onChange={(e) => setConfig((c) => ({ ...c, order: e.target.value }))}><option value="random">Random</option><option value="sequential">Sequential</option></select></label>
               </div>
               <div className="config-checks">
-                <label className="checkbox-row"><input type="checkbox" checked={config.includeBookmarked} onChange={(e) => setConfig((c) => ({ ...c, includeBookmarked: e.target.checked }))} /> {t.prioritizeBookmarked}</label>
+                <label
+                  className={`checkbox-row ${!isPaidMember ? "checkbox-locked" : ""}`}
+                  onClick={(e) => {
+                    if (!isPaidMember) {
+                      e.preventDefault();
+                      openUpgradeModal(
+                        lang === "hi" ? "बुकमार्क प्रश्नों को प्राथमिकता (Pro)" : "Prioritize Bookmarked Questions",
+                        lang === "hi"
+                          ? "बुकमार्क फ़िल्टर और प्राथमिकता केवल प्रो सदस्यों के लिए है।"
+                          : "Prioritizing bookmarked questions in custom tests is a Pro Membership feature."
+                      );
+                    }
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={isPaidMember ? config.includeBookmarked : false}
+                    disabled={!isPaidMember}
+                    onChange={(e) => isPaidMember && setConfig((c) => ({ ...c, includeBookmarked: e.target.checked }))}
+                  />
+                  {t.prioritizeBookmarked}
+                  {!isPaidMember && <span className="tag warning"><Lock size={10} /> Pro</span>}
+                </label>
                 <label className="checkbox-row"><input type="checkbox" checked={config.negativeMarking} onChange={(e) => setConfig((c) => ({ ...c, negativeMarking: e.target.checked }))} /> {t.negativeMarkingLabel}</label>
               </div>
             </div>
@@ -2449,15 +3196,38 @@ export default function ExamlyApp({
                 disabled={busy}
                 onClick={() =>
                   void run(async () => {
-                    if (!isPaidMember && config.mode !== "mock" && config.count > remainingTopicQuota) {
+                    const effectiveCount = config.useQuestionMix
+                      ? Math.max(1, config.mixEasy + config.mixMedium + config.mixHard)
+                      : config.count;
+                    if (config.useQuestionMix && config.mixEasy + config.mixMedium + config.mixHard < 1) {
+                      setError(lang === "hi" ? "कृपया प्रश्न मिश्रण में कम से कम 1 प्रश्न चुनें।" : "Please include at least 1 question in your mix.");
+                      return;
+                    }
+                    if (!isPaidMember && config.mode !== "mock" && effectiveCount > remainingTopicQuota) {
                       setConfigOpen(false);
                       openUpgradeModal("Unlimited Daily Practice Questions", `You have ${remainingTopicQuota} free questions left today. Upgrade to Pro for unlimited daily practice.`);
+                      return;
+                    }
+                    if (!isPaidMember && (config.source !== "all" || config.includeBookmarked)) {
+                      openUpgradeModal("Custom Question Pool Selection", "Selecting custom question pools (Unattempted, Attempted, Bookmarked, Incorrect) is for Pro members only.");
                       return;
                     }
                     if (config.language !== "English") {
                       void ensureHindiLoaded();
                     }
-                    const j = await post({ action: "start", ...config });
+                    const j = await post({
+                      action: "start",
+                      ...config,
+                      count: effectiveCount,
+                      questionMix: config.useQuestionMix
+                        ? { easy: config.mixEasy, medium: config.mixMedium, hard: config.mixHard }
+                        : undefined,
+                      mockTestId: config.mockTestId || undefined,
+                      customTitle: config.customTitle || undefined,
+                      source: isPaidMember ? config.source : "all",
+                      includeBookmarked: isPaidMember ? config.includeBookmarked : false,
+                      previewPaid: isPaidMember,
+                    });
                     if (config.language === "Hindi") switchLang("hi");
                     setTestBilingual(config.language === "Bilingual");
                     launchAttemptSession(j.attempt, j.questions, config.negativeMarking);
@@ -2652,16 +3422,40 @@ export default function ExamlyApp({
                   <button onClick={() => void run(async () => { await post({ action: "demoLogin" }); await load(); setAuthOpen(false); setNotice("Welcome to the student demo workspace!"); })}><UserRound size={17} /> Student demo</button>
                   <button onClick={() => void run(async () => { await post({ action: "demoLogin", admin: true }); await load(); setAuthOpen(false); setPage("Admin"); setNotice("Welcome to the admin dashboard!"); })}><Shield size={17} /> Admin demo</button>
                 </div>
-                <div className="demo-credentials">
-                  <strong>Quick sign in</strong>
-                  <button onClick={() => { setAuthForm((f) => ({ ...f, email: "demo@examly.com", password: "Demo@123" })); setError(""); }}><UserRound size={13} /> Student: demo@examly.com · Demo@123</button>
-                  <button onClick={() => { setAuthForm((f) => ({ ...f, email: "admin@examly.com", password: "Admin@123" })); setError(""); }}><Shield size={13} /> Admin: admin@examly.com · Admin@123</button>
-                </div>
               </>
             )}
           </div>
         </div>
       )}
+
+      {page !== "Admin" && (
+        <button
+          type="button"
+          className="support-fab"
+          aria-label={lang === "hi" ? "सपोर्ट चैट खोलें" : "Open Support Chat"}
+          onClick={() => setSupportChatOpen(true)}
+        >
+          <MessageSquare size={18} />
+          <span>{lang === "hi" ? "सपोर्ट" : "Support"}</span>
+          {supportUnread > 0 && <span className="support-fab-badge tabular-nums">{supportUnread}</span>}
+        </button>
+      )}
+
+      <SupportChatDrawer
+        open={supportChatOpen}
+        onClose={() => setSupportChatOpen(false)}
+        user={data.user}
+        lang={lang}
+        onOpenAuth={() => setAuthOpen(true)}
+        onTryDemo={() =>
+          void run(async () => {
+            await post({ action: "demoLogin" });
+            await load();
+            setNotice(lang === "hi" ? "डेमो छात्र खाते में लॉग इन हो गया!" : "Signed in as Demo Student!");
+          })
+        }
+        onUnreadChange={setSupportUnread}
+      />
 
       {notice && <div className="toast"><CheckCircle2 size={18} />{notice}<button onClick={() => setNotice("")}><X size={16} /></button></div>}
       {error && !authOpen && <div className="toast error-toast" onClick={() => setError("")}><AlertCircle size={18} />{error}<X size={16} /></div>}

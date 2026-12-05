@@ -71,6 +71,7 @@ export async function POST(request: NextRequest) {
         orderCode,
         amountInr: plan.amountInr,
         userId: user.id,
+        userEmail: user.email,
         planId: plan.id,
         returnUrl,
       });
@@ -102,6 +103,8 @@ export async function POST(request: NextRequest) {
         upiIntentUrl: session.upiIntentUrl,
         checkoutUrl: session.checkoutUrl,
         vpa: session.vpa,
+        payerEmail: user.email,
+        paymentNote: session.paymentNote,
         gatewayMode: session.gatewayMode,
         youpiConfigured: isYoupiExternalConfigured(),
       });
@@ -118,7 +121,12 @@ export async function POST(request: NextRequest) {
       if (!order) return err("Order not found.", 404);
       const settings = await getPaymentSettings();
       const qrDataUrl = settings.customQrDataUrl || (await generateUpiQrDataUrl(order.upiIntentUrl));
-      return NextResponse.json({ qrDataUrl, upiIntentUrl: order.upiIntentUrl, vpa: settings.upiVpa });
+      return NextResponse.json({
+        qrDataUrl,
+        upiIntentUrl: order.upiIntentUrl,
+        vpa: settings.upiVpa,
+        payerEmail: user.email,
+      });
     }
 
     if (action === "verify") {

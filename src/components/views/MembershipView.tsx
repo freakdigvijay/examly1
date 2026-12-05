@@ -104,70 +104,134 @@ export default function MembershipView({
         ))}
       </div>
 
-      {youpiCheckout && (
-        <section className="card youpi-panel" aria-label="YouPI-PG UPI Checkout">
-          <div className="youpi-qr-box">
-            {youpiCheckout.qrDataUrl && (
-              <img src={youpiCheckout.qrDataUrl} alt="YouPI-PG UPI QR Code" width={196} height={196} />
-            )}
-            <span>{t.scanQrHint}</span>
-            <strong className="tabular-nums">₹{youpiCheckout.order.amountInr} INR · 0% Fee</strong>
-          </div>
-          <div className="youpi-details">
-            <h3>{lang === "hi" ? "YouPI-PG शून्य-शुल्क UPI भुगतान" : "YouPI-PG Zero-Fee UPI Checkout"}</h3>
-            <p>
-              Order <strong className="tabular-nums">{youpiCheckout.order.orderCode}</strong> · {lang === "hi" ? "स्कैन करें या नीचे UPI ऐप बटन से भुगतान करें और 12-अंकों का UTR दर्ज करें।" : "Scan the QR or tap Pay with UPI App, then submit your 12-digit UTR to unlock Ad-Free access."}
-            </p>
-            <div className="youpi-vpa-row">
-              <span>{t.upiVpaLabel}:</span>
-              <code>{youpiCheckout.vpa}</code>
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                onClick={() => onCopyVpa(youpiCheckout.vpa)}
-              >
-                <Copy size={13} /> {t.copyUpiBtn}
-              </button>
+      {youpiCheckout && (() => {
+        const upiQuery = youpiCheckout.upiIntentUrl.includes("?")
+          ? youpiCheckout.upiIntentUrl.split("?")[1]
+          : "";
+        const payerEmail = youpiCheckout.payerEmail || user?.email || "";
+        const paymentNote =
+          youpiCheckout.paymentNote ||
+          `${youpiCheckout.order.orderCode}${payerEmail ? ` ${payerEmail}` : ""}`;
+        const appLinks = upiQuery
+          ? [
+              { id: "gpay", label: "Google Pay", href: `tez://upi/pay?${upiQuery}` },
+              { id: "phonepe", label: "PhonePe", href: `phonepe://pay?${upiQuery}` },
+              { id: "paytm", label: "Paytm", href: `paytmmp://pay?${upiQuery}` },
+              { id: "bhim", label: "BHIM UPI", href: `bhim://upi/pay?${upiQuery}` },
+            ]
+          : [];
+        return (
+          <section className="card youpi-panel" aria-label="YouPI-PG UPI Checkout">
+            <div className="youpi-qr-box">
+              {youpiCheckout.qrDataUrl && (
+                <img src={youpiCheckout.qrDataUrl} alt="YouPI-PG UPI QR Code" width={196} height={196} />
+              )}
+              <span>{t.scanQrHint}</span>
+              <strong className="tabular-nums">₹{youpiCheckout.order.amountInr} INR · 0% Fee</strong>
             </div>
-            <div className="youpi-actions-row">
-              <a href={youpiCheckout.upiIntentUrl} className="btn btn-primary btn-sm">
-                <Smartphone size={15} /> {t.openUpiApp}
-              </a>
-              {youpiCheckout.checkoutUrl && (
-                <a href={youpiCheckout.checkoutUrl} target="_blank" rel="noopener noreferrer" className="btn btn-outline btn-sm">
-                  <ExternalLink size={14} /> Open YouPI-PG Checkout
+            <div className="youpi-details">
+              <h3>{lang === "hi" ? "त्वरित UPI भुगतान" : "Instant UPI Checkout"}</h3>
+              <p>
+                Order <strong className="tabular-nums">{youpiCheckout.order.orderCode}</strong> ·{" "}
+                {lang === "hi"
+                  ? "QR स्कैन करें या नीचे UPI ऐप बटन से भुगतान करें।"
+                  : "Scan the QR or tap a UPI App button below to complete payment instantly via your Paytm merchant account."}
+              </p>
+              <div className="youpi-vpa-row">
+                <span>{t.upiVpaLabel}:</span>
+                <code>{youpiCheckout.vpa}</code>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => onCopyVpa(youpiCheckout.vpa)}
+                >
+                  <Copy size={13} /> {t.copyUpiBtn}
+                </button>
+              </div>
+              {payerEmail && (
+                <div className="youpi-vpa-row youpi-id-row">
+                  <span>{lang === "hi" ? "भुगतान पहचान / ईमेल (Remark):" : "Payment Identifier / Registered Email:"}</span>
+                  <code>{paymentNote}</code>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => onCopyVpa(paymentNote)}
+                    title="Copy payment note with your registered email"
+                  >
+                    <Copy size={13} /> {lang === "hi" ? "कॉपी करें" : "Copy Note"}
+                  </button>
+                </div>
+              )}
+              <div className="youpi-actions-row">
+                <a
+                  href={youpiCheckout.upiIntentUrl}
+                  target="_top"
+                  rel="noopener noreferrer"
+                  className="btn btn-primary btn-sm"
+                >
+                  <Smartphone size={15} /> {t.openUpiApp}
                 </a>
+                {youpiCheckout.checkoutUrl && (
+                  <a
+                    href={youpiCheckout.checkoutUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-outline btn-sm"
+                  >
+                    <ExternalLink size={14} /> Open YouPI-PG Checkout
+                  </a>
+                )}
+              </div>
+              {appLinks.length > 0 && (
+                <div className="youpi-app-links" aria-label="Direct UPI App Launchers">
+                  {appLinks.map((app) => (
+                    <a
+                      key={app.id}
+                      href={app.href}
+                      target="_top"
+                      rel="noopener noreferrer"
+                      className="btn btn-outline btn-sm youpi-app-btn"
+                    >
+                      <Smartphone size={13} /> {app.label}
+                    </a>
+                  ))}
+                </div>
+              )}
+              <p className="youpi-mobile-hint">
+                {lang === "hi"
+                  ? `मोबाइल पर सीधे UPI ऐप खुलने पर रिमार्क में आपका ईमेल (${payerEmail || "registered email"}) स्वतः दिखेगा। डेस्कटॉप पर QR स्कैन करें।`
+                  : `Tapping a UPI app on mobile pre-fills your registered email (${payerEmail || "account email"}) in the payment note. On desktop, scan the QR with your phone.`}
+              </p>
+              <form
+                className="utr-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void verifyYoupiOrder(false);
+                }}
+              >
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]{12}"
+                  maxLength={12}
+                  placeholder={t.enterUtrPlaceholder}
+                  value={utrInput}
+                  onChange={(e) => setUtrInput(e.target.value.replace(/\D/g, ""))}
+                  required={youpiCheckout.gatewayMode === "standalone"}
+                />
+                <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                  <CheckCircle2 size={14} /> {t.verifyPaymentBtn}
+                </button>
+              </form>
+              {youpiCheckout.gatewayMode === "standalone" && (
+                <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={() => void verifyYoupiOrder(true)}>
+                  <Sparkles size={14} /> {t.demoVerifyBtn}
+                </button>
               )}
             </div>
-            <form
-              className="utr-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void verifyYoupiOrder(false);
-              }}
-            >
-              <input
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]{12}"
-                maxLength={12}
-                placeholder={t.enterUtrPlaceholder}
-                value={utrInput}
-                onChange={(e) => setUtrInput(e.target.value.replace(/\D/g, ""))}
-                required={youpiCheckout.gatewayMode === "standalone"}
-              />
-              <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
-                <CheckCircle2 size={14} /> {t.verifyPaymentBtn}
-              </button>
-            </form>
-            {youpiCheckout.gatewayMode === "standalone" && (
-              <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={() => void verifyYoupiOrder(true)}>
-                <Sparkles size={14} /> {t.demoVerifyBtn}
-              </button>
-            )}
-          </div>
-        </section>
-      )}
+          </section>
+        );
+      })()}
 
       {user && paymentOrders.length > 0 && (
         <section className="card orders-card">

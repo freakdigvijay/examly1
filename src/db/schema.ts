@@ -1,4 +1,5 @@
 import { pgTable, uuid, text, integer, boolean, timestamp, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
+import { randomUUID } from "crypto";
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -33,27 +34,27 @@ export const exams = pgTable("exams", {
   active: boolean("active").notNull().default(true), deleted: boolean("deleted").notNull().default(false), createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 export const subjects = pgTable("subjects", {
-  id: uuid("id").primaryKey().defaultRandom(), examId: uuid("exam_id"),
+  id: text("id").primaryKey().$defaultFn(() => randomUUID()), examId: text("exam_id"),
   name: text("name").notNull(), deleted: boolean("deleted").notNull().default(false),
 });
 export const topics = pgTable("topics", {
-  id: uuid("id").primaryKey().defaultRandom(), subjectId: uuid("subject_id").notNull(),
+  id: text("id").primaryKey().$defaultFn(() => randomUUID()), subjectId: text("subject_id").notNull(),
   name: text("name").notNull(),
   subtopics: jsonb("subtopics").$type<string[]>().notNull().default([]),
   deleted: boolean("deleted").notNull().default(false),
 });
 export const questions = pgTable("questions", {
-  id: uuid("id").primaryKey().defaultRandom(), examId: uuid("exam_id"),
+  id: uuid("id").primaryKey().defaultRandom(), examId: text("exam_id"),
   questionCode: text("question_code"),
-  subjectId: uuid("subject_id").notNull(),
-  topicId: uuid("topic_id"),
+  subjectId: text("subject_id").notNull(),
+  topicId: text("topic_id"),
   subtopic: text("subtopic"),
   text: text("text").notNull(), textHi: text("text_hi"), image: text("image"), type: text("type").notNull().default("single"),
   options: jsonb("options").$type<string[]>().notNull(), optionsHi: jsonb("options_hi").$type<string[]>(),
   correctAnswers: jsonb("correct_answers").$type<number[]>().notNull(),
   explanation: text("explanation").notNull(), explanationHi: text("explanation_hi"), solutionImage: text("solution_image"), difficulty: text("difficulty").notNull().default("Medium"),
   marks: integer("marks").notNull().default(1), negativeMarks: integer("negative_marks").notNull().default(0),
-  language: text("language").notNull().default("English"), source: text("source"), year: integer("year"),
+  language: text("language").notNull().default("English"), source: text("source"), importSheet: text("import_sheet"), year: integer("year"),
   tags: jsonb("tags").$type<string[]>().notNull().default([]), active: boolean("active").notNull().default(true), deleted: boolean("deleted").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(), updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
@@ -157,6 +158,34 @@ export const paymentSettings = pgTable("payment_settings", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
+export const systemSettings = pgTable("system_settings", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  key: text("key").notNull().unique().default("default"),
+  defaultTestDuration: integer("default_test_duration").notNull().default(30),
+  defaultQuestionCount: integer("default_question_count").notNull().default(25),
+  defaultNegativeMarking: boolean("default_negative_marking").notNull().default(true),
+  defaultDifficulty: text("default_difficulty").notNull().default("Medium"),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const mockTests = pgTable("mock_tests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  title: text("title").notNull(),
+  description: text("description"),
+  examId: text("exam_id"),
+  subjectIds: jsonb("subject_ids").$type<string[]>().notNull().default([]),
+  topicIds: jsonb("topic_ids").$type<string[]>().notNull().default([]),
+  defaultDuration: integer("default_duration").notNull().default(30),
+  questionCount: integer("question_count").notNull().default(25),
+  easyCount: integer("easy_count").notNull().default(8),
+  mediumCount: integer("medium_count").notNull().default(12),
+  hardCount: integer("hard_count").notNull().default(5),
+  negativeMarking: boolean("negative_marking").notNull().default(true),
+  active: boolean("active").notNull().default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
 export const aiUsageLogs = pgTable("ai_usage_logs", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -165,3 +194,21 @@ export const aiUsageLogs = pgTable("ai_usage_logs", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (table) => [uniqueIndex("ai_usage_user_date_idx").on(table.userId, table.usageDate)]);
 
+export const supportThreads = pgTable("support_threads", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
+  status: text("status").notNull().default("open"),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const supportMessages = pgTable("support_messages", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  senderRole: text("sender_role").notNull().default("student"),
+  senderId: uuid("sender_id").notNull(),
+  senderName: text("sender_name").notNull(),
+  message: text("message").notNull(),
+  readByAdmin: boolean("read_by_admin").notNull().default(false),
+  readByStudent: boolean("read_by_student").notNull().default(false),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});

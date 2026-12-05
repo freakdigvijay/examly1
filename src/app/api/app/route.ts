@@ -1,16 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { users, examCategories, exams, subjects, topics, questions, examQuestions, attempts, bookmarks, examPosts, newsletterSubscribers } from "@/db/schema";
-import { eq, and } from "drizzle-orm";
+import { users, examCategories, exams, subjects, topics, questions, examQuestions, attempts, bookmarks, examPosts, newsletterSubscribers, mockTests } from "@/db/schema";
+import { eq, and, inArray } from "drizzle-orm";
 import { ensureSeed, slugify } from "@/lib/seed";
 import { getUser, createSession, clearSession, hashPassword, verifyPassword, createPasswordReset, resetPassword } from "@/lib/auth";
 import { getWorkspaceData, safeUser, safeQuestion, type QuestionLike } from "@/lib/workspace";
-import { savePaymentSettings, validateCustomQrInput, validateUpiVpa } from "@/lib/youpi";
+import { savePaymentSettings, validateCustomQrInput, validateUpiVpa, isUserAdFree, getSystemSettings, saveSystemSettings } from "@/lib/youpi";
 import { getStaticAllQuestions, getStaticCatalog, getStaticDailyCa } from "@/lib/static-data";
 import { DEFAULT_EXAM_CATEGORIES } from "@/components/types";
 
 export const dynamic = "force-dynamic";
 const error = (message: string, status = 400) => NextResponse.json({ error: message }, { status });
+
+function canUsePaidFeatures(
+  user: typeof users.$inferSelect,
+  previewPaid: unknown
+): boolean {
+  if (isUserAdFree(user) || user.role === "admin") return true;
+  if (user.email === "demo@examly.com" && previewPaid === true) return true;
+  return false;
+}
 
 const ALLOWED_POST_CATEGORIES = ["latest_jobs", "admit_card", "result", "answer_key", "syllabus"] as const;
 
@@ -231,6 +240,7 @@ export async function POST(request: NextRequest) {
 
     const user = await getUser();
     if (!user) return error("Please sign in to continue.", 401);
+    const isPaid = canUsePaidFeatures(user, body.previewPaid);
 
     if (action === "profile") {
       const name = String(body.name ?? "").trim();
@@ -258,6 +268,9 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "bookmark") {
+      if (!isPaid) {
+        return error("Bookmarks are available for Pro members only. Upgrade to Pro to save questions.", 403);
+      }
       const questionId = String(body.questionId ?? "");
       const existing = (await db.select().from(bookmarks).where(and(eq(bookmarks.userId, user.id), eq(bookmarks.questionId, questionId))).limit(1))[0];
       if (existing) { await db.delete(bookmarks).where(eq(bookmarks.id, existing.id)); return NextResponse.json({ saved: false }); }
@@ -266,6 +279,9 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "bookmarkNote") {
+      if (!isPaid) {
+        return error("Bookmark notes are available for Pro members only.", 403);
+      }
       await db.update(bookmarks).set({ note: String(body.note ?? "").slice(0, 2000), collection: String(body.collection ?? "Saved questions").slice(0, 100) }).where(and(eq(bookmarks.userId, user.id), eq(bookmarks.questionId, String(body.questionId))));
       return NextResponse.json({ ok: true });
     }
@@ -287,8 +303,10 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "startWeeklyMock") {
+      const sysSettings = await getSystemSettings();
       const all = await getCombinedQuestions();
-      const picked = [...all].sort(() => Math.random() - 0.5).slice(0, 25);
+      const reqCount = Number(body.count) || sysSettings.defaultQuestionCount || 25;
+      const picked = [...all].sort(() => Math.random() - 0.5).slice(0, reqCount);
       if (!picked.length) return error("Weekly mock questions are unavailable.");
       const [attempt] = await db.insert(attempts).values({
         userId: user.id,
@@ -296,14 +314,17 @@ export async function POST(request: NextRequest) {
         title: "All-India Live Weekly Mock",
         mode: "weekly_mock",
         questionIds: picked.map(q => q.id),
-        duration: 30,
-        negativeMarking: body.negativeMarking !== false,
+        duration: Number(body.duration) || sysSettings.defaultTestDuration || 30,
+        negativeMarking: body.negativeMarking !== undefined ? body.negativeMarking : sysSettings.defaultNegativeMarking,
         maxScore: picked.reduce((n, q) => n + q.marks, 0),
       }).returning();
       return NextResponse.json({ attempt, questions: picked.map(safeQuestion) });
     }
 
     if (action === "startWrongQuestions") {
+      if (!isPaid) {
+        return error("Wrong Questions Re-attempt is available for Pro members only.", 403);
+      }
       const all = await getCombinedQuestions();
       const requestedIds = Array.isArray(body.questionIds) ? body.questionIds.map(String) : [];
       let picked = requestedIds.length ? all.filter(q => requestedIds.includes(q.id)) : [];
@@ -331,46 +352,188 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "start") {
-      const [all, staticCatalog, dbExams, dbMappings, previous, saved] = await Promise.all([
+      const sysSettings = await getSystemSettings();
+      const requestedSource = String(body.source ?? "all");
+      if (!isPaid && ((requestedSource && requestedSource !== "all") || body.includeBookmarked === true)) {
+        return error("Selecting custom question pools (Unattempted, Attempted, Bookmarked, Incorrect) is available for Pro members only.", 403);
+      }
+      const [all, staticCatalog, dbExams, dbMappings, previous, saved, dbCustomSubjects, dbCustomTopics] = await Promise.all([
         getCombinedQuestions(),
         getStaticCatalog(),
         db.select().from(exams),
         db.select().from(examQuestions),
         db.select().from(attempts).where(eq(attempts.userId, user.id)),
         db.select().from(bookmarks).where(eq(bookmarks.userId, user.id)),
+        db.select().from(subjects),
+        db.select().from(topics),
       ]);
+      const subjectOverlay = new Map<string, { id: string; examId: string | null; name: string; deleted?: boolean }>(
+        staticCatalog.subjects.map((s) => [s.id, { ...s, deleted: false }])
+      );
+      for (const s of dbCustomSubjects) subjectOverlay.set(s.id, s);
+      const allSubjects = Array.from(subjectOverlay.values()).filter((s) => !s.deleted);
+
+      const topicOverlay = new Map<string, { id: string; subjectId: string; name: string; deleted?: boolean }>(
+        staticCatalog.topics.map((tp) => [tp.id, { ...tp, deleted: false }])
+      );
+      for (const tp of dbCustomTopics) topicOverlay.set(tp.id, tp);
+      const allTopics = Array.from(topicOverlay.values()).filter((tp) => !tp.deleted);
+
       const attemptedIds = new Set(previous.flatMap(a => a.questionIds));
       const wrongIds = new Set(previous.flatMap(a => Object.entries(a.responses).filter(([id, r]) => { const q = all.find(item => item.id === id); return q && r.selected.length && JSON.stringify([...r.selected].sort()) !== JSON.stringify([...q.correctAnswers].sort()); }).map(([id]) => id)));
-      const subjectIds = Array.isArray(body.subjectIds) ? body.subjectIds : [];
-      const topicIds = Array.isArray(body.topicIds) ? body.topicIds : [];
+      const rawSubjectIds: unknown[] = Array.isArray(body.subjectIds) ? body.subjectIds : body.subjectId ? [body.subjectId] : [];
+      const subjectIds: string[] = rawSubjectIds.map((x) => String(x ?? "").trim()).filter(Boolean);
+      const selectedSubjectNames = new Set(
+        subjectIds
+          .map((id: string) => subjectOverlay.get(id)?.name.trim().toLowerCase())
+          .filter((name: string | undefined): name is string => Boolean(name))
+      );
+      const expandedSubjectIds = selectedSubjectNames.size
+        ? Array.from(
+            new Set([
+              ...subjectIds,
+              ...allSubjects
+                .filter((s) => selectedSubjectNames.has(s.name.trim().toLowerCase()))
+                .map((s) => s.id),
+            ])
+          )
+        : subjectIds;
+
+      const rawTopicIds: unknown[] = Array.isArray(body.topicIds) ? body.topicIds : body.topicId ? [body.topicId] : [];
+      const topicIds: string[] = rawTopicIds.map((x) => String(x ?? "").trim()).filter(Boolean);
+      const selectedTopicNames = new Set(
+        topicIds
+          .map((id: string) => topicOverlay.get(id)?.name.trim().toLowerCase())
+          .filter((name: string | undefined): name is string => Boolean(name))
+      );
+      const expandedTopicIds = selectedTopicNames.size
+        ? Array.from(
+            new Set([
+              ...topicIds,
+              ...allTopics
+                .filter((tp) => selectedTopicNames.has(tp.name.trim().toLowerCase()))
+                .map((tp) => tp.id),
+            ])
+          )
+        : topicIds;
+
+      const rawMix = body.questionMix && typeof body.questionMix === "object"
+        ? (body.questionMix as { easy?: unknown; medium?: unknown; hard?: unknown })
+        : null;
+      const mixEasy = rawMix ? Math.min(100, Math.max(0, Math.round(Number(rawMix.easy) || 0))) : 0;
+      const mixMedium = rawMix ? Math.min(100, Math.max(0, Math.round(Number(rawMix.medium) || 0))) : 0;
+      const mixHard = rawMix ? Math.min(100, Math.max(0, Math.round(Number(rawMix.hard) || 0))) : 0;
+      const mixTotal = mixEasy + mixMedium + mixHard;
+      const hasQuestionMix = mixTotal > 0;
+
+      const isSubjectMode = body.mode === "subject";
       const examPool = body.examId ? resolveQuestionsForExam(String(body.examId), all, dbMappings) : all;
+      const matchesBaseFilters = (q: QuestionLike, ignoreDifficulty = false) =>
+        (!topicIds.length || (q.topicId !== null && (topicIds.includes(q.topicId) || expandedTopicIds.includes(q.topicId)))) &&
+        (ignoreDifficulty || !body.difficulty || body.difficulty === "Mixed" || q.difficulty === body.difficulty) &&
+        (!body.language || body.language === "All" || body.language === "Bilingual" || q.language === "Bilingual" || q.language === body.language);
+      const matchesPoolFilter = (q: QuestionLike) => {
+        if (requestedSource === "bookmarked") return saved.some(b => b.questionId === q.id);
+        if (requestedSource === "incorrect") return wrongIds.has(q.id);
+        if (requestedSource === "unattempted") return !attemptedIds.has(q.id);
+        if (requestedSource === "attempted") return attemptedIds.has(q.id);
+        return true;
+      };
+
       let available = examPool.filter(q =>
         (!subjectIds.length || subjectIds.includes(q.subjectId)) &&
-        (!topicIds.length || topicIds.includes(q.topicId)) &&
-        (!body.difficulty || body.difficulty === "Mixed" || q.difficulty === body.difficulty) &&
-        (!body.language || body.language === "All" || body.language === "Bilingual" || q.language === "Bilingual" || q.language === body.language)
+        matchesBaseFilters(q, hasQuestionMix) &&
+        matchesPoolFilter(q)
       );
-      if (body.source === "bookmarked") available = available.filter(q => saved.some(b => b.questionId === q.id));
-      if (body.source === "incorrect") available = available.filter(q => wrongIds.has(q.id));
-      if (body.source === "unattempted") available = available.filter(q => !attemptedIds.has(q.id));
-      if (body.source === "attempted") available = available.filter(q => attemptedIds.has(q.id));
-      const requestedCount = Math.min(100, Math.max(1, Number(body.count) || 10));
-      if (body.mode === "mock" && available.length < requestedCount && available.length > 0) {
+      if (available.length === 0 && expandedSubjectIds.length > subjectIds.length) {
+        available = examPool.filter(q =>
+          expandedSubjectIds.includes(q.subjectId) &&
+          matchesBaseFilters(q, hasQuestionMix) &&
+          matchesPoolFilter(q)
+        );
+      }
+      const requestedCount = hasQuestionMix
+        ? Math.min(100, Math.max(1, mixTotal))
+        : Math.min(100, Math.max(1, Number(body.count) || sysSettings.defaultQuestionCount || (isSubjectMode ? 25 : 10)));
+      if ((isSubjectMode || hasQuestionMix || (available.length === 0 && expandedSubjectIds.length > 0)) && available.length < requestedCount && expandedSubjectIds.length > 0) {
         const usedIds = new Set(available.map(q => q.id));
-        const extra = all.filter(q => !usedIds.has(q.id)).sort(() => Math.random() - 0.5);
+        const extraSameSubject = all
+          .filter(q => !usedIds.has(q.id) && expandedSubjectIds.includes(q.subjectId) && matchesBaseFilters(q, hasQuestionMix) && matchesPoolFilter(q))
+          .sort(() => Math.random() - 0.5);
+        available = [...available, ...extraSameSubject];
+      }
+      if ((isSubjectMode || hasQuestionMix) && available.length < requestedCount && expandedSubjectIds.length > 0) {
+        const usedIds = new Set(available.map(q => q.id));
+        const extraRelaxedSubject = all
+          .filter(q => !usedIds.has(q.id) && expandedSubjectIds.includes(q.subjectId) && matchesPoolFilter(q))
+          .sort(() => Math.random() - 0.5);
+        available = [...available, ...extraRelaxedSubject];
+      }
+      if (body.mode === "mock" && available.length < requestedCount && available.length > 0 && !subjectIds.length && !topicIds.length) {
+        const usedIds = new Set(available.map(q => q.id));
+        const extra = all.filter(q => !usedIds.has(q.id) && matchesPoolFilter(q)).sort(() => Math.random() - 0.5);
         available = [...available, ...extra];
       }
       if (body.includeBookmarked) available = [...available.filter(q => saved.some(b => b.questionId === q.id)), ...available.filter(q => !saved.some(b => b.questionId === q.id))];
       else if (body.order !== "sequential") available = available.sort(() => Math.random() - 0.5);
-      const picked = available.slice(0, requestedCount);
+
+      let picked: QuestionLike[] = [];
+      if (hasQuestionMix) {
+        const pickedIds = new Set<string>();
+        const pickTier = (diff: string, want: number) => {
+          let taken = 0;
+          for (const q of available) {
+            if (taken >= want) break;
+            if (q.difficulty === diff && !pickedIds.has(q.id)) {
+              picked.push(q);
+              pickedIds.add(q.id);
+              taken++;
+            }
+          }
+        };
+        pickTier("Easy", mixEasy);
+        pickTier("Medium", mixMedium);
+        pickTier("Hard", mixHard);
+        if (picked.length < requestedCount) {
+          for (const q of available) {
+            if (picked.length >= requestedCount) break;
+            if (!pickedIds.has(q.id)) {
+              picked.push(q);
+              pickedIds.add(q.id);
+            }
+          }
+        }
+      } else {
+        picked = available.slice(0, requestedCount);
+      }
+
       if (!picked.length) return error("No questions match these filters. Try broadening your selection.");
       const examOverlay = new Map(staticCatalog.exams.map((e) => [e.id, { ...e, deleted: false }]));
       for (const e of dbExams) examOverlay.set(e.id, { ...e, slug: e.slug || slugify(e.name), createdAt: e.createdAt ? new Date(e.createdAt).toISOString() : new Date().toISOString() });
       const allExams = Array.from(examOverlay.values()).filter((e) => !e.deleted);
-      const exam = allExams.find((e) => e.id === String(body.examId ?? picked[0].examId));
-      const duration = Math.min(180, Math.max(0, Number(body.duration) || 0));
-      const negativeMarking = body.negativeMarking !== false;
-      const [attempt] = await db.insert(attempts).values({ userId: user.id, examId: exam?.id, title: String(body.customTitle || `${exam?.name ?? "Custom"} ${body.mode === "mock" ? "Full Mock Test" : "Practice"}`), mode: body.mode === "mock" ? "mock" : body.mode === "speed" ? "speed" : "practice", questionIds: picked.map(q => q.id), duration, negativeMarking, maxScore: picked.reduce((n, q) => n + q.marks, 0) }).returning();
+      const exam = body.examId
+        ? allExams.find((e) => e.id === String(body.examId))
+        : isSubjectMode
+        ? undefined
+        : allExams.find((e) => e.id === String(picked[0].examId));
+      const primarySubject = subjectIds.length ? (allSubjects.find(s => subjectIds.includes(s.id)) ?? subjectOverlay.get(subjectIds[0])) : null;
+      const subjectName = primarySubject?.name || "Subject";
+      const hasExplicitDuration = body.duration !== undefined && body.duration !== null && body.duration !== "" && Number.isFinite(Number(body.duration));
+      const duration = hasExplicitDuration
+        ? Math.min(180, Math.max(0, Math.round(Number(body.duration))))
+        : (sysSettings.defaultTestDuration || (isSubjectMode ? 20 : 0));
+      const negativeMarking = body.negativeMarking !== undefined ? Boolean(body.negativeMarking) : sysSettings.defaultNegativeMarking;
+      const testMode = isSubjectMode ? "subject" : body.mode === "mock" ? "mock" : body.mode === "speed" ? "speed" : "practice";
+      let presetTitle = "";
+      if (body.mockTestId && UUID_RE.test(String(body.mockTestId))) {
+        const [preset] = await db.select({ title: mockTests.title }).from(mockTests).where(eq(mockTests.id, String(body.mockTestId))).limit(1);
+        if (preset?.title) presetTitle = preset.title;
+      }
+      const defaultTitle = presetTitle || (isSubjectMode
+        ? `${exam ? exam.name + " — " : ""}${subjectName} Sectional Test`
+        : `${exam?.name ?? "Custom"} ${testMode === "mock" ? "Full Mock Test" : testMode === "speed" ? "Speed Drill" : "Practice"}`);
+      const title = String(body.customTitle || "").trim().slice(0, 140) || defaultTitle;
+      const [attempt] = await db.insert(attempts).values({ userId: user.id, examId: exam?.id ?? null, title, mode: testMode, questionIds: picked.map(q => q.id), duration, negativeMarking, maxScore: picked.reduce((n, q) => n + q.marks, 0) }).returning();
       return NextResponse.json({ attempt, questions: picked.map(safeQuestion) });
     }
 
@@ -794,20 +957,29 @@ export async function POST(request: NextRequest) {
       if (action === "adminDeleteSubject") {
         const rawId = String(body.id ?? "").trim();
         if (!rawId) return error("Subject ID is required.");
-        const [{ staticCatalog, mergedTopics }, allQuestions] = await Promise.all([
+        const [{ staticCatalog, mergedSubjects, mergedTopics }, allQuestions] = await Promise.all([
           getMergedCatalog(),
           getCombinedQuestions(),
         ]);
-        const dependentTopics = mergedTopics.filter((tp) => tp.subjectId === rawId);
-        const dependentQuestions = allQuestions.filter((q) => q.subjectId === rawId);
-        if (dependentTopics.length > 0 || dependentQuestions.length > 0) {
-          return error(
-            `Cannot delete subject: ${dependentTopics.length} topic(s) and ${dependentQuestions.length} question(s) still depend on it. Reassign or remove them first.`
-          );
-        }
 
         const staticSub = staticCatalog.subjects.find((s) => s.id === rawId);
         const existingDb = (await db.select().from(subjects).where(eq(subjects.id, rawId)).limit(1))[0];
+        const deletingName = (existingDb?.name ?? staticSub?.name ?? "").trim().toLowerCase();
+
+        const siblingCandidates = deletingName
+          ? mergedSubjects.filter((s) => s.id !== rawId && s.name.trim().toLowerCase() === deletingName)
+          : [];
+        const siblingTarget = siblingCandidates.find((s) => !s.examId) ?? siblingCandidates[0] ?? null;
+
+        const dependentTopicsCount = mergedTopics.filter((tp) => tp.subjectId === rawId).length;
+        const dependentQuestionsCount = allQuestions.filter((q) => q.subjectId === rawId).length;
+
+        if (siblingTarget) {
+          await Promise.all([
+            db.update(topics).set({ subjectId: siblingTarget.id }).where(eq(topics.subjectId, rawId)),
+            db.update(questions).set({ subjectId: siblingTarget.id, updatedAt: new Date() }).where(eq(questions.subjectId, rawId)),
+          ]);
+        }
 
         if (staticSub) {
           if (existingDb) {
@@ -818,7 +990,13 @@ export async function POST(request: NextRequest) {
         } else if (existingDb) {
           await db.delete(subjects).where(eq(subjects.id, rawId));
         }
-        return NextResponse.json({ ok: true });
+
+        return NextResponse.json({
+          ok: true,
+          reassignedTo: siblingTarget ? { id: siblingTarget.id, name: siblingTarget.name } : null,
+          keptTopicsCount: dependentTopicsCount,
+          keptQuestionsCount: dependentQuestionsCount,
+        });
       }
 
       if (action === "adminTopic") {
@@ -879,7 +1057,9 @@ export async function POST(request: NextRequest) {
           return error("Select a subject and provide question text, at least 2 options, and a valid correct answer.");
         }
         const rawId = String(body.id ?? "").trim();
-        const existingDb = rawId ? (await db.select().from(questions).where(eq(questions.id, rawId)).limit(1))[0] : undefined;
+        const existingDb = rawId && UUID_RE.test(rawId)
+          ? (await db.select().from(questions).where(eq(questions.id, rawId)).limit(1))[0]
+          : undefined;
         const staticAll = rawId && !existingDb ? await getStaticAllQuestions() : [];
         const existingStatic = staticAll.find((q) => q.id === rawId);
 
@@ -973,6 +1153,7 @@ export async function POST(request: NextRequest) {
       if (action === "adminDeleteQuestion") {
         const rawId = String(body.id ?? "").trim();
         if (!rawId) return error("Question ID is required.");
+        if (!UUID_RE.test(rawId)) return error("Invalid Question ID format.");
         const force = body.force === true;
 
         const [allQuestions, dbMappings, { mergedExams }] = await Promise.all([
@@ -993,50 +1174,66 @@ export async function POST(request: NextRequest) {
           );
         }
 
-        if (inUseExams.length > 0 && force) {
-          await db.update(examQuestions).set({ deleted: true }).where(eq(examQuestions.questionId, rawId));
-        }
-
-        const staticAll = await getStaticAllQuestions();
-        const staticQ = staticAll.find((q) => q.id === rawId);
-        const existingDb = (await db.select({ id: questions.id }).from(questions).where(eq(questions.id, rawId)).limit(1))[0];
-        if (staticQ) {
-          if (existingDb) {
-            await db.update(questions).set({ active: false, deleted: true, updatedAt: new Date() }).where(eq(questions.id, rawId));
-          } else {
-            await db.insert(questions).values({
-              id: staticQ.id,
-              examId: staticQ.examId,
-              questionCode: staticQ.questionCode,
-              subjectId: staticQ.subjectId,
-              topicId: staticQ.topicId,
-              subtopic: staticQ.subtopic,
-              text: staticQ.text,
-              textHi: staticQ.textHi,
-              options: staticQ.options,
-              optionsHi: staticQ.optionsHi,
-              correctAnswers: staticQ.correctAnswers,
-              explanation: staticQ.explanation,
-              explanationHi: staticQ.explanationHi,
-              difficulty: staticQ.difficulty,
-              marks: staticQ.marks,
-              negativeMarks: staticQ.negativeMarks,
-              language: staticQ.language,
-              active: false,
-              deleted: true,
-            });
+        try {
+          if (inUseExams.length > 0 && force) {
+            await db.update(examQuestions).set({ deleted: true }).where(eq(examQuestions.questionId, rawId));
           }
-        } else if (existingDb) {
-          await db.delete(questions).where(eq(questions.id, rawId));
+
+          const staticAll = await getStaticAllQuestions();
+          const staticQ = staticAll.find((q) => q.id === rawId);
+          const existingDb = (await db.select({ id: questions.id }).from(questions).where(eq(questions.id, rawId)).limit(1))[0];
+          if (staticQ) {
+            if (existingDb) {
+              await db.update(questions).set({ active: false, deleted: true, updatedAt: new Date() }).where(eq(questions.id, rawId));
+            } else {
+              await db.insert(questions).values({
+                id: staticQ.id,
+                examId: staticQ.examId,
+                questionCode: staticQ.questionCode,
+                subjectId: staticQ.subjectId,
+                topicId: staticQ.topicId,
+                subtopic: staticQ.subtopic ?? null,
+                text: staticQ.text,
+                textHi: staticQ.textHi,
+                image: staticQ.image ?? null,
+                solutionImage: staticQ.solutionImage ?? null,
+                options: staticQ.options,
+                optionsHi: staticQ.optionsHi,
+                correctAnswers: staticQ.correctAnswers,
+                explanation: staticQ.explanation,
+                explanationHi: staticQ.explanationHi,
+                difficulty: staticQ.difficulty,
+                marks: Math.round(Number(staticQ.marks) || 1),
+                negativeMarks: Math.round(Number(staticQ.negativeMarks) || 0),
+                language: staticQ.language,
+                source: staticQ.source ?? null,
+                year: staticQ.year ?? null,
+                tags: staticQ.tags ?? [],
+                active: false,
+                deleted: true,
+              });
+            }
+          } else {
+            await db.delete(examQuestions).where(eq(examQuestions.questionId, rawId));
+            await db.delete(bookmarks).where(eq(bookmarks.questionId, rawId));
+            if (existingDb) {
+              await db.delete(questions).where(eq(questions.id, rawId));
+            }
+          }
+          return NextResponse.json({ ok: true });
+        } catch (delErr) {
+          console.error("adminDeleteQuestion DB error:", delErr);
+          return error(delErr instanceof Error ? `Failed to delete question: ${delErr.message}` : "Failed to delete question.", 400);
         }
-        return NextResponse.json({ ok: true });
       }
 
       if (action === "adminBulkDeleteQuestions") {
         const ids: string[] = Array.isArray(body.ids)
-          ? Array.from(new Set<string>(body.ids.map((x: unknown) => String(x ?? "").trim()).filter(Boolean))).slice(0, 200)
+          ? Array.from(
+              new Set<string>(body.ids.map((x: unknown) => String(x ?? "").trim()).filter((id: string) => UUID_RE.test(id)))
+            ).slice(0, 200)
           : [];
-        if (!ids.length) return error("Select at least one question.");
+        if (!ids.length) return error("Select at least one valid question.");
         const force = body.force === true;
 
         const [allQuestions, dbMappings, { mergedExams }, staticAll] = await Promise.all([
@@ -1049,54 +1246,72 @@ export async function POST(request: NextRequest) {
         let deletedCount = 0;
         const blocked: Array<{ id: string; exams: string[] }> = [];
 
-        for (const qId of ids) {
-          const inUse = findExamsUsingQuestion(qId, allQuestions, dbMappings, mergedExams);
-          if (inUse.length > 0 && !force) {
-            blocked.push({ id: qId, exams: inUse.map((e) => e.name) });
-            continue;
-          }
-          if (inUse.length > 0 && force) {
-            await db.update(examQuestions).set({ deleted: true }).where(eq(examQuestions.questionId, qId));
-          }
-          const staticQ = staticAll.find((q) => q.id === qId);
-          const existingDb = (await db.select({ id: questions.id }).from(questions).where(eq(questions.id, qId)).limit(1))[0];
-          if (staticQ) {
-            if (existingDb) {
-              await db.update(questions).set({ active: false, deleted: true, updatedAt: new Date() }).where(eq(questions.id, qId));
-            } else {
-              await db.insert(questions).values({
-                id: staticQ.id,
-                examId: staticQ.examId,
-                questionCode: staticQ.questionCode,
-                subjectId: staticQ.subjectId,
-                topicId: staticQ.topicId,
-                text: staticQ.text,
-                textHi: staticQ.textHi,
-                options: staticQ.options,
-                optionsHi: staticQ.optionsHi,
-                correctAnswers: staticQ.correctAnswers,
-                explanation: staticQ.explanation,
-                explanationHi: staticQ.explanationHi,
-                difficulty: staticQ.difficulty,
-                marks: staticQ.marks,
-                negativeMarks: staticQ.negativeMarks,
-                language: staticQ.language,
-                active: false,
-                deleted: true,
-              });
+        try {
+          for (const qId of ids) {
+            const inUse = findExamsUsingQuestion(qId, allQuestions, dbMappings, mergedExams);
+            if (inUse.length > 0 && !force) {
+              blocked.push({ id: qId, exams: inUse.map((e) => e.name) });
+              continue;
             }
-          } else if (existingDb) {
-            await db.delete(questions).where(eq(questions.id, qId));
+            if (inUse.length > 0 && force) {
+              await db.update(examQuestions).set({ deleted: true }).where(eq(examQuestions.questionId, qId));
+            }
+            const staticQ = staticAll.find((q) => q.id === qId);
+            const existingDb = (await db.select({ id: questions.id }).from(questions).where(eq(questions.id, qId)).limit(1))[0];
+            if (staticQ) {
+              if (existingDb) {
+                await db.update(questions).set({ active: false, deleted: true, updatedAt: new Date() }).where(eq(questions.id, qId));
+              } else {
+                await db.insert(questions).values({
+                  id: staticQ.id,
+                  examId: staticQ.examId,
+                  questionCode: staticQ.questionCode,
+                  subjectId: staticQ.subjectId,
+                  topicId: staticQ.topicId,
+                  subtopic: staticQ.subtopic ?? null,
+                  text: staticQ.text,
+                  textHi: staticQ.textHi,
+                  image: staticQ.image ?? null,
+                  solutionImage: staticQ.solutionImage ?? null,
+                  options: staticQ.options,
+                  optionsHi: staticQ.optionsHi,
+                  correctAnswers: staticQ.correctAnswers,
+                  explanation: staticQ.explanation,
+                  explanationHi: staticQ.explanationHi,
+                  difficulty: staticQ.difficulty,
+                  marks: Math.round(Number(staticQ.marks) || 1),
+                  negativeMarks: Math.round(Number(staticQ.negativeMarks) || 0),
+                  language: staticQ.language,
+                  source: staticQ.source ?? null,
+                  year: staticQ.year ?? null,
+                  tags: staticQ.tags ?? [],
+                  active: false,
+                  deleted: true,
+                });
+              }
+            } else {
+              await db.delete(examQuestions).where(eq(examQuestions.questionId, qId));
+              await db.delete(bookmarks).where(eq(bookmarks.questionId, qId));
+              if (existingDb) {
+                await db.delete(questions).where(eq(questions.id, qId));
+              }
+            }
+            deletedCount++;
           }
-          deletedCount++;
-        }
 
-        return NextResponse.json({
-          ok: true,
-          deletedCount,
-          blockedCount: blocked.length,
-          blocked,
-        });
+          return NextResponse.json({
+            ok: true,
+            deletedCount,
+            blockedCount: blocked.length,
+            blocked,
+          });
+        } catch (bulkDelErr) {
+          console.error("adminBulkDeleteQuestions DB error:", bulkDelErr);
+          return error(
+            bulkDelErr instanceof Error ? `Failed to delete selected questions: ${bulkDelErr.message}` : "Failed to delete selected questions.",
+            400
+          );
+        }
       }
 
       if (action === "adminBulkQuestions") {
@@ -1108,6 +1323,7 @@ export async function POST(request: NextRequest) {
         const defaultSubjectId = String(body.defaultSubjectId ?? "").trim();
         const defaultTopicId = String(body.defaultTopicId ?? "").trim();
         const autoCreateHierarchy = body.autoCreateHierarchy !== false;
+        const batchImportSheet = String(body.importSheet ?? body.fileName ?? "").trim().slice(0, 160) || null;
 
         const { mergedExams, mergedSubjects, mergedTopics } = await getMergedCatalog();
         const examById = new Map(mergedExams.map((e) => [e.id, e]));
@@ -1152,15 +1368,24 @@ export async function POST(request: NextRequest) {
             (!subjectNameRaw && defaultSubjectId ? subjectById.get(defaultSubjectId) : undefined);
 
           if (!resolvedSubject && subjectNameRaw && autoCreateHierarchy) {
-            const [createdSub] = await db
-              .insert(subjects)
-              .values({ examId: null, name: subjectNameRaw.slice(0, 120), deleted: false })
-              .returning();
-            resolvedSubject = { id: createdSub.id, examId: null, name: createdSub.name, deleted: false };
-            subjectById.set(resolvedSubject.id, resolvedSubject);
-            subjectByExamKey.set(`global:${subjectNameRaw.toLowerCase()}`, resolvedSubject);
-            subjectByName.set(subjectNameRaw.toLowerCase(), resolvedSubject);
-            createdSubjectsCount++;
+            try {
+              const [createdSub] = await db
+                .insert(subjects)
+                .values({ examId: null, name: subjectNameRaw.slice(0, 120), deleted: false })
+                .returning();
+              resolvedSubject = { id: createdSub.id, examId: null, name: createdSub.name, deleted: false };
+              subjectById.set(resolvedSubject.id, resolvedSubject);
+              subjectByExamKey.set(`global:${subjectNameRaw.toLowerCase()}`, resolvedSubject);
+              subjectByName.set(subjectNameRaw.toLowerCase(), resolvedSubject);
+              createdSubjectsCount++;
+            } catch (subErr) {
+              console.error("adminBulkQuestions subject auto-create error:", subErr);
+              failedRows.push({
+                rowNumber,
+                reason: `Could not create Subject "${subjectNameRaw}": ${subErr instanceof Error ? subErr.message : "Database error"}`,
+              });
+              continue;
+            }
           }
 
           if (!resolvedSubject) {
@@ -1180,14 +1405,23 @@ export async function POST(request: NextRequest) {
             (!topicNameRaw && defaultTopicId ? topicById.get(defaultTopicId) : undefined);
 
           if (!resolvedTopic && topicNameRaw && autoCreateHierarchy) {
-            const [createdTp] = await db
-              .insert(topics)
-              .values({ subjectId: resolvedSubject.id, name: topicNameRaw.slice(0, 120), subtopics: [], deleted: false })
-              .returning();
-            resolvedTopic = { id: createdTp.id, subjectId: createdTp.subjectId, name: createdTp.name, subtopics: [], deleted: false };
-            topicById.set(resolvedTopic.id, resolvedTopic);
-            topicByKey.set(`${resolvedSubject.id}:${topicNameRaw.toLowerCase()}`, resolvedTopic);
-            createdTopicsCount++;
+            try {
+              const [createdTp] = await db
+                .insert(topics)
+                .values({ subjectId: resolvedSubject.id, name: topicNameRaw.slice(0, 120), subtopics: [], deleted: false })
+                .returning();
+              resolvedTopic = { id: createdTp.id, subjectId: createdTp.subjectId, name: createdTp.name, subtopics: [], deleted: false };
+              topicById.set(resolvedTopic.id, resolvedTopic);
+              topicByKey.set(`${resolvedSubject.id}:${topicNameRaw.toLowerCase()}`, resolvedTopic);
+              createdTopicsCount++;
+            } catch (tpErr) {
+              console.error("adminBulkQuestions topic auto-create error:", tpErr);
+              failedRows.push({
+                rowNumber,
+                reason: `Could not create Topic "${topicNameRaw}": ${tpErr instanceof Error ? tpErr.message : "Database error"}`,
+              });
+              continue;
+            }
           }
 
           const text = String(row.text ?? row.question ?? "").trim().slice(0, 3000);
@@ -1229,7 +1463,7 @@ export async function POST(request: NextRequest) {
           const negativeMarks = Math.min(10, Math.max(0, Math.round(Number(row.negativeMarks) || 0)));
 
           prepared.push({
-            linkExamId: resolvedExam?.id ?? null,
+            linkExamId: resolvedExam?.id && UUID_RE.test(resolvedExam.id) ? resolvedExam.id : null,
             insertRow: {
               examId: null,
               questionCode: String(row.questionCode ?? "").trim().slice(0, 32) || makeQuestionCode(),
@@ -1251,6 +1485,7 @@ export async function POST(request: NextRequest) {
               marks,
               negativeMarks,
               source: row.source ? String(row.source).trim().slice(0, 160) || null : null,
+              importSheet: (row.importSheet ? String(row.importSheet).trim().slice(0, 160) : null) || batchImportSheet,
               tags: parseTagsInput(row.tags),
               active: true,
               deleted: false,
@@ -1313,6 +1548,7 @@ export async function POST(request: NextRequest) {
           linkedCount: mappingsToCreate.length,
           createdSubjectsCount,
           createdTopicsCount,
+          importSheet: batchImportSheet,
           failedRows,
         });
       }
@@ -1376,6 +1612,195 @@ export async function POST(request: NextRequest) {
           ok: true,
           upiSettings: { ...saved, previewQrDataUrl: saved.customQrDataUrl || "" },
         });
+      }
+
+      if (action === "adminDeleteQuestionsBySource") {
+        const target = String(body.importSheet ?? body.source ?? "").trim();
+        const matchType = String(body.matchType ?? "auto");
+        if (!target) return error("Select an import sheet or source name.");
+
+        const [allQuestions, staticAll] = await Promise.all([
+          getCombinedQuestions(),
+          getStaticAllQuestions(),
+        ]);
+
+        const matching = allQuestions.filter((q) => {
+          const sheetVal = (q.importSheet ?? "").trim();
+          const sourceVal = (q.source ?? "").trim();
+          if (matchType === "importSheet") return sheetVal === target;
+          if (matchType === "source") return sourceVal === target;
+          return sheetVal === target || sourceVal === target;
+        });
+
+        if (!matching.length) return error(`No questions found for "${target}".`);
+
+        const staticMap = new Map(staticAll.map((sq) => [sq.id, sq]));
+        const dbExistingRows = await db.select({ id: questions.id }).from(questions);
+        const existingDbSet = new Set(dbExistingRows.map((r) => r.id));
+
+        const staticMatching = matching.filter((q) => staticMap.has(q.id));
+        const dbOnlyIds = matching.filter((q) => !staticMap.has(q.id) && UUID_RE.test(q.id)).map((q) => q.id);
+
+        if (dbOnlyIds.length > 0) {
+          for (let i = 0; i < dbOnlyIds.length; i += 200) {
+            const chunk = dbOnlyIds.slice(i, i + 200);
+            await db.delete(examQuestions).where(inArray(examQuestions.questionId, chunk));
+            await db.delete(bookmarks).where(inArray(bookmarks.questionId, chunk));
+            await db.delete(questions).where(inArray(questions.id, chunk));
+          }
+        }
+
+        if (staticMatching.length > 0) {
+          const staticIds = staticMatching.map((q) => q.id);
+          const toUpdateIds = staticIds.filter((id) => existingDbSet.has(id));
+          const toInsertRows = staticMatching.filter((q) => !existingDbSet.has(q.id)).map((q) => {
+            const staticQ = staticMap.get(q.id)!;
+            return {
+              id: staticQ.id,
+              examId: staticQ.examId,
+              questionCode: staticQ.questionCode,
+              subjectId: staticQ.subjectId,
+              topicId: staticQ.topicId,
+              subtopic: staticQ.subtopic ?? null,
+              text: staticQ.text,
+              textHi: staticQ.textHi,
+              image: staticQ.image ?? null,
+              solutionImage: staticQ.solutionImage ?? null,
+              options: staticQ.options,
+              optionsHi: staticQ.optionsHi,
+              correctAnswers: staticQ.correctAnswers,
+              explanation: staticQ.explanation,
+              explanationHi: staticQ.explanationHi,
+              difficulty: staticQ.difficulty,
+              marks: Math.round(Number(staticQ.marks) || 1),
+              negativeMarks: Math.round(Number(staticQ.negativeMarks) || 0),
+              language: staticQ.language,
+              source: staticQ.source ?? null,
+              importSheet: null,
+              year: staticQ.year ?? null,
+              tags: staticQ.tags ?? [],
+              active: false,
+              deleted: true,
+            };
+          });
+
+          for (let i = 0; i < staticIds.length; i += 200) {
+            await db.update(examQuestions).set({ deleted: true }).where(inArray(examQuestions.questionId, staticIds.slice(i, i + 200)));
+          }
+          for (let i = 0; i < toUpdateIds.length; i += 200) {
+            await db.update(questions).set({ active: false, deleted: true, updatedAt: new Date() }).where(inArray(questions.id, toUpdateIds.slice(i, i + 200)));
+          }
+          for (let i = 0; i < toInsertRows.length; i += 100) {
+            await db.insert(questions).values(toInsertRows.slice(i, i + 100));
+          }
+        }
+
+        return NextResponse.json({ ok: true, deletedCount: matching.length });
+      }
+
+      if (action === "adminSystemSettings") {
+        const defaultTestDuration = Math.min(180, Math.max(5, Number(body.defaultTestDuration) || 30));
+        const defaultQuestionCount = Math.min(100, Math.max(5, Number(body.defaultQuestionCount) || 25));
+        const defaultNegativeMarking = body.defaultNegativeMarking !== false;
+        const defaultDifficulty = ["Easy", "Medium", "Hard", "Mixed"].includes(String(body.defaultDifficulty)) ? String(body.defaultDifficulty) : "Medium";
+        const saved = await saveSystemSettings({
+          defaultTestDuration,
+          defaultQuestionCount,
+          defaultNegativeMarking,
+          defaultDifficulty,
+        });
+        return NextResponse.json({ ok: true, systemSettings: saved });
+      }
+
+      if (action === "adminSaveMockTest") {
+        const title = String(body.title ?? "").trim().slice(0, 140);
+        if (title.length < 2) return error("Mock test title must be at least 2 characters.");
+        const description = String(body.description ?? "").trim().slice(0, 400) || null;
+        const examId = body.examId ? String(body.examId).trim() : null;
+        const subjectIds: string[] = Array.isArray(body.subjectIds)
+          ? Array.from(new Set<string>((body.subjectIds as unknown[]).map((x: unknown) => String(x ?? "").trim()).filter(Boolean))).slice(0, 100)
+          : [];
+        const topicIds: string[] = Array.isArray(body.topicIds)
+          ? Array.from(new Set<string>((body.topicIds as unknown[]).map((x: unknown) => String(x ?? "").trim()).filter(Boolean))).slice(0, 200)
+          : [];
+        const parsedDuration = body.defaultDuration !== undefined && body.defaultDuration !== null && body.defaultDuration !== "" ? Number(body.defaultDuration) : 30;
+        const defaultDuration = Number.isFinite(parsedDuration) ? Math.min(180, Math.max(0, Math.round(parsedDuration))) : 30;
+        const parsedEasy = Number(body.easyCount ?? 0);
+        const parsedMedium = Number(body.mediumCount ?? 0);
+        const parsedHard = Number(body.hardCount ?? 0);
+        const easyCount = Number.isFinite(parsedEasy) ? Math.min(100, Math.max(0, Math.round(parsedEasy))) : 0;
+        const mediumCount = Number.isFinite(parsedMedium) ? Math.min(100, Math.max(0, Math.round(parsedMedium))) : 0;
+        const hardCount = Number.isFinite(parsedHard) ? Math.min(100, Math.max(0, Math.round(parsedHard))) : 0;
+        const mixSum = easyCount + mediumCount + hardCount;
+        const questionCount = mixSum > 0
+          ? Math.min(100, mixSum)
+          : Math.min(100, Math.max(1, Math.round(Number(body.questionCount) || 25)));
+        if (questionCount < 1) return error("Include at least 1 question in the mock test mix.");
+        const negativeMarking = body.negativeMarking !== false;
+        const active = body.active !== false;
+        const rawId = String(body.id ?? "").trim();
+        const now = new Date();
+
+        if (rawId) {
+          if (!UUID_RE.test(rawId)) return error("Invalid Mock Test ID.");
+          const existing = (await db.select().from(mockTests).where(eq(mockTests.id, rawId)).limit(1))[0];
+          if (!existing) return error("Mock test not found.", 404);
+          const [updated] = await db
+            .update(mockTests)
+            .set({
+              title,
+              description,
+              examId,
+              subjectIds,
+              topicIds,
+              defaultDuration,
+              questionCount,
+              easyCount,
+              mediumCount,
+              hardCount,
+              negativeMarking,
+              active,
+              updatedAt: now,
+            })
+            .where(eq(mockTests.id, rawId))
+            .returning();
+          return NextResponse.json({ ok: true, mockTest: updated });
+        }
+
+        const [created] = await db
+          .insert(mockTests)
+          .values({
+            title,
+            description,
+            examId,
+            subjectIds,
+            topicIds,
+            defaultDuration,
+            questionCount,
+            easyCount,
+            mediumCount,
+            hardCount,
+            negativeMarking,
+            active,
+            updatedAt: now,
+          })
+          .returning();
+        return NextResponse.json({ ok: true, mockTest: created });
+      }
+
+      if (action === "adminToggleMockTest") {
+        const rawId = String(body.id ?? "").trim();
+        if (!UUID_RE.test(rawId)) return error("Invalid Mock Test ID.");
+        const active = Boolean(body.active);
+        await db.update(mockTests).set({ active, updatedAt: new Date() }).where(eq(mockTests.id, rawId));
+        return NextResponse.json({ ok: true });
+      }
+
+      if (action === "adminDeleteMockTest") {
+        const rawId = String(body.id ?? "").trim();
+        if (!UUID_RE.test(rawId)) return error("Invalid Mock Test ID.");
+        await db.delete(mockTests).where(eq(mockTests.id, rawId));
+        return NextResponse.json({ ok: true });
       }
     }
 

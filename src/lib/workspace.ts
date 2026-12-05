@@ -12,6 +12,7 @@ import {
   examPosts,
   newsletterSubscribers,
   paymentOrders,
+  mockTests,
 } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
 import { ensureSeed } from "@/lib/seed";
@@ -20,6 +21,7 @@ import { isGoogleConfigured } from "@/lib/google";
 import {
   getDefaultPaymentSettings,
   getPaymentSettings,
+  getSystemSettings,
   isUserAdFree,
   isYoupiExternalConfigured,
 } from "@/lib/youpi";
@@ -75,6 +77,7 @@ export type QuestionLike = {
   negativeMarks: number;
   language: string;
   source?: string | null;
+  importSheet?: string | null;
   tags?: string[];
   year: number | null;
   active?: boolean;
@@ -114,6 +117,24 @@ function buildGuestWorkspaceData(staticAllQuestionsCount: number, staticDailyCaC
       ...defaultUpi,
       previewQrDataUrl: defaultUpi.customQrDataUrl || "",
     },
+    systemSettings: { defaultTestDuration: 30, defaultQuestionCount: 25, defaultNegativeMarking: true, defaultDifficulty: "Medium" },
+    mockTests: [] as Array<{
+      id: string;
+      title: string;
+      description: string | null;
+      examId: string | null;
+      subjectIds: string[];
+      topicIds: string[];
+      defaultDuration: number;
+      questionCount: number;
+      easyCount: number;
+      mediumCount: number;
+      hardCount: number;
+      negativeMarking: boolean;
+      active: boolean;
+      createdAt: string;
+      updatedAt: string;
+    }>,
     aiQuota: { used: 0, remaining: AI_DAILY_LIMIT, limit: AI_DAILY_LIMIT },
     dailyCaCount: staticDailyCaCount,
     todayTopicCount: 0,
@@ -127,6 +148,7 @@ function buildGuestWorkspaceData(staticAllQuestionsCount: number, staticDailyCaC
     topics: [] as Array<{ id: string; subjectId: string; name: string; subtopics?: string[]; deleted?: boolean }>,
     examQuestions: [] as Array<{ id: string; examId: string; questionId: string; questionOrder: number; marksOverride: number | null; negativeMarksOverride: number | null }>,
     examQuestionCounts: {} as Record<string, number>,
+    subjectQuestionCounts: {} as Record<string, number>,
     posts: [] as Array<{
       id: string;
       slug: string;
@@ -190,11 +212,12 @@ export async function getWorkspaceData() {
     await ensureSeed();
 
     const isAdmin = actual.role === "admin";
-    const [recent, saved, userOrders, upiSettings, aiQuota, userSub, dbCategories, dbCustomQuestions, dbCustomExams, dbCustomSubjects, dbCustomTopics, dbExamQuestions, dbCustomPosts, allUsers] = await Promise.all([
+    const [recent, saved, userOrders, upiSettings, systemSettingsVal, aiQuota, userSub, dbCategories, dbCustomQuestions, dbCustomExams, dbCustomSubjects, dbCustomTopics, dbExamQuestions, dbCustomPosts, dbMockTests, allUsers] = await Promise.all([
       db.select().from(attempts).where(eq(attempts.userId, actual.id)).orderBy(desc(attempts.startedAt)).limit(50),
       db.select().from(bookmarks).where(eq(bookmarks.userId, actual.id)).orderBy(desc(bookmarks.createdAt)),
       db.select().from(paymentOrders).where(eq(paymentOrders.userId, actual.id)).orderBy(desc(paymentOrders.createdAt)).limit(20),
       getPaymentSettings(),
+      getSystemSettings(),
       getAiQuotaStatus(actual.id),
       db.select({ id: newsletterSubscribers.id }).from(newsletterSubscribers).where(eq(newsletterSubscribers.email, actual.email)).limit(1),
       db.select().from(examCategories).orderBy(examCategories.name),
@@ -204,6 +227,7 @@ export async function getWorkspaceData() {
       db.select().from(topics),
       db.select().from(examQuestions).orderBy(examQuestions.questionOrder),
       db.select().from(examPosts).orderBy(desc(examPosts.publishedAt)),
+      db.select().from(mockTests).orderBy(desc(mockTests.createdAt)),
       isAdmin ? db.select({ id: users.id }).from(users) : Promise.resolve([]),
     ]);
 
@@ -308,6 +332,13 @@ export async function getWorkspaceData() {
       examQuestionCounts[mapping.examId] = (examQuestionCounts[mapping.examId] ?? 0) + 1;
     }
 
+    const subjectQuestionCounts: Record<string, number> = {};
+    for (const q of mergedQuestions) {
+      if (q.subjectId) {
+        subjectQuestionCounts[q.subjectId] = (subjectQuestionCounts[q.subjectId] ?? 0) + 1;
+      }
+    }
+
     const mistakeMap = new Map<string, { q: QuestionLike; wrongCount: number; lastWrongAt: string }>();
     for (const att of completed) {
       for (const [qId, resp] of Object.entries(att.responses || {})) {
@@ -325,7 +356,7 @@ export async function getWorkspaceData() {
 
     const todayIso = new Date().toISOString().slice(0, 10);
     const todayTopicCount = completed
-      .filter((a) => new Date(a.startedAt).toISOString().slice(0, 10) === todayIso && (a.mode === "practice" || a.mode === "speed"))
+      .filter((a) => new Date(a.startedAt).toISOString().slice(0, 10) === todayIso && (a.mode === "practice" || a.mode === "speed" || a.mode === "subject"))
       .reduce((n, a) => n + a.questionIds.length, 0);
 
     const mockCategoriesUsed = Array.from(
@@ -346,6 +377,24 @@ export async function getWorkspaceData() {
         ...upiSettings,
         previewQrDataUrl: upiSettings.customQrDataUrl || "",
       },
+      systemSettings: systemSettingsVal,
+      mockTests: dbMockTests.map((mt) => ({
+        id: mt.id,
+        title: mt.title,
+        description: mt.description ?? null,
+        examId: mt.examId ?? null,
+        subjectIds: Array.isArray(mt.subjectIds) ? mt.subjectIds : [],
+        topicIds: Array.isArray(mt.topicIds) ? mt.topicIds : [],
+        defaultDuration: mt.defaultDuration,
+        questionCount: mt.questionCount,
+        easyCount: mt.easyCount,
+        mediumCount: mt.mediumCount,
+        hardCount: mt.hardCount,
+        negativeMarking: mt.negativeMarking,
+        active: mt.active,
+        createdAt: mt.createdAt ? new Date(mt.createdAt).toISOString() : new Date().toISOString(),
+        updatedAt: mt.updatedAt ? new Date(mt.updatedAt).toISOString() : new Date().toISOString(),
+      })),
       aiQuota,
       dailyCaCount: staticDailyCa.length,
       todayTopicCount,
@@ -370,6 +419,7 @@ export async function getWorkspaceData() {
       topics: dbCustomTopics,
       examQuestions: resolvedExamQuestions,
       examQuestionCounts,
+      subjectQuestionCounts,
       posts: dbCustomPosts.map((p) => ({
         ...p,
         slug: p.slug || slugify(p.titleEn),
@@ -420,6 +470,7 @@ export async function getWorkspaceData() {
               solutionImage: q.solutionImage ?? null,
               tags: q.tags ?? [],
               source: q.source ?? null,
+              importSheet: q.importSheet ?? null,
               createdAt: q.createdAt ? new Date(q.createdAt).toISOString() : "2026-10-01T00:00:00.000Z",
               updatedAt: q.updatedAt ? new Date(q.updatedAt).toISOString() : "2026-10-01T00:00:00.000Z",
             })),

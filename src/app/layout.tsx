@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
 
@@ -7,11 +7,27 @@ const siteUrl = rawSiteUrl && /^https?:\/\//i.test(rawSiteUrl) ? rawSiteUrl.repl
 const title = "AllIndiamocktest — Bilingual Mock Tests & Latest Job Updates";
 const description = "Prepare smarter for SSC CGL, CHSL, UPSC, IBPS PO, RRB NTPC, Rajasthan CET & State PSC exams with bilingual Hindi-English mock tests, Latest Job Updates, Admit Cards, Results & Ad-Free UPI membership.";
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 5,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#4868ed" },
+    { media: "(prefers-color-scheme: dark)", color: "#101827" },
+  ],
+};
+
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: { default: title, template: "%s | AllIndiamocktest" },
   description,
   applicationName: "AllIndiamocktest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "AllIndiamocktest",
+  },
   keywords: [
     "AllIndiamocktest",
     "latest job updates",

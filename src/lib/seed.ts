@@ -69,24 +69,27 @@ async function seed() {
     `);
     await db.execute(sql`
       CREATE TABLE IF NOT EXISTS "subjects" (
-        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "exam_id" uuid REFERENCES "exams"("id") ON DELETE CASCADE,
-        "name" text NOT NULL
+        "id" text PRIMARY KEY NOT NULL,
+        "exam_id" text,
+        "name" text NOT NULL,
+        "deleted" boolean DEFAULT false NOT NULL
       )
     `);
     await db.execute(sql`
       CREATE TABLE IF NOT EXISTS "topics" (
-        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "subject_id" uuid NOT NULL REFERENCES "subjects"("id") ON DELETE CASCADE,
-        "name" text NOT NULL
+        "id" text PRIMARY KEY NOT NULL,
+        "subject_id" text NOT NULL,
+        "name" text NOT NULL,
+        "subtopics" jsonb DEFAULT '[]'::jsonb NOT NULL,
+        "deleted" boolean DEFAULT false NOT NULL
       )
     `);
     await db.execute(sql`
       CREATE TABLE IF NOT EXISTS "questions" (
         "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
-        "exam_id" uuid,
-        "subject_id" uuid NOT NULL,
-        "topic_id" uuid,
+        "exam_id" text,
+        "subject_id" text NOT NULL,
+        "topic_id" text,
         "text" text NOT NULL,
         "text_hi" text,
         "image" text,
@@ -102,9 +105,11 @@ async function seed() {
         "negative_marks" integer DEFAULT 0 NOT NULL,
         "language" text DEFAULT 'English' NOT NULL,
         "source" text,
+        "import_sheet" text,
         "year" integer,
         "tags" jsonb DEFAULT '[]'::jsonb NOT NULL,
         "active" boolean DEFAULT true NOT NULL,
+        "deleted" boolean DEFAULT false NOT NULL,
         "created_at" timestamp DEFAULT now() NOT NULL,
         "updated_at" timestamp DEFAULT now() NOT NULL
       )
@@ -168,6 +173,7 @@ async function seed() {
     await db.execute(sql`ALTER TABLE "questions" ADD COLUMN IF NOT EXISTS "text_hi" text`);
     await db.execute(sql`ALTER TABLE "questions" ADD COLUMN IF NOT EXISTS "options_hi" jsonb`);
     await db.execute(sql`ALTER TABLE "questions" ADD COLUMN IF NOT EXISTS "explanation_hi" text`);
+    await db.execute(sql`ALTER TABLE "questions" ADD COLUMN IF NOT EXISTS "import_sheet" text`);
     await db.execute(sql`ALTER TABLE "questions" ADD COLUMN IF NOT EXISTS "deleted" boolean DEFAULT false NOT NULL`);
     await db.execute(sql`
       CREATE TABLE IF NOT EXISTS "exam_questions" (
@@ -182,13 +188,53 @@ async function seed() {
       )
     `);
     await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "exam_question_unique_idx" ON "exam_questions" ("exam_id", "question_id")`);
-    await db.execute(sql`ALTER TABLE "subjects" DROP CONSTRAINT IF EXISTS "subjects_exam_id_exams_id_fk"`);
-    await db.execute(sql`ALTER TABLE "topics" DROP CONSTRAINT IF EXISTS "topics_subject_id_subjects_id_fk"`);
-    await db.execute(sql`ALTER TABLE "questions" DROP CONSTRAINT IF EXISTS "questions_exam_id_exams_id_fk"`);
-    await db.execute(sql`ALTER TABLE "questions" DROP CONSTRAINT IF EXISTS "questions_subject_id_subjects_id_fk"`);
-    await db.execute(sql`ALTER TABLE "questions" DROP CONSTRAINT IF EXISTS "questions_topic_id_topics_id_fk"`);
-    await db.execute(sql`ALTER TABLE "attempts" DROP CONSTRAINT IF EXISTS "attempts_exam_id_exams_id_fk"`);
-    await db.execute(sql`ALTER TABLE "bookmarks" DROP CONSTRAINT IF EXISTS "bookmarks_question_id_questions_id_fk"`);
+    await db.execute(sql`
+      DO $$
+      DECLARE r record;
+      BEGIN
+        FOR r IN
+          SELECT tc.table_name, tc.constraint_name
+          FROM information_schema.table_constraints tc
+          JOIN information_schema.key_column_usage kcu
+            ON tc.constraint_name = kcu.constraint_name
+            AND tc.table_schema = kcu.table_schema
+          WHERE tc.constraint_type = 'FOREIGN KEY'
+            AND tc.table_schema = 'public'
+            AND (
+              tc.table_name IN ('subjects', 'topics', 'questions', 'exam_questions', 'exam_posts')
+              OR (tc.table_name IN ('attempts', 'bookmarks') AND kcu.column_name <> 'user_id')
+            )
+        LOOP
+          EXECUTE format('ALTER TABLE %I DROP CONSTRAINT IF EXISTS %I', r.table_name, r.constraint_name);
+        END LOOP;
+      END $$;
+    `);
+    await db.execute(sql`
+      DO $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='subjects' AND column_name='id' AND data_type='uuid') THEN
+          ALTER TABLE "subjects" ALTER COLUMN "id" TYPE text USING "id"::text;
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='subjects' AND column_name='exam_id' AND data_type='uuid') THEN
+          ALTER TABLE "subjects" ALTER COLUMN "exam_id" TYPE text USING "exam_id"::text;
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='topics' AND column_name='id' AND data_type='uuid') THEN
+          ALTER TABLE "topics" ALTER COLUMN "id" TYPE text USING "id"::text;
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='topics' AND column_name='subject_id' AND data_type='uuid') THEN
+          ALTER TABLE "topics" ALTER COLUMN "subject_id" TYPE text USING "subject_id"::text;
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='questions' AND column_name='exam_id' AND data_type='uuid') THEN
+          ALTER TABLE "questions" ALTER COLUMN "exam_id" TYPE text USING "exam_id"::text;
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='questions' AND column_name='subject_id' AND data_type='uuid') THEN
+          ALTER TABLE "questions" ALTER COLUMN "subject_id" TYPE text USING "subject_id"::text;
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='questions' AND column_name='topic_id' AND data_type='uuid') THEN
+          ALTER TABLE "questions" ALTER COLUMN "topic_id" TYPE text USING "topic_id"::text;
+        END IF;
+      END $$;
+    `);
     await db.execute(sql`
       CREATE TABLE IF NOT EXISTS "exam_posts" (
         "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
@@ -273,6 +319,36 @@ async function seed() {
         "updated_at" timestamp DEFAULT now() NOT NULL
       )
     `);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS "system_settings" (
+        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+        "key" text DEFAULT 'default' NOT NULL UNIQUE,
+        "default_test_duration" integer DEFAULT 30 NOT NULL,
+        "default_question_count" integer DEFAULT 25 NOT NULL,
+        "default_negative_marking" boolean DEFAULT true NOT NULL,
+        "default_difficulty" text DEFAULT 'Medium' NOT NULL,
+        "updated_at" timestamp DEFAULT now() NOT NULL
+      )
+    `);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS "mock_tests" (
+        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+        "title" text NOT NULL,
+        "description" text,
+        "exam_id" text,
+        "subject_ids" jsonb DEFAULT '[]'::jsonb NOT NULL,
+        "topic_ids" jsonb DEFAULT '[]'::jsonb NOT NULL,
+        "default_duration" integer DEFAULT 30 NOT NULL,
+        "question_count" integer DEFAULT 25 NOT NULL,
+        "easy_count" integer DEFAULT 8 NOT NULL,
+        "medium_count" integer DEFAULT 12 NOT NULL,
+        "hard_count" integer DEFAULT 5 NOT NULL,
+        "negative_marking" boolean DEFAULT true NOT NULL,
+        "active" boolean DEFAULT true NOT NULL,
+        "created_at" timestamp DEFAULT now() NOT NULL,
+        "updated_at" timestamp DEFAULT now() NOT NULL
+      )
+    `);
     await db.execute(sql`ALTER TABLE "attempts" ADD COLUMN IF NOT EXISTS "negative_marking" boolean DEFAULT true NOT NULL`);
     await db.execute(sql`
       CREATE TABLE IF NOT EXISTS "ai_usage_logs" (
@@ -284,6 +360,27 @@ async function seed() {
       )
     `);
     await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS "ai_usage_user_date_idx" ON "ai_usage_logs" ("user_id", "usage_date")`);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS "support_threads" (
+        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+        "user_id" uuid NOT NULL UNIQUE REFERENCES "users"("id") ON DELETE CASCADE,
+        "status" text DEFAULT 'open' NOT NULL,
+        "updated_at" timestamp DEFAULT now() NOT NULL
+      )
+    `);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS "support_messages" (
+        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+        "user_id" uuid NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+        "sender_role" text DEFAULT 'student' NOT NULL,
+        "sender_id" uuid NOT NULL,
+        "sender_name" text NOT NULL,
+        "message" text NOT NULL,
+        "read_by_admin" boolean DEFAULT false NOT NULL,
+        "read_by_student" boolean DEFAULT false NOT NULL,
+        "created_at" timestamp DEFAULT now() NOT NULL
+      )
+    `);
   }
 
   // Only seed relational user accounts & demo attempts if users table is empty.

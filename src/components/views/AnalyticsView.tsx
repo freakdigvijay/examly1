@@ -70,33 +70,49 @@ export default function AnalyticsView({
       <PageHeading eyebrow={t.analyticsEyebrow} title={t.analyticsTitle} desc={t.analyticsDesc} />
       {!isAdFree && <AdBanner label={t.adLabel} title={t.adBannerTitle} body={t.adBannerBody} cta={t.removeAdsCta} />}
 
-      <div className="stat-grid">
-        <StatCard icon={Trophy} label={t.avgScore} value={`${stats.averageScore}%`} note={t.statAccuracyNote} color="purple" />
-        <StatCard icon={CheckCircle2} label={t.accuracyRate} value={`${stats.accuracy}%`} note={t.correctAnswers} color="green" />
-        <StatCard icon={Flame} label={t.currentStreak} value={`${stats.streak} ${t.days}`} note={t.keepShowingUp} color="orange" />
-        <StatCard icon={Clock3} label={t.studyTime} value={mins(stats.studyMinutes, lang)} note={t.totalInvested} color="blue" />
-      </div>
-
       {!isPaidMember ? (
-        <section className="card pro-lock-banner">
+        <section className="card pro-lock-banner pro-gate-card">
           <div className="pro-lock-left">
-            <span className="tiny-icon purple"><Lock size={20} /></span>
+            <span className="tiny-icon purple"><Lock size={22} /></span>
             <div>
-              <span className="tag warning">PRO ANALYTICS LOCKED</span>
-              <h2>{lang === "hi" ? "ऑल-इंडिया पर्सेंटाइल, टॉपर स्पीड तुलना और AI स्टडी प्लान अनलॉक करें" : "Unlock All-India Percentile Simulator, Topper Speed Benchmark & AI Study Plan"}</h2>
-              <p>{lang === "hi" ? "फ्री प्लान में केवल बुनियादी स्कोर कार्ड दिखता है। मात्र ₹29/माह में प्रो अपग्रेड करें।" : "Free accounts show basic score metrics only. Upgrade to Pro from ₹29/month for deep insights & AI revision plans."}</p>
+              <span className="tag warning">PRO MEMBERS ONLY</span>
+              <h2>{lang === "hi" ? "पूर्ण प्रदर्शन विश्लेषण और AI स्टडी प्लान अनलॉक करें" : "Performance Analytics & AI Study Plan — Pro Only"}</h2>
+              <p>
+                {lang === "hi"
+                  ? "फ्री प्लान में एनालिटिक्स लॉक है। स्कोर प्रोग्रेशन चार्ट, सटीकता विश्लेषण, विषय-वार बेंचमार्क, ऑल-इंडिया पर्सेंटाइल सिम्युलेटर और AI स्टडी प्लान पाने के लिए प्रो अपग्रेड करें।"
+                  : "Detailed performance analytics are reserved for Pro members. Upgrade from ₹29/month to unlock score progression graphs, accuracy breakdown, subject benchmarks, All-India Percentile Simulator, and personalized 7-day AI Study Plans."}
+              </p>
+              <div className="pro-gate-bullets">
+                <span><CheckCircle2 size={14} /> {lang === "hi" ? "स्कोर प्रोग्रेशन व सटीकता चार्ट" : "Score progression & accuracy charts"}</span>
+                <span><CheckCircle2 size={14} /> {lang === "hi" ? "टॉपर स्पीड तुलना व AIR सिम्युलेटर" : "Topper speed & All-India Rank simulator"}</span>
+                <span><CheckCircle2 size={14} /> {lang === "hi" ? "7-दिवसीय AI स्टडी रोडमैप" : "Personalized 7-day AI revision roadmap"}</span>
+              </div>
             </div>
           </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => openUpgradeModal("Advanced Analytics & AI Study Plan", "Unlock All-India Percentile ranking, Time-per-question vs Topper average, and personalized 7-day AI Study Plans.")}
-          >
-            <Crown size={15} /> {t.upgradeCta}
-          </button>
+          <div className="pro-gate-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => openUpgradeModal(
+                lang === "hi" ? "प्रो परफॉर्मेंस एनालिटिक्स" : "Pro Performance Analytics & AI Study Plan",
+                lang === "hi"
+                  ? "स्कोर ट्रेंड, विषय-वार सटीकता, ऑल-इंडिया पर्सेंटाइल और AI स्टडी प्लान अनलॉक करें।"
+                  : "Unlock score trends, subject-wise benchmarks, All-India Percentile ranking, Time-per-question vs Topper average, and 7-day AI Study Plans."
+              )}
+            >
+              <Crown size={15} /> {t.upgradeCta}
+            </button>
+          </div>
         </section>
       ) : (
         <>
+          <div className="stat-grid">
+            <StatCard icon={Trophy} label={t.avgScore} value={`${stats.averageScore}%`} note={t.statAccuracyNote} color="purple" />
+            <StatCard icon={CheckCircle2} label={t.accuracyRate} value={`${stats.accuracy}%`} note={t.correctAnswers} color="green" />
+            <StatCard icon={Flame} label={t.currentStreak} value={`${stats.streak} ${t.days}`} note={t.keepShowingUp} color="orange" />
+            <StatCard icon={Clock3} label={t.studyTime} value={mins(stats.studyMinutes, lang)} note={t.totalInvested} color="blue" />
+          </div>
+
           <div className="percentile-grid">
             <section className="card percentile-card">
               <span className="eyebrow">ALL-INDIA PERCENTILE SIMULATOR</span>

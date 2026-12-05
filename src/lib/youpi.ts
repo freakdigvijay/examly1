@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { db } from "@/db";
-import { paymentOrders, paymentSettings, users } from "@/db/schema";
+import { paymentOrders, paymentSettings, systemSettings, users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 
 export type MembershipPlanId = "adfree_monthly" | "adfree_halfyearly" | "adfree_yearly";
@@ -175,7 +175,20 @@ export async function savePaymentSettings(input: {
   };
 }
 
-export function buildUpiIntentUrl({
+export function buildPaymentNote(orderCode: string, userEmail?: string | null): string {
+  const cleanEmail = String(userEmail ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9@._+-]/g, "");
+  const brand = "Allindiamocktest.com";
+  if (cleanEmail) {
+    const note = `${orderCode} ${cleanEmail} ${brand}`;
+    return note.slice(0, 50);
+  }
+  return `${orderCode} ${brand}`.slice(0, 50);
+}
+
+export function buildUpiQueryString({
   orderCode,
   amountInr,
   note,
@@ -189,16 +202,103 @@ export function buildUpiIntentUrl({
   payeeName?: string;
 }): string {
   const resolvedVpa = (vpa || process.env.YOUPI_PG_UPI_VPA || "allindiamocktest@upi").trim();
-  const resolvedPayee = (payeeName || process.env.YOUPI_PG_PAYEE_NAME || "AllIndiamocktest").trim();
-  const params = new URLSearchParams({
-    pa: resolvedVpa,
-    pn: resolvedPayee,
-    am: amountInr.toFixed(2),
-    cu: "INR",
-    tr: orderCode,
-    tn: note,
-  });
-  return `upi://pay?${params.toString()}`;
+  const resolvedPayee = (payeeName || process.env.YOUPI_PG_PAYEE_NAME || "Allindiamocktest.com").trim();
+  const cleanNote = note.trim().slice(0, 50);
+  // NPCI UPI Linking Spec requires percent-encoded spaces (%20, not '+') and raw '@' in payee VPA
+  const parts = [
+    `pa=${encodeURIComponent(resolvedVpa).replace(/%40/g, "@")}`,
+    `pn=${encodeURIComponent(resolvedPayee)}`,
+    `tr=${encodeURIComponent(orderCode)}`,
+    `tn=${encodeURIComponent(cleanNote)}`,
+    `am=${amountInr.toFixed(2)}`,
+    `cu=INR`,
+  ];
+  return parts.join("&");
+}
+
+export type SystemSettings = {
+  defaultTestDuration: number;
+  defaultQuestionCount: number;
+  defaultNegativeMarking: boolean;
+  defaultDifficulty: string;
+};
+
+export async function getSystemSettings(): Promise<SystemSettings> {
+  const defaults: SystemSettings = {
+    defaultTestDuration: 30,
+    defaultQuestionCount: 25,
+    defaultNegativeMarking: true,
+    defaultDifficulty: "Medium",
+  };
+  try {
+    const [row] = await db.select().from(systemSettings).where(eq(systemSettings.key, "default")).limit(1);
+    if (!row) return defaults;
+    return {
+      defaultTestDuration: row.defaultTestDuration ?? defaults.defaultTestDuration,
+      defaultQuestionCount: row.defaultQuestionCount ?? defaults.defaultQuestionCount,
+      defaultNegativeMarking: row.defaultNegativeMarking ?? defaults.defaultNegativeMarking,
+      defaultDifficulty: row.defaultDifficulty ?? defaults.defaultDifficulty,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export async function saveSystemSettings(input: SystemSettings): Promise<SystemSettings> {
+  const now = new Date();
+  const [existing] = await db.select().from(systemSettings).where(eq(systemSettings.key, "default")).limit(1);
+  if (existing) {
+    const [updated] = await db
+      .update(systemSettings)
+      .set({
+        defaultTestDuration: input.defaultTestDuration,
+        defaultQuestionCount: input.defaultQuestionCount,
+        defaultNegativeMarking: input.defaultNegativeMarking,
+        defaultDifficulty: input.defaultDifficulty,
+        updatedAt: now,
+      })
+      .where(eq(systemSettings.id, existing.id))
+      .returning();
+    return {
+      defaultTestDuration: updated.defaultTestDuration,
+      defaultQuestionCount: updated.defaultQuestionCount,
+      defaultNegativeMarking: updated.defaultNegativeMarking,
+      defaultDifficulty: updated.defaultDifficulty,
+    };
+  }
+  const [created] = await db
+    .insert(systemSettings)
+    .values({
+      key: "default",
+      defaultTestDuration: input.defaultTestDuration,
+      defaultQuestionCount: input.defaultQuestionCount,
+      defaultNegativeMarking: input.defaultNegativeMarking,
+      defaultDifficulty: input.defaultDifficulty,
+      updatedAt: now,
+    })
+    .returning();
+  return {
+    defaultTestDuration: created.defaultTestDuration,
+    defaultQuestionCount: created.defaultQuestionCount,
+    defaultNegativeMarking: created.defaultNegativeMarking,
+    defaultDifficulty: created.defaultDifficulty,
+  };
+}
+
+export function buildUpiIntentUrl({
+  orderCode,
+  amountInr,
+  note,
+  vpa,
+  payeeName,
+}: {
+  orderCode: string;
+  amountInr: number;
+  note: string;
+  vpa?: string;
+  payeeName?: string;
+}): string {
+  return `upi://pay?${buildUpiQueryString({ orderCode, amountInr, note, vpa, payeeName })}`;
 }
 
 export async function generateUpiQrDataUrl(upiIntentUrl: string): Promise<string> {
@@ -214,12 +314,14 @@ export async function createYoupiPaymentSession({
   orderCode,
   amountInr,
   userId,
+  userEmail,
   planId,
   returnUrl,
 }: {
   orderCode: string;
   amountInr: number;
   userId: string;
+  userEmail?: string | null;
   planId: MembershipPlanId;
   returnUrl: string;
 }): Promise<{
@@ -229,13 +331,15 @@ export async function createYoupiPaymentSession({
   upiIntentUrl: string;
   qrDataUrl: string;
   vpa: string;
+  paymentNote: string;
 }> {
   const settings = await getPaymentSettings();
   const vpa = settings.upiVpa;
+  const paymentNote = buildPaymentNote(orderCode, userEmail);
   const fallbackIntent = buildUpiIntentUrl({
     orderCode,
     amountInr,
-    note: `AllIndiamocktest ${planId}`,
+    note: paymentNote,
     vpa: settings.upiVpa,
     payeeName: settings.payeeName,
   });
@@ -260,7 +364,14 @@ export async function createYoupiPaymentSession({
         amount: amountInr.toFixed(2),
         currency: "INR",
         returnUrl,
-        metadata: { userId, planId, platform: "AllIndiamocktest", upiVpa: settings.upiVpa },
+        metadata: {
+          userId,
+          email: userEmail ?? undefined,
+          planId,
+          platform: "AllIndiamocktest",
+          upiVpa: settings.upiVpa,
+          paymentNote,
+        },
       }),
     });
 
@@ -285,6 +396,7 @@ export async function createYoupiPaymentSession({
       upiIntentUrl: intent,
       qrDataUrl,
       vpa,
+      paymentNote,
     };
   }
 
@@ -295,6 +407,7 @@ export async function createYoupiPaymentSession({
     upiIntentUrl: fallbackIntent,
     qrDataUrl: settings.customQrDataUrl || "",
     vpa,
+    paymentNote,
   };
 }
 

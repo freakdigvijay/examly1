@@ -107,6 +107,7 @@ export type Question = {
   explanation?: string;
   explanationHi?: string | null;
   source?: string | null;
+  importSheet?: string | null;
   tags?: string[];
   createdAt?: string;
   updatedAt?: string;
@@ -222,6 +223,24 @@ export type PaymentOrder = {
   paidAt?: string | null;
 };
 
+export type MockTestTemplate = {
+  id: string;
+  title: string;
+  description: string | null;
+  examId: string | null;
+  subjectIds: string[];
+  topicIds: string[];
+  defaultDuration: number;
+  questionCount: number;
+  easyCount: number;
+  mediumCount: number;
+  hardCount: number;
+  negativeMarking: boolean;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type WorkspaceData = {
   authOptions?: { google: boolean };
   youpiConfigured?: boolean;
@@ -231,6 +250,13 @@ export type WorkspaceData = {
     customQrDataUrl: string | null;
     previewQrDataUrl: string;
   };
+  systemSettings?: {
+    defaultTestDuration: number;
+    defaultQuestionCount: number;
+    defaultNegativeMarking: boolean;
+    defaultDifficulty: string;
+  };
+  mockTests?: MockTestTemplate[];
   aiQuota?: AiQuota;
   dailyCaCount?: number;
   todayTopicCount?: number;
@@ -244,6 +270,7 @@ export type WorkspaceData = {
   topics: Topic[];
   examQuestions?: ExamQuestionMapping[];
   examQuestionCounts?: Record<string, number>;
+  subjectQuestionCounts?: Record<string, number>;
   posts: ExamPost[];
   newsletter?: { subscribers: number; subscribed: boolean };
   paymentOrders?: PaymentOrder[];
@@ -262,7 +289,35 @@ export type YoupiCheckoutSession = {
   upiIntentUrl: string;
   checkoutUrl: string | null;
   vpa: string;
+  payerEmail?: string;
+  paymentNote?: string;
   gatewayMode: "external" | "standalone";
+};
+
+export type SupportMessage = {
+  id: string;
+  userId: string;
+  senderRole: "student" | "admin";
+  senderId: string;
+  senderName: string;
+  message: string;
+  readByAdmin: boolean;
+  readByStudent: boolean;
+  createdAt: string;
+};
+
+export type SupportThread = {
+  userId: string;
+  userName: string;
+  userEmail: string;
+  userAvatar: string | null;
+  membershipTier: string;
+  status: "open" | "resolved";
+  unreadCount: number;
+  lastMessage: string;
+  lastMessageAt: string;
+  lastSenderRole: "student" | "admin";
+  messages: SupportMessage[];
 };
 
 export const MEMBERSHIP_PLANS = [

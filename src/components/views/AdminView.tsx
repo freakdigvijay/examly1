@@ -9,6 +9,8 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ClipboardList,
+  Clock3,
   Copy,
   Crown,
   Database,
@@ -21,6 +23,7 @@ import {
   Image as ImageIcon,
   Layers3,
   ListChecks,
+  MessageSquare,
   Newspaper,
   Pencil,
   Plus,
@@ -37,6 +40,7 @@ import {
   X,
 } from "lucide-react";
 import { PageHeading, StatCard } from "../SharedUi";
+import AdminSupportView from "./AdminSupportView";
 import {
   DEFAULT_EXAM_CATEGORIES,
   type CategoryItem,
@@ -157,8 +161,6 @@ type CsvTargetField =
   | "option_b"
   | "option_c"
   | "option_d"
-  | "option_e"
-  | "option_f"
   | "option_a_hi"
   | "option_b_hi"
   | "option_c_hi"
@@ -181,20 +183,18 @@ const CSV_MAPPING_FIELDS: Array<{
   required?: boolean;
   aliases: string[];
 }> = [
-  { key: "text", label: "Question Text (EN)", required: true, aliases: ["question", "question_en", "text", "question_text"] },
-  { key: "option_a", label: "Option A", required: true, aliases: ["option_a", "opt_a", "option1", "option_1", "a"] },
-  { key: "option_b", label: "Option B", required: true, aliases: ["option_b", "opt_b", "option2", "option_2", "b"] },
-  { key: "correct_answer", label: "Correct Answer", required: true, aliases: ["correct_answer", "correct", "answer", "ans", "correct_answers"] },
-  { key: "subject", label: "Subject", aliases: ["subject", "subject_name"] },
-  { key: "topic", label: "Topic", aliases: ["topic", "topic_name"] },
+  { key: "text", label: "Question Text (EN)", required: true, aliases: ["question", "question_en", "text", "question_text", "q", "title"] },
+  { key: "option_a", label: "Option A", required: true, aliases: ["option_a", "opt_a", "option1", "option_1", "a", "opt1"] },
+  { key: "option_b", label: "Option B", required: true, aliases: ["option_b", "opt_b", "option2", "option_2", "b", "opt2"] },
+  { key: "option_c", label: "Option C", required: true, aliases: ["option_c", "opt_c", "option3", "option_3", "c", "opt3"] },
+  { key: "option_d", label: "Option D", required: true, aliases: ["option_d", "opt_d", "option4", "option_4", "d", "opt4"] },
+  { key: "correct_answer", label: "Correct Answer", required: true, aliases: ["correct_answer", "correct", "answer", "ans", "correct_answers", "correct_option", "solution_key"] },
+  { key: "subject", label: "Subject", aliases: ["subject", "subject_name", "category", "subject_title"] },
+  { key: "topic", label: "Topic", aliases: ["topic", "topic_name", "chapter", "module"] },
   { key: "subtopic", label: "Subtopic", aliases: ["subtopic", "sub_topic"] },
   { key: "difficulty", label: "Difficulty", aliases: ["difficulty", "level"] },
   { key: "type", label: "Question Type", aliases: ["type", "question_type"] },
-  { key: "option_c", label: "Option C", aliases: ["option_c", "opt_c", "option3", "option_3", "c"] },
-  { key: "option_d", label: "Option D", aliases: ["option_d", "opt_d", "option4", "option_4", "d"] },
-  { key: "option_e", label: "Option E", aliases: ["option_e", "opt_e", "option5", "option_5", "e"] },
-  { key: "option_f", label: "Option F", aliases: ["option_f", "opt_f", "option6", "option_6", "f"] },
-  { key: "explanation", label: "Explanation (EN)", aliases: ["explanation", "explanation_en", "solution"] },
+  { key: "explanation", label: "Explanation (EN)", aliases: ["explanation", "explanation_en", "solution", "desc"] },
   { key: "marks", label: "Marks", aliases: ["marks", "mark"] },
   { key: "negativeMarks", label: "Negative Marks", aliases: ["negative_marks", "negative", "neg_marks"] },
   { key: "tags", label: "Tags", aliases: ["tags", "tag"] },
@@ -332,15 +332,15 @@ function parseMappedCsvRows(
     };
   }
 
-  if (
-    mapping.text === undefined ||
-    mapping.option_a === undefined ||
-    mapping.option_b === undefined ||
-    mapping.correct_answer === undefined
-  ) {
+  const missingCols: string[] = [];
+  if (mapping.text === undefined) missingCols.push("Question Text (question)");
+  if (mapping.option_a === undefined) missingCols.push("Option A (option_a)");
+  if (mapping.option_b === undefined) missingCols.push("Option B (option_b)");
+  if (mapping.correct_answer === undefined) missingCols.push("Correct Answer (correct_answer)");
+  if (missingCols.length > 0) {
     return {
       rows: [],
-      headerError: "Map the 4 required columns (Question Text, Option A, Option B, Correct Answer) below to preview rows.",
+      headerError: `Missing or unmapped required column(s) in your CSV: ${missingCols.join(", ")}. Map them below to preview rows.`,
     };
   }
 
@@ -353,19 +353,21 @@ function parseMappedCsvRows(
     };
 
     const exam = get("exam") || defaultExamName;
-    const subject = get("subject") || defaultSubjectName;
-    const topic = get("topic") || defaultTopicName;
+    const subject = get("subject") || defaultSubjectName || "General Studies";
+    const topic = get("topic") || defaultTopicName || "General";
     const subtopic = get("subtopic");
     const text = get("text");
     const textHi = get("textHi");
-    const options = [
-      get("option_a"),
-      get("option_b"),
-      get("option_c"),
-      get("option_d"),
-      get("option_e"),
-      get("option_f"),
-    ].filter(Boolean);
+    const optA = get("option_a");
+    const optB = get("option_b");
+    const optC = get("option_c");
+    const optD = get("option_d");
+    const options = [optA, optB];
+    if (optC || optD) {
+      options.push(optC || "Option C");
+      if (optD) options.push(optD);
+    }
+
     const optionsHi = [
       get("option_a_hi"),
       get("option_b_hi"),
@@ -374,7 +376,7 @@ function parseMappedCsvRows(
     ].filter(Boolean);
     const correctRaw = get("correct_answer");
     const correctAnswers = parseAnswerIndices(correctRaw, options.length);
-    const explanation = get("explanation");
+    const explanation = get("explanation") || "See solution key.";
     const explanationHi = get("explanationHi");
     const diffRaw = get("difficulty").toLowerCase();
     const difficulty: "Easy" | "Medium" | "Hard" =
@@ -394,11 +396,14 @@ function parseMappedCsvRows(
     const solutionImage = get("solutionImage");
     const language = textHi ? "Bilingual" : "English";
 
-    let error: string | undefined;
-    if (!subject) error = "Missing Subject (provide in CSV column or select a Default Subject above)";
-    else if (!text) error = "Missing Question Text (question column is empty)";
-    else if (options.length < 2) error = `Need at least 2 non-empty options (found ${options.length})`;
-    else if (!correctAnswers.length) error = `Missing or Invalid Correct Answer "${correctRaw || "-"}" (use A, B, C, D or 1, 2, 3, 4)`;
+    const missingFields: string[] = [];
+    if (!text) missingFields.push("Question Text");
+    if (!optA) missingFields.push("Option A");
+    if (!optB) missingFields.push("Option B");
+    if (!correctRaw) missingFields.push("Correct Answer");
+    else if (!correctAnswers.length) missingFields.push(`Valid Correct Answer ("${correctRaw}" invalid for ${options.length} options; use A–D)`);
+
+    const error = missingFields.length ? `Missing: ${missingFields.join(", ")}` : undefined;
 
     parsed.push({
       rowNumber: r,
@@ -455,18 +460,26 @@ function parseJsonBulkQuestions(
   const rows: BulkQuestionRow[] = arr.map((item, idx) => {
     const rec = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
     const exam = String(rec.exam ?? rec.examName ?? "").trim() || defaultExamName;
-    const subject = String(rec.subject ?? rec.subjectName ?? "").trim() || defaultSubjectName;
-    const topic = String(rec.topic ?? rec.topicName ?? "").trim() || defaultTopicName;
+    const subject = String(rec.subject ?? rec.subjectName ?? "").trim() || defaultSubjectName || "General Studies";
+    const topic = String(rec.topic ?? rec.topicName ?? "").trim() || defaultTopicName || "General";
     const subtopic = String(rec.subtopic ?? "").trim();
     const text = String(rec.text ?? rec.question ?? "").trim();
     const textHi = String(rec.textHi ?? rec.question_hi ?? "").trim();
     const options = Array.isArray(rec.options)
-      ? rec.options.map((x) => String(x ?? "").trim()).filter(Boolean).slice(0, 6)
-      : [rec.option_a, rec.option_b, rec.option_c, rec.option_d, rec.option_e, rec.option_f]
+      ? rec.options.map((x) => String(x ?? "").trim()).filter(Boolean).slice(0, 4)
+      : [
+          rec.option_a ?? rec.option1 ?? rec.a,
+          rec.option_b ?? rec.option2 ?? rec.b,
+          rec.option_c ?? rec.option3 ?? rec.c,
+          rec.option_d ?? rec.option4 ?? rec.d,
+        ]
           .map((x) => String(x ?? "").trim())
           .filter(Boolean);
+    while (options.length < 4) {
+      options.push(`Option ${String.fromCharCode(65 + options.length)}`);
+    }
     const optionsHi = Array.isArray(rec.optionsHi)
-      ? rec.optionsHi.map((x) => String(x ?? "").trim()).filter(Boolean).slice(0, 6)
+      ? rec.optionsHi.map((x) => String(x ?? "").trim()).filter(Boolean).slice(0, 4)
       : [];
 
     let correctAnswers: number[] = [];
@@ -485,7 +498,7 @@ function parseJsonBulkQuestions(
     const type: "single" | "multiple" =
       rec.type === "multiple" || correctAnswers.length > 1 ? "multiple" : "single";
     const marks = Math.max(1, Math.min(20, Math.round(Number(rec.marks) || 1)));
-    const negativeMarks = Math.max(0, Math.min(10, Math.round(Number(rec.negativeMarks ?? rec.negative_marks) || 0)));
+    const negativeMarks = Math.max(0, Math.min(10, Math.round(Number(rec.negativeMarks ?? rec.negative_marks) || 0.25)));
     const tags = Array.isArray(rec.tags)
       ? rec.tags.map((tItem) => String(tItem ?? "").trim()).filter(Boolean)
       : String(rec.tags ?? "")
@@ -494,10 +507,9 @@ function parseJsonBulkQuestions(
           .filter(Boolean);
 
     let error: string | undefined;
-    if (!subject) error = "Missing Subject (provide in JSON item or select a Default Subject above)";
-    else if (!text) error = "Missing Question Text (text or question field is empty)";
-    else if (options.length < 2) error = `Need at least 2 non-empty options (found ${options.length})`;
-    else if (!correctAnswers.length) error = "Missing or Invalid correctAnswers (provide valid index array or answer string)";
+    if (!text) error = "Missing Question Text";
+    else if (!options[0] || !options[1]) error = "Missing Option A or B";
+    else if (!correctAnswers.length) error = "Missing or Invalid correctAnswers";
 
     return {
       rowNumber: idx + 1,
@@ -513,7 +525,7 @@ function parseJsonBulkQuestions(
       optionsHi,
       type,
       correctAnswers,
-      explanation: String(rec.explanation ?? "").trim(),
+      explanation: String(rec.explanation ?? "").trim() || "See solution key.",
       explanationHi: String(rec.explanationHi ?? rec.explanation_hi ?? "").trim(),
       difficulty,
       marks,
@@ -630,6 +642,7 @@ export default function AdminView({
   const [builderTab, setBuilderTab] = useState<"assigned" | "pick">("assigned");
   const [pickerSubjectId, setPickerSubjectId] = useState("");
   const [pickerTopicIds, setPickerTopicIds] = useState<string[]>([]);
+  const [pickerTags, setPickerTags] = useState<string[]>([]);
   const [pickerDifficulty, setPickerDifficulty] = useState("");
   const [pickerSearch, setPickerSearch] = useState("");
   const [pickerSelectedIds, setPickerSelectedIds] = useState<string[]>([]);
@@ -639,6 +652,44 @@ export default function AdminView({
   const [comboMedium, setComboMedium] = useState("5");
   const [comboHard, setComboHard] = useState("2");
   const [overrideDraft, setOverrideDraft] = useState<Record<string, { marks: string; neg: string }>>({});
+  const [supportUnread, setSupportUnread] = useState(0);
+  const [testSettingsForm, setTestSettingsForm] = useState({
+    defaultTestDuration: data.systemSettings?.defaultTestDuration ?? 30,
+    defaultQuestionCount: data.systemSettings?.defaultQuestionCount ?? 25,
+    defaultNegativeMarking: data.systemSettings?.defaultNegativeMarking ?? true,
+    defaultDifficulty: data.systemSettings?.defaultDifficulty ?? "Medium",
+  });
+  const [selectedSourceToDelete, setSelectedSourceToDelete] = useState("");
+  const [confirmSheetDeleteKey, setConfirmSheetDeleteKey] = useState("");
+  const [mockTestForm, setMockTestForm] = useState<{
+    id: string;
+    title: string;
+    description: string;
+    examId: string;
+    subjectIds: string[];
+    topicIds: string[];
+    defaultDuration: number;
+    easyCount: number;
+    mediumCount: number;
+    hardCount: number;
+    negativeMarking: boolean;
+    active: boolean;
+  }>({
+    id: "",
+    title: "",
+    description: "",
+    examId: "",
+    subjectIds: [],
+    topicIds: [],
+    defaultDuration: data.systemSettings?.defaultTestDuration ?? 30,
+    easyCount: 8,
+    mediumCount: 12,
+    hardCount: 5,
+    negativeMarking: data.systemSettings?.defaultNegativeMarking ?? true,
+    active: true,
+  });
+
+
 
   // Subjects & Topics
   const [subjectEditId, setSubjectEditId] = useState("");
@@ -657,6 +708,7 @@ export default function AdminView({
   const [qbSubjectFilter, setQbSubjectFilter] = useState("");
   const [qbTopicFilter, setQbTopicFilter] = useState("");
   const [qbDiffFilter, setQbDiffFilter] = useState("");
+  const [qbImportSheetFilter, setQbImportSheetFilter] = useState("");
   const [qbPage, setQbPage] = useState(1);
   const [qbSelectedIds, setQbSelectedIds] = useState<string[]>([]);
   const [qbTargetExamId, setQbTargetExamId] = useState("");
@@ -701,6 +753,21 @@ export default function AdminView({
     };
   }, [adminTab, upiForm.upiVpa, upiForm.payeeName, upiForm.customQrDataUrl]);
 
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/support?scope=admin", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { totalUnread?: number } | null) => {
+        if (!cancelled && json && typeof json.totalUnread === "number") {
+          setSupportUnread(json.totalUnread);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [adminTab]);
+
   const categories: CategoryItem[] = useMemo(
     () => (data.categories?.length ? data.categories : DEFAULT_EXAM_CATEGORIES),
     [data.categories]
@@ -723,6 +790,28 @@ export default function AdminView({
 
   const allQuestions = useMemo(() => data.admin?.questions ?? [], [data.admin?.questions]);
   const questionById = useMemo(() => new Map(allQuestions.map((q) => [q.id, q])), [allQuestions]);
+
+  const { importSheetGroups, sourceGroups, sheetFilterOptions } = useMemo(() => {
+    const sheetCounts = new Map<string, number>();
+    const sourceCounts = new Map<string, number>();
+    for (const q of allQuestions) {
+      const sheet = q.importSheet ? q.importSheet.trim() : "";
+      const src = q.source ? q.source.trim() : "";
+      if (sheet) sheetCounts.set(sheet, (sheetCounts.get(sheet) ?? 0) + 1);
+      if (src) sourceCounts.set(src, (sourceCounts.get(src) ?? 0) + 1);
+    }
+    const sheets = Array.from(sheetCounts.entries())
+      .map(([name, count]) => ({ key: `sheet:${name}`, matchType: "importSheet" as const, name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    const sources = Array.from(sourceCounts.entries())
+      .map(([name, count]) => ({ key: `source:${name}`, matchType: "source" as const, name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    return {
+      importSheetGroups: sheets,
+      sourceGroups: sources,
+      sheetFilterOptions: [...sheets, ...sources],
+    };
+  }, [allQuestions]);
 
   // Map questionId -> active exams using it
   const examsUsingQuestionMap = useMemo(() => {
@@ -767,14 +856,23 @@ export default function AdminView({
       if (qbSubjectFilter && q.subjectId !== qbSubjectFilter) return false;
       if (qbTopicFilter && q.topicId !== qbTopicFilter) return false;
       if (qbDiffFilter && q.difficulty !== qbDiffFilter) return false;
+      if (qbImportSheetFilter) {
+        if (qbImportSheetFilter.startsWith("sheet:")) {
+          const target = qbImportSheetFilter.slice(6);
+          if ((q.importSheet ?? "").trim() !== target) return false;
+        } else if (qbImportSheetFilter.startsWith("source:")) {
+          const target = qbImportSheetFilter.slice(7);
+          if ((q.source ?? "").trim() !== target) return false;
+        }
+      }
       if (!term) return true;
       const subName = subjectMap.get(q.subjectId)?.name ?? "";
       const tpName = (q.topicId && topicMap.get(q.topicId)?.name) ?? "";
-      return `${q.questionCode || ""} ${q.id} ${q.text} ${q.textHi || ""} ${subName} ${tpName} ${q.subtopic || ""} ${(q.tags || []).join(" ")} ${q.source || ""}`
+      return `${q.questionCode || ""} ${q.id} ${q.text} ${q.textHi || ""} ${subName} ${tpName} ${q.subtopic || ""} ${(q.tags || []).join(" ")} ${q.source || ""} ${q.importSheet || ""}`
         .toLowerCase()
         .includes(term);
     });
-  }, [allQuestions, qbSubjectFilter, qbTopicFilter, qbDiffFilter, qbSearch, subjectMap, topicMap]);
+  }, [allQuestions, qbSubjectFilter, qbTopicFilter, qbDiffFilter, qbImportSheetFilter, qbSearch, subjectMap, topicMap]);
 
   const QB_PAGE_SIZE = 15;
   const qbTotalPages = Math.max(1, Math.ceil(filteredQuestions.length / QB_PAGE_SIZE));
@@ -823,20 +921,41 @@ export default function AdminView({
     [data.topics, pickerSubjectId]
   );
 
+  const availablePickerTags = useMemo(() => {
+    const counts = new Map<string, { label: string; count: number }>();
+    for (const q of allQuestions) {
+      if (pickerSubjectId && q.subjectId !== pickerSubjectId) continue;
+      for (const rawTag of q.tags ?? []) {
+        const clean = String(rawTag ?? "").trim();
+        if (!clean) continue;
+        const key = clean.toLowerCase();
+        const existing = counts.get(key);
+        if (existing) existing.count += 1;
+        else counts.set(key, { label: clean, count: 1 });
+      }
+    }
+    return Array.from(counts.values()).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  }, [allQuestions, pickerSubjectId]);
+
   const pickerMatchingQuestions = useMemo(() => {
     const term = pickerSearch.trim().toLowerCase();
     return allQuestions.filter((q) => {
       if (pickerSubjectId && q.subjectId !== pickerSubjectId) return false;
       if (pickerTopicIds.length > 0 && (!q.topicId || !pickerTopicIds.includes(q.topicId))) return false;
       if (pickerDifficulty && q.difficulty !== pickerDifficulty) return false;
+      if (pickerTags.length > 0) {
+        const qTagKeys = (q.tags ?? []).map((tg) => tg.trim().toLowerCase());
+        const hasMatch = pickerTags.some((pt) => qTagKeys.includes(pt.trim().toLowerCase()));
+        if (!hasMatch) return false;
+      }
       if (!term) return true;
       const subName = subjectMap.get(q.subjectId)?.name ?? "";
       const tpName = (q.topicId && topicMap.get(q.topicId)?.name) ?? "";
-      return `${q.questionCode || ""} ${q.id} ${q.text} ${q.subtopic || ""} ${subName} ${tpName}`
+      return `${q.questionCode || ""} ${q.id} ${q.text} ${q.subtopic || ""} ${(q.tags ?? []).join(" ")} ${subName} ${tpName}`
         .toLowerCase()
         .includes(term);
     });
-  }, [allQuestions, pickerSubjectId, pickerTopicIds, pickerDifficulty, pickerSearch, subjectMap, topicMap]);
+  }, [allQuestions, pickerSubjectId, pickerTopicIds, pickerDifficulty, pickerTags, pickerSearch, subjectMap, topicMap]);
 
   const pickerSelectedTotalMarks = useMemo(
     () =>
@@ -847,6 +966,35 @@ export default function AdminView({
       }, 0),
     [pickerSelectedIds, questionById, pickerMarksOverride]
   );
+
+  const mockFormTopics = useMemo(() => {
+    if (mockTestForm.subjectIds.length > 0) {
+      return data.topics.filter((tp) => mockTestForm.subjectIds.includes(tp.subjectId));
+    }
+    return data.topics;
+  }, [data.topics, mockTestForm.subjectIds]);
+
+  const mockFormPoolStats = useMemo(() => {
+    const mappedExamQIds = mockTestForm.examId
+      ? new Set(
+          (data.examQuestions ?? [])
+            .filter((m) => m.examId === mockTestForm.examId && !m.deleted)
+            .map((m) => m.questionId)
+        )
+      : null;
+    const pool = allQuestions.filter((q) => {
+      if (mappedExamQIds && !mappedExamQIds.has(q.id) && q.examId !== mockTestForm.examId) return false;
+      if (mockTestForm.subjectIds.length > 0 && !mockTestForm.subjectIds.includes(q.subjectId)) return false;
+      if (mockTestForm.topicIds.length > 0 && (!q.topicId || !mockTestForm.topicIds.includes(q.topicId))) return false;
+      return true;
+    });
+    return {
+      total: pool.length,
+      easy: pool.filter((q) => q.difficulty === "Easy").length,
+      medium: pool.filter((q) => q.difficulty === "Medium").length,
+      hard: pool.filter((q) => q.difficulty === "Hard").length,
+    };
+  }, [allQuestions, data.examQuestions, mockTestForm.examId, mockTestForm.subjectIds, mockTestForm.topicIds]);
 
   // Bulk Import CSV & JSON preview
   const csvRecords = useMemo(
@@ -916,6 +1064,7 @@ export default function AdminView({
     setBuilderTab(initialTab);
     setPickerSubjectId("");
     setPickerTopicIds([]);
+    setPickerTags([]);
     setPickerDifficulty("");
     setPickerSearch("");
     setPickerSelectedIds([]);
@@ -980,12 +1129,15 @@ export default function AdminView({
       <div className="admin-tabs">
         {[
           "Overview",
+          "Mock Tests",
           "Question Bank",
           "Subjects & Topics",
           "Examinations",
           "Categories",
           "Exam Updates",
+          "Support Chat",
           "UPI & QR Settings",
+          "Test Defaults",
         ].map((tab) => (
           <button
             key={tab}
@@ -995,7 +1147,15 @@ export default function AdminView({
               setConfirmDeleteKey("");
             }}
           >
-            {tab}
+            {tab === "Support Chat" ? (
+              <span className="admin-tab-with-badge">
+                <MessageSquare size={14} />
+                <span>Support Chat</span>
+                {supportUnread > 0 && <span className="support-unread-count tabular-nums">{supportUnread}</span>}
+              </span>
+            ) : (
+              tab
+            )}
           </button>
         ))}
       </div>
@@ -1006,15 +1166,21 @@ export default function AdminView({
             <StatCard icon={Users} label="Registered users" value={data.admin?.users ?? 0} note="On the platform" color="blue" />
             <StatCard icon={Database} label="Central Question Bank" value={allQuestions.length} note={`${data.subjects.length} subjects · ${data.topics.length} topics`} color="purple" />
             <StatCard icon={FolderTree} label="Categories & Exams" value={data.exams.length} note={`${categories.length} categories`} color="green" />
-            <StatCard icon={Newspaper} label="Job & Exam Updates" value={allPosts.length} note="Bilingual articles" color="orange" />
+            <StatCard icon={ClipboardList} label="Curated Mock Tests" value={(data.mockTests ?? []).length} note={`${(data.mockTests ?? []).filter((m) => m.active).length} active presets`} color="orange" />
           </div>
           <div className="card admin-welcome">
             <span className="tiny-icon blue"><Shield size={25} /></span>
             <div>
               <h2>Centralized Question Bank &amp; Exam Builder</h2>
-              <p>Create reusable subjects &amp; topics, store questions once in the Question Bank, and map any question across multiple exams without duplicating data.</p>
+              <p>Create reusable subjects &amp; topics, store questions once in the Question Bank, and publish customizable Mock Tests with default time, question mix, and negative marking.</p>
             </div>
             <div className="admin-quick-actions">
+              <button
+                className="btn btn-outline"
+                onClick={() => setAdminTab("Mock Tests")}
+              >
+                <ClipboardList size={15} /> Create Mock Test
+              </button>
               <button
                 className="btn btn-outline"
                 onClick={() => {
@@ -1472,7 +1638,6 @@ export default function AdminView({
                 )}
                 {globalSubjects.map((s) => {
                   const subTopics = data.topics.filter((tp) => tp.subjectId === s.id);
-                  const subDelKey = `sub:${s.id}`;
                   const qCount = allQuestions.filter((q) => q.subjectId === s.id).length;
                   return (
                     <div key={s.id} className="directory-item-block">
@@ -1507,26 +1672,41 @@ export default function AdminView({
                           >
                             <Pencil size={14} />
                           </button>
-                          {confirmDeleteKey === subDelKey ? (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-danger-soft"
-                              onClick={() =>
-                                run(async () => {
-                                  await post({ action: "adminDeleteSubject", id: s.id });
-                                  setConfirmDeleteKey("");
-                                  await load();
+                          <button
+                            type="button"
+                            className="icon-button"
+                            disabled={busy}
+                            title="Delete subject in one click (keeps questions & topics)"
+                            aria-label={`Delete ${s.name}`}
+                            onClick={() =>
+                              run(async () => {
+                                const res = (await post({ action: "adminDeleteSubject", id: s.id })) as {
+                                  reassignedTo?: { id: string; name: string } | null;
+                                  keptTopicsCount?: number;
+                                  keptQuestionsCount?: number;
+                                };
+                                setConfirmDeleteKey("");
+                                if (subjectEditId === s.id) {
+                                  setSubjectEditId("");
+                                  setSubjectNameInput("");
+                                  setSubjectExamIdInput("");
+                                }
+                                if (topicSubjectIdInput === s.id) {
+                                  setTopicSubjectIdInput("");
+                                }
+                                await load();
+                                if (res.reassignedTo) {
+                                  setNotice(`Subject deleted (topics & questions kept under ${res.reassignedTo.name})`);
+                                } else if ((res.keptQuestionsCount ?? 0) > 0 || (res.keptTopicsCount ?? 0) > 0) {
+                                  setNotice("Subject deleted (questions & topics kept intact)");
+                                } else {
                                   setNotice("Subject deleted");
-                                })
-                              }
-                            >
-                              Confirm
-                            </button>
-                          ) : (
-                            <button type="button" className="icon-button" title="Delete subject (safe check)" onClick={() => setConfirmDeleteKey(subDelKey)}>
-                              <Trash2 size={14} />
-                            </button>
-                          )}
+                                }
+                              })
+                            }
+                          >
+                            <Trash2 size={14} />
+                          </button>
                         </div>
                       </div>
                       {subTopics.length > 0 && (
@@ -1590,7 +1770,6 @@ export default function AdminView({
                   {examSubs.length === 0 && <p className="directory-empty">Uses global Question Bank subjects or add exam-specific subjects on the left.</p>}
                   {examSubs.map((s: Subject) => {
                     const subTopics = data.topics.filter((tp: Topic) => tp.subjectId === s.id);
-                    const subDelKey = `sub:${s.id}`;
                     const qCount = allQuestions.filter((q) => q.subjectId === s.id).length;
                     return (
                       <div key={s.id} className="directory-item-block">
@@ -1625,26 +1804,41 @@ export default function AdminView({
                             >
                               <Pencil size={14} />
                             </button>
-                            {confirmDeleteKey === subDelKey ? (
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-danger-soft"
-                                onClick={() =>
-                                  run(async () => {
-                                    await post({ action: "adminDeleteSubject", id: s.id });
-                                    setConfirmDeleteKey("");
-                                    await load();
+                            <button
+                              type="button"
+                              className="icon-button"
+                              disabled={busy}
+                              title="Delete subject in one click (keeps questions & topics)"
+                              aria-label={`Delete ${s.name}`}
+                              onClick={() =>
+                                run(async () => {
+                                  const res = (await post({ action: "adminDeleteSubject", id: s.id })) as {
+                                    reassignedTo?: { id: string; name: string } | null;
+                                    keptTopicsCount?: number;
+                                    keptQuestionsCount?: number;
+                                  };
+                                  setConfirmDeleteKey("");
+                                  if (subjectEditId === s.id) {
+                                    setSubjectEditId("");
+                                    setSubjectNameInput("");
+                                    setSubjectExamIdInput("");
+                                  }
+                                  if (topicSubjectIdInput === s.id) {
+                                    setTopicSubjectIdInput("");
+                                  }
+                                  await load();
+                                  if (res.reassignedTo) {
+                                    setNotice(`Subject deleted (topics & questions kept under ${res.reassignedTo.name})`);
+                                  } else if ((res.keptQuestionsCount ?? 0) > 0 || (res.keptTopicsCount ?? 0) > 0) {
+                                    setNotice("Subject deleted (questions & topics kept intact)");
+                                  } else {
                                     setNotice("Subject deleted");
-                                  })
-                                }
-                              >
-                                Confirm
-                              </button>
-                            ) : (
-                              <button type="button" className="icon-button" title="Delete subject" onClick={() => setConfirmDeleteKey(subDelKey)}>
-                                <Trash2 size={14} />
-                              </button>
-                            )}
+                                  }
+                                })
+                              }
+                            >
+                              <Trash2 size={14} />
+                            </button>
                           </div>
                         </div>
                         {subTopics.length > 0 && (
@@ -1790,7 +1984,38 @@ export default function AdminView({
                   <option value="Medium">Medium</option>
                   <option value="Hard">Hard</option>
                 </select>
-                {(qbSearch || qbSubjectFilter || qbTopicFilter || qbDiffFilter) && (
+                {sheetFilterOptions.length > 0 && (
+                  <select
+                    className="admin-compact-select"
+                    value={qbImportSheetFilter}
+                    onChange={(e) => {
+                      setQbImportSheetFilter(e.target.value);
+                      setConfirmSheetDeleteKey("");
+                      setQbPage(1);
+                    }}
+                  >
+                    <option value="">All Import Sheets / Sources</option>
+                    {importSheetGroups.length > 0 && (
+                      <optgroup label="Import Sheets">
+                        {importSheetGroups.map((item) => (
+                          <option key={item.key} value={item.key}>
+                            {item.name} ({item.count})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {sourceGroups.length > 0 && (
+                      <optgroup label="Reference Sources">
+                        {sourceGroups.map((item) => (
+                          <option key={item.key} value={item.key}>
+                            {item.name} ({item.count})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                )}
+                {(qbSearch || qbSubjectFilter || qbTopicFilter || qbDiffFilter || qbImportSheetFilter) && (
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
@@ -1799,6 +2024,8 @@ export default function AdminView({
                       setQbSubjectFilter("");
                       setQbTopicFilter("");
                       setQbDiffFilter("");
+                      setQbImportSheetFilter("");
+                      setConfirmSheetDeleteKey("");
                       setQbPage(1);
                     }}
                   >
@@ -1820,6 +2047,94 @@ export default function AdminView({
                   <Download size={13} /> Export JSON
                 </button>
               </div>
+
+              {sheetFilterOptions.length > 0 && (
+                <div className="qb-bulk-bar" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: "10px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", flex: 1 }}>
+                    <FileSpreadsheet size={15} />
+                    <strong>Delete by Import Sheet:</strong>
+                    <select
+                      className="admin-compact-select"
+                      style={{ minWidth: "220px" }}
+                      value={qbImportSheetFilter || selectedSourceToDelete}
+                      onChange={(e) => {
+                        setSelectedSourceToDelete(e.target.value);
+                        setQbImportSheetFilter(e.target.value);
+                        setConfirmSheetDeleteKey("");
+                        setQbPage(1);
+                      }}
+                    >
+                      <option value="">Select import sheet used during upload...</option>
+                      {importSheetGroups.length > 0 && (
+                        <optgroup label="Uploaded Import Sheets">
+                          {importSheetGroups.map((item) => (
+                            <option key={item.key} value={item.key}>
+                              {item.name} ({item.count} Qs)
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {sourceGroups.length > 0 && (
+                        <optgroup label="Reference Sources">
+                          {sourceGroups.map((item) => (
+                            <option key={item.key} value={item.key}>
+                              {item.name} ({item.count} Qs)
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  </div>
+                  {(() => {
+                    const activeKey = qbImportSheetFilter || selectedSourceToDelete;
+                    const chosen = sheetFilterOptions.find((o) => o.key === activeKey);
+                    if (!chosen) return null;
+                    const confirmKey = `table-sheet:${chosen.key}`;
+                    if (confirmSheetDeleteKey === confirmKey) {
+                      return (
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger-soft"
+                            disabled={busy}
+                            onClick={() =>
+                              run(async () => {
+                                const res = (await post({
+                                  action: "adminDeleteQuestionsBySource",
+                                  importSheet: chosen.matchType === "importSheet" ? chosen.name : undefined,
+                                  source: chosen.matchType === "source" ? chosen.name : undefined,
+                                  matchType: chosen.matchType,
+                                })) as { deletedCount?: number };
+                                setConfirmSheetDeleteKey("");
+                                setSelectedSourceToDelete("");
+                                setQbImportSheetFilter("");
+                                setQbSelectedIds([]);
+                                await load();
+                                setNotice(`Deleted ${res.deletedCount ?? chosen.count} question(s) from "${chosen.name}".`);
+                              })
+                            }
+                          >
+                            <Trash2 size={13} /> Confirm Delete ({chosen.count} Qs)
+                          </button>
+                          <button type="button" className="btn btn-outline btn-sm" onClick={() => setConfirmSheetDeleteKey("")}>
+                            Cancel
+                          </button>
+                        </div>
+                      );
+                    }
+                    return (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger-soft"
+                        disabled={busy}
+                        onClick={() => setConfirmSheetDeleteKey(confirmKey)}
+                      >
+                        <Trash2 size={13} /> Delete All {chosen.count} Questions from &ldquo;{chosen.name}&rdquo;
+                      </button>
+                    );
+                  })()}
+                </div>
+              )}
 
               {qbSelectedIds.length > 0 && (
                 <div className="qb-bulk-bar">
@@ -2003,6 +2318,7 @@ export default function AdminView({
                             <div className="qb-preview-cell">
                               <strong>{q.text}</strong>
                               <div className="qb-meta-badges">
+                                {q.importSheet && <span className="tag info"><FileSpreadsheet size={10} /> {q.importSheet}</span>}
                                 {q.subtopic && <span className="tag neutral">{q.subtopic}</span>}
                                 {q.image && <span className="tag info"><ImageIcon size={10} /> Image</span>}
                                 {q.textHi && <span className="tag neutral">हिंदी</span>}
@@ -2048,6 +2364,7 @@ export default function AdminView({
                                 <button
                                   type="button"
                                   className="btn btn-sm btn-danger-soft"
+                                  disabled={busy}
                                   onClick={async () => {
                                     setConfirmDeleteKey("");
                                     setError("");
@@ -2073,7 +2390,7 @@ export default function AdminView({
                                   Confirm
                                 </button>
                               ) : (
-                                <button type="button" className="icon-button" title="Delete" onClick={() => setConfirmDeleteKey(delKey)}>
+                                <button type="button" className="icon-button" title="Delete" disabled={busy} onClick={() => setConfirmDeleteKey(delKey)}>
                                   <Trash2 size={14} />
                                 </button>
                               )}
@@ -2688,6 +3005,15 @@ export default function AdminView({
               </div>
 
               <label className="field">
+                <span>Import Sheet Name (saved on all questions in this batch so you can filter or delete this sheet later)</span>
+                <input
+                  placeholder={`e.g. ssc-cgl-quant-set1.${bulkFormat}`}
+                  value={bulkFileName}
+                  onChange={(e) => setBulkFileName(e.target.value)}
+                />
+              </label>
+
+              <label className="field">
                 <span>Paste {bulkFormat.toUpperCase()} content directly (UTF-8 supported)</span>
                 <textarea
                   className="csv-textarea"
@@ -2804,30 +3130,49 @@ export default function AdminView({
                 <button
                   type="button"
                   className="btn btn-primary"
-                  disabled={busy || validBulkRows.length === 0 || validBulkRows.length > 500}
+                  disabled={busy || validBulkRows.length === 0}
                   onClick={() =>
                     run(async () => {
-                      const res = (await post({
-                        action: "adminBulkQuestions",
-                        rows: validBulkRows,
-                        defaultExamId: bulkDefaultExamId,
-                        defaultSubjectId: bulkDefaultSubjectId,
-                        defaultTopicId: bulkDefaultTopicId,
-                        autoCreateHierarchy: bulkAutoCreate,
-                      })) as {
-                        importedCount?: number;
-                        createdSubjectsCount?: number;
-                        createdTopicsCount?: number;
-                        failedRows?: Array<{ rowNumber: number; reason: string }>;
-                      };
-                      setBulkServerFailures(res.failedRows ?? []);
+                      const batchSize = 250;
+                      let totalImported = 0;
+                      let totalCreatedSubjects = 0;
+                      let totalCreatedTopics = 0;
+                      const allFailures: Array<{ rowNumber: number; reason: string }> = [];
+
+                      const resolvedSheetName =
+                        bulkFileName.trim() ||
+                        `import-${new Date().toISOString().slice(0, 16).replace("T", "-")}.${bulkFormat}`;
+
+                      for (let start = 0; start < validBulkRows.length; start += batchSize) {
+                        const batch = validBulkRows.slice(start, start + batchSize);
+                        const res = (await post({
+                          action: "adminBulkQuestions",
+                          rows: batch,
+                          importSheet: resolvedSheetName,
+                          defaultExamId: bulkDefaultExamId,
+                          defaultSubjectId: bulkDefaultSubjectId,
+                          defaultTopicId: bulkDefaultTopicId,
+                          autoCreateHierarchy: bulkAutoCreate,
+                        })) as {
+                          importedCount?: number;
+                          createdSubjectsCount?: number;
+                          createdTopicsCount?: number;
+                          failedRows?: Array<{ rowNumber: number; reason: string }>;
+                        };
+                        totalImported += res.importedCount ?? 0;
+                        totalCreatedSubjects += res.createdSubjectsCount ?? 0;
+                        totalCreatedTopics += res.createdTopicsCount ?? 0;
+                        if (res.failedRows?.length) allFailures.push(...res.failedRows);
+                      }
+
+                      setBulkServerFailures(allFailures);
                       await load();
                       setNotice(
-                        `Imported ${res.importedCount ?? 0} question(s) into Question Bank` +
-                          (res.createdSubjectsCount ? `, ${res.createdSubjectsCount} new subject(s)` : "") +
-                          (res.createdTopicsCount ? `, ${res.createdTopicsCount} new topic(s)` : "")
+                        `Imported ${totalImported} question(s) from "${resolvedSheetName}" into Question Bank` +
+                          (totalCreatedSubjects ? `, ${totalCreatedSubjects} new subject(s)` : "") +
+                          (totalCreatedTopics ? `, ${totalCreatedTopics} new topic(s)` : "")
                       );
-                      if (!(res.failedRows?.length)) {
+                      if (!allFailures.length) {
                         setBulkRawText("");
                         setBulkFileName("");
                         setCsvColumnMap({});
@@ -2836,13 +3181,95 @@ export default function AdminView({
                   }
                 >
                   <Upload size={15} />
-                  {validBulkRows.length > 500
-                    ? "Max 500 rows per batch"
-                    : `Import ${validBulkRows.length} Valid Question${validBulkRows.length === 1 ? "" : "s"}`}
+                  {`Import ${validBulkRows.length} Valid Question${validBulkRows.length === 1 ? "" : "s"}`}
                 </button>
                 <button type="button" className="btn btn-outline" onClick={() => setQbSubView("table")}>
                   Back to Table
                 </button>
+              </div>
+            </div>
+          )}
+          {qbSubView === "bulk" && (
+            <div className="card admin-form" style={{ marginTop: "24px" }}>
+              <h2>Delete Questions by Import Sheet / Source</h2>
+              <p className="form-help">Select the import sheet file name used at the time of import to delete all questions belonging to that batch in one click.</p>
+              <div style={{ display: "flex", gap: "12px", alignItems: "center", flexWrap: "wrap", marginTop: "12px" }}>
+                <select
+                  className="admin-compact-select"
+                  style={{ flex: 1, minWidth: "240px", height: "42px" }}
+                  value={selectedSourceToDelete}
+                  onChange={(e) => {
+                    setSelectedSourceToDelete(e.target.value);
+                    setConfirmSheetDeleteKey("");
+                  }}
+                >
+                  <option value="">Select import sheet / source...</option>
+                  {importSheetGroups.length > 0 && (
+                    <optgroup label="Uploaded Import Sheets">
+                      {importSheetGroups.map((item) => (
+                        <option key={item.key} value={item.key}>
+                          {item.name} ({item.count} questions)
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {sourceGroups.length > 0 && (
+                    <optgroup label="Reference Sources">
+                      {sourceGroups.map((item) => (
+                        <option key={item.key} value={item.key}>
+                          {item.name} ({item.count} questions)
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+                {(() => {
+                  const chosen = sheetFilterOptions.find((o) => o.key === selectedSourceToDelete);
+                  const confirmKey = chosen ? `bulk-sheet:${chosen.key}` : "";
+                  if (chosen && confirmSheetDeleteKey === confirmKey) {
+                    return (
+                      <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                        <button
+                          type="button"
+                          className="btn btn-danger-soft"
+                          disabled={busy}
+                          onClick={() =>
+                            run(async () => {
+                              const res = (await post({
+                                action: "adminDeleteQuestionsBySource",
+                                importSheet: chosen.matchType === "importSheet" ? chosen.name : undefined,
+                                source: chosen.matchType === "source" ? chosen.name : undefined,
+                                matchType: chosen.matchType,
+                              })) as { deletedCount?: number };
+                              setConfirmSheetDeleteKey("");
+                              setSelectedSourceToDelete("");
+                              setQbImportSheetFilter("");
+                              await load();
+                              setNotice(`Successfully deleted ${res.deletedCount ?? chosen.count} questions from "${chosen.name}".`);
+                            })
+                          }
+                        >
+                          <Trash2 size={15} /> Confirm Delete ({chosen.count} Qs)
+                        </button>
+                        <button type="button" className="btn btn-outline" onClick={() => setConfirmSheetDeleteKey("")}>
+                          Cancel
+                        </button>
+                      </div>
+                    );
+                  }
+                  return (
+                    <button
+                      type="button"
+                      className="btn btn-danger-soft"
+                      disabled={busy || !chosen}
+                      onClick={() => {
+                        if (chosen) setConfirmSheetDeleteKey(confirmKey);
+                      }}
+                    >
+                      <Trash2 size={15} /> Delete Import Sheet
+                    </button>
+                  );
+                })()}
               </div>
             </div>
           )}
@@ -3028,6 +3455,555 @@ export default function AdminView({
                   <Crown size={14} /> View Membership Checkout
                 </Link>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {adminTab === "Mock Tests" && (
+        <div className="admin-two-col">
+          <div className="card admin-form">
+            <h2>{mockTestForm.id ? "Edit Mock Test Preset" : "Create Curated Mock Test"}</h2>
+            <p className="form-help" style={{ marginBottom: "16px", fontSize: "12px", color: "var(--muted)" }}>
+              Set default time, Easy/Medium/Hard question mix, negative marking, subjects, and topics. Students can launch with your defaults or customize any parameter for their own attempt.
+            </p>
+            <label className="field">
+              <span>Mock Test Title</span>
+              <input
+                placeholder="e.g. SSC CGL Tier-1 Balanced Mock #1"
+                value={mockTestForm.title}
+                onChange={(e) => setMockTestForm((f) => ({ ...f, title: e.target.value }))}
+              />
+            </label>
+            <label className="field">
+              <span>Description (Optional)</span>
+              <input
+                placeholder="e.g. Quant + Reasoning mixed speed & accuracy drill"
+                value={mockTestForm.description}
+                onChange={(e) => setMockTestForm((f) => ({ ...f, description: e.target.value }))}
+              />
+            </label>
+            <label className="field">
+              <span>Target Examination (Optional)</span>
+              <select
+                value={mockTestForm.examId}
+                onChange={(e) => setMockTestForm((f) => ({ ...f, examId: e.target.value }))}
+              >
+                <option value="">All Examinations / Cross-Exam Bank</option>
+                {data.exams.map((e) => (
+                  <option key={e.id} value={e.id}>{e.name} ({e.category})</option>
+                ))}
+              </select>
+            </label>
+
+            <div className="field">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
+                <span>Default Subjects ({mockTestForm.subjectIds.length === 0 ? "All" : mockTestForm.subjectIds.length} selected)</span>
+                <div style={{ display: "flex", gap: "10px" }}>
+                  <button
+                    type="button"
+                    className="text-action"
+                    onClick={() => setMockTestForm((f) => ({ ...f, subjectIds: data.subjects.map((s) => s.id) }))}
+                  >
+                    Select All
+                  </button>
+                  {mockTestForm.subjectIds.length > 0 && (
+                    <button
+                      type="button"
+                      className="text-action"
+                      onClick={() => setMockTestForm((f) => ({ ...f, subjectIds: [], topicIds: [] }))}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="chip-list topics-list" style={{ maxHeight: "140px" }}>
+                {data.subjects.map((s) => {
+                  const chosen = mockTestForm.subjectIds.includes(s.id);
+                  return (
+                    <button
+                      type="button"
+                      key={s.id}
+                      className={`filter-chip ${chosen ? "chosen" : ""}`}
+                      onClick={() =>
+                        setMockTestForm((f) => {
+                          const nextSubs = chosen
+                            ? f.subjectIds.filter((id) => id !== s.id)
+                            : [...f.subjectIds, s.id];
+                          const validTopicIds = new Set(
+                            data.topics
+                              .filter((tp) => nextSubs.length === 0 || nextSubs.includes(tp.subjectId))
+                              .map((tp) => tp.id)
+                          );
+                          return {
+                            ...f,
+                            subjectIds: nextSubs,
+                            topicIds: f.topicIds.filter((tid) => validTopicIds.has(tid)),
+                          };
+                        })
+                      }
+                    >
+                      {chosen && <Check size={12} />} {subjectDisplayLabel(s)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="field">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
+                <span>Default Topics ({mockTestForm.topicIds.length === 0 ? "All matching" : mockTestForm.topicIds.length} selected)</span>
+                {mockTestForm.topicIds.length > 0 && (
+                  <button
+                    type="button"
+                    className="text-action"
+                    onClick={() => setMockTestForm((f) => ({ ...f, topicIds: [] }))}
+                  >
+                    Clear Topics
+                  </button>
+                )}
+              </div>
+              <div className="chip-list topics-list" style={{ maxHeight: "150px" }}>
+                {mockFormTopics.map((tp) => {
+                  const chosen = mockTestForm.topicIds.includes(tp.id);
+                  const parentSub = subjectMap.get(tp.subjectId);
+                  return (
+                    <button
+                      type="button"
+                      key={tp.id}
+                      className={`filter-chip ${chosen ? "chosen" : ""}`}
+                      onClick={() =>
+                        setMockTestForm((f) => ({
+                          ...f,
+                          topicIds: chosen
+                            ? f.topicIds.filter((id) => id !== tp.id)
+                            : [...f.topicIds, tp.id],
+                        }))
+                      }
+                    >
+                      {chosen && <Check size={12} />} {tp.name}
+                      {parentSub && mockTestForm.subjectIds.length !== 1 ? ` · ${parentSub.name}` : ""}
+                    </button>
+                  );
+                })}
+                {mockFormTopics.length === 0 && (
+                  <small style={{ color: "var(--muted)" }}>No topics available for selected subjects.</small>
+                )}
+              </div>
+            </div>
+
+            <div className="field">
+              <span>Default Time Limit (Minutes — set 0 for Untimed)</span>
+              <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                <input
+                  type="number"
+                  min={0}
+                  max={180}
+                  style={{ width: "110px" }}
+                  value={mockTestForm.defaultDuration}
+                  onChange={(e) =>
+                    setMockTestForm((f) => ({
+                      ...f,
+                      defaultDuration: Math.min(180, Math.max(0, Number(e.target.value) || 0)),
+                    }))
+                  }
+                />
+                {[0, 15, 20, 30, 45, 60, 90].map((minsVal) => (
+                  <button
+                    type="button"
+                    key={minsVal}
+                    className={`filter-chip ${mockTestForm.defaultDuration === minsVal ? "chosen" : ""}`}
+                    onClick={() => setMockTestForm((f) => ({ ...f, defaultDuration: minsVal }))}
+                  >
+                    {minsVal === 0 ? "Untimed" : `${minsVal}m`}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field">
+              <span>
+                Default Question Mix — Total:{" "}
+                <strong className="tabular-nums">
+                  {mockTestForm.easyCount + mockTestForm.mediumCount + mockTestForm.hardCount} Questions
+                </strong>
+              </span>
+              <div className="field-grid triple">
+                <label className="field" style={{ marginBottom: 0 }}>
+                  <span>Easy</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={mockTestForm.easyCount}
+                    onChange={(e) =>
+                      setMockTestForm((f) => ({ ...f, easyCount: Math.min(100, Math.max(0, Number(e.target.value) || 0)) }))
+                    }
+                  />
+                </label>
+                <label className="field" style={{ marginBottom: 0 }}>
+                  <span>Medium</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={mockTestForm.mediumCount}
+                    onChange={(e) =>
+                      setMockTestForm((f) => ({ ...f, mediumCount: Math.min(100, Math.max(0, Number(e.target.value) || 0)) }))
+                    }
+                  />
+                </label>
+                <label className="field" style={{ marginBottom: 0 }}>
+                  <span>Hard</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={mockTestForm.hardCount}
+                    onChange={(e) =>
+                      setMockTestForm((f) => ({ ...f, hardCount: Math.min(100, Math.max(0, Number(e.target.value) || 0)) }))
+                    }
+                  />
+                </label>
+              </div>
+              <small style={{ color: "var(--muted)", marginTop: "6px", display: "block" }}>
+                Available in Bank for selected scope: {mockFormPoolStats.total} Qs (Easy: {mockFormPoolStats.easy} · Medium: {mockFormPoolStats.medium} · Hard: {mockFormPoolStats.hard})
+              </small>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginBottom: "16px" }}>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={mockTestForm.negativeMarking}
+                  onChange={(e) => setMockTestForm((f) => ({ ...f, negativeMarking: e.target.checked }))}
+                />
+                Enable Negative Marking by default (-0.25 per wrong answer)
+              </label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={mockTestForm.active}
+                  onChange={(e) => setMockTestForm((f) => ({ ...f, active: e.target.checked }))}
+                />
+                Publish &amp; make visible to students
+              </label>
+            </div>
+
+            <div className="admin-form-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    const total = mockTestForm.easyCount + mockTestForm.mediumCount + mockTestForm.hardCount;
+                    await post({
+                      action: "adminSaveMockTest",
+                      ...mockTestForm,
+                      examId: mockTestForm.examId || null,
+                      questionCount: total,
+                    });
+                    setMockTestForm({
+                      id: "",
+                      title: "",
+                      description: "",
+                      examId: "",
+                      subjectIds: [],
+                      topicIds: [],
+                      defaultDuration: data.systemSettings?.defaultTestDuration ?? 30,
+                      easyCount: 8,
+                      mediumCount: 12,
+                      hardCount: 5,
+                      negativeMarking: data.systemSettings?.defaultNegativeMarking ?? true,
+                      active: true,
+                    });
+                    await load();
+                    setNotice(mockTestForm.id ? "Mock test updated" : "Mock test created");
+                  })
+                }
+              >
+                <Save size={15} /> {mockTestForm.id ? "Save Mock Test" : "Create Mock Test"}
+              </button>
+              {mockTestForm.id && (
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() =>
+                    setMockTestForm({
+                      id: "",
+                      title: "",
+                      description: "",
+                      examId: "",
+                      subjectIds: [],
+                      topicIds: [],
+                      defaultDuration: data.systemSettings?.defaultTestDuration ?? 30,
+                      easyCount: 8,
+                      mediumCount: 12,
+                      hardCount: 5,
+                      negativeMarking: data.systemSettings?.defaultNegativeMarking ?? true,
+                      active: true,
+                    })
+                  }
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="card admin-table">
+            <h2>Configured Mock Tests <span>({(data.mockTests ?? []).length})</span></h2>
+            {(data.mockTests ?? []).length === 0 ? (
+              <div className="qb-empty-builder" style={{ padding: "32px 16px" }}>
+                <p>No mock tests created yet. Use the form on the left to publish your first Mock Test preset with default time, question mix, negative marking, subjects, and topics.</p>
+              </div>
+            ) : (
+              (data.mockTests ?? []).map((mt) => {
+                const delKey = `mt:${mt.id}`;
+                const subNames = mt.subjectIds
+                  .map((sid) => subjectMap.get(sid)?.name)
+                  .filter((n): n is string => Boolean(n));
+                const topicNames = mt.topicIds
+                  .map((tid) => topicMap.get(tid)?.name)
+                  .filter((n): n is string => Boolean(n));
+                const exName = mt.examId ? examNameMap.get(mt.examId) : null;
+                return (
+                  <div className="admin-list-row" key={mt.id} style={{ alignItems: "flex-start", gap: "12px" }}>
+                    <span className="exam-icon blue" style={{ marginTop: "2px" }}>
+                      <ClipboardList size={16} />
+                    </span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <strong>{mt.title}</strong>
+                        <span className={`tag ${mt.active ? "success" : "neutral"}`}>
+                          {mt.active ? "Active" : "Hidden"}
+                        </span>
+                      </div>
+                      {mt.description && <small style={{ display: "block", marginTop: "3px" }}>{mt.description}</small>}
+                      <small style={{ display: "block", marginTop: "4px", color: "var(--text)" }}>
+                        <Clock3 size={11} style={{ display: "inline", verticalAlign: "-1px", marginRight: "4px" }} />
+                        {mt.defaultDuration === 0 ? "Untimed" : `${mt.defaultDuration} min`} ·{" "}
+                        {mt.questionCount} Qs ({mt.easyCount}E / {mt.mediumCount}M / {mt.hardCount}H) ·{" "}
+                        {mt.negativeMarking ? "Negative Marking: -0.25" : "No Negative Marking"}
+                      </small>
+                      <small style={{ display: "block", marginTop: "3px" }}>
+                        {exName ? `Exam: ${exName} · ` : "All Exams · "}
+                        Subjects: {subNames.length ? subNames.join(", ") : "All"} ·{" "}
+                        Topics: {topicNames.length ? topicNames.join(", ") : "All"}
+                      </small>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: "4px", flex: "none" }}>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        title={mt.active ? "Hide from students" : "Publish to students"}
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => {
+                            await post({ action: "adminToggleMockTest", id: mt.id, active: !mt.active });
+                            await load();
+                            setNotice(mt.active ? "Mock test hidden" : "Mock test published");
+                          })
+                        }
+                      >
+                        {mt.active ? <Eye size={15} /> : <EyeOff size={15} />}
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        title="Edit mock test"
+                        onClick={() =>
+                          setMockTestForm({
+                            id: mt.id,
+                            title: mt.title,
+                            description: mt.description || "",
+                            examId: mt.examId || "",
+                            subjectIds: mt.subjectIds,
+                            topicIds: mt.topicIds,
+                            defaultDuration: mt.defaultDuration,
+                            easyCount: mt.easyCount,
+                            mediumCount: mt.mediumCount,
+                            hardCount: mt.hardCount,
+                            negativeMarking: mt.negativeMarking,
+                            active: mt.active,
+                          })
+                        }
+                      >
+                        <Pencil size={15} />
+                      </button>
+                      {confirmDeleteKey === delKey ? (
+                        <div style={{ display: "flex", gap: "4px" }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger-soft"
+                            disabled={busy}
+                            onClick={() =>
+                              run(async () => {
+                                await post({ action: "adminDeleteMockTest", id: mt.id });
+                                setConfirmDeleteKey("");
+                                if (mockTestForm.id === mt.id) {
+                                  setMockTestForm((f) => ({ ...f, id: "", title: "" }));
+                                }
+                                await load();
+                                setNotice("Mock test deleted");
+                              })
+                            }
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            onClick={() => setConfirmDeleteKey("")}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="icon-button"
+                          title="Delete mock test"
+                          onClick={() => setConfirmDeleteKey(delKey)}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {adminTab === "Test Defaults" && (
+        <div className="card admin-form" style={{ maxWidth: "640px", margin: "0 auto" }}>
+          <h2>Default Mock Test &amp; Sectional Test Parameters</h2>
+          <p className="form-help">Configure default test duration, question count, negative marking, and difficulty for mock tests and practice sessions. Students can customize these when starting a test.</p>
+          <label className="field">
+            <span>Default Test Duration (minutes)</span>
+            <input
+              type="number"
+              min="5"
+              max="180"
+              value={testSettingsForm.defaultTestDuration}
+              onChange={(e) => setTestSettingsForm((f) => ({ ...f, defaultTestDuration: Number(e.target.value) || 30 }))}
+            />
+          </label>
+          <label className="field">
+            <span>Default Question Count</span>
+            <input
+              type="number"
+              min="5"
+              max="100"
+              value={testSettingsForm.defaultQuestionCount}
+              onChange={(e) => setTestSettingsForm((f) => ({ ...f, defaultQuestionCount: Number(e.target.value) || 25 }))}
+            />
+          </label>
+          <label className="checkbox-row" style={{ marginTop: "12px", marginBottom: "12px" }}>
+            <input
+              type="checkbox"
+              checked={testSettingsForm.defaultNegativeMarking}
+              onChange={(e) => setTestSettingsForm((f) => ({ ...f, defaultNegativeMarking: e.target.checked }))}
+            />
+            Enable negative marking by default (-0.25 marks per incorrect answer)
+          </label>
+          <label className="field">
+            <span>Default Difficulty Mix</span>
+            <select
+              value={testSettingsForm.defaultDifficulty}
+              onChange={(e) => setTestSettingsForm((f) => ({ ...f, defaultDifficulty: e.target.value }))}
+            >
+              <option value="Medium">Medium</option>
+              <option value="Easy">Easy</option>
+              <option value="Hard">Hard</option>
+              <option value="Mixed">Mixed (Balanced)</option>
+            </select>
+          </label>
+          <div className="admin-form-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await post({ action: "adminSystemSettings", ...testSettingsForm });
+                  await load();
+                  setNotice("Default test parameters updated successfully.");
+                })
+              }
+            >
+              <Save size={15} /> Save Default Test Settings
+            </button>
+          </div>
+        </div>
+      )}
+
+      {adminTab === "Support Chat" && (
+        <AdminSupportView
+          onUnreadChange={setSupportUnread}
+          setNotice={setNotice}
+          setError={setError}
+        />
+      )}
+
+      {forceDeletePrompt && (
+        <div className="modal-backdrop" onClick={() => setForceDeletePrompt(null)}>
+          <div className="modal-card qb-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">SAFE DELETE GUARD</span>
+                <h2>Question Assigned to Active Exam(s)</h2>
+              </div>
+              <button type="button" className="icon-button" onClick={() => setForceDeletePrompt(null)}>
+                <X size={20} />
+              </button>
+            </div>
+            <div className="qb-modal-body">
+              <div className="csv-alert error">
+                <AlertCircle size={16} />
+                <span>{forceDeletePrompt.message}</span>
+              </div>
+              {forceDeletePrompt.inUseExams.length > 0 && (
+                <div className="qb-used-exams-box">
+                  <strong>Linked Exams</strong>
+                  <div className="qb-meta-badges">
+                    {forceDeletePrompt.inUseExams.map((u) => (
+                      <span key={u.id} className="tag info">{u.name}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="modal-footer-actions">
+              <button type="button" className="btn btn-outline" onClick={() => setForceDeletePrompt(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger-soft"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    if (forceDeletePrompt.mode === "single") {
+                      await post({ action: "adminDeleteQuestion", id: forceDeletePrompt.ids[0], force: true });
+                      setNotice("Question unlinked from exams and deleted");
+                    } else {
+                      await post({ action: "adminBulkDeleteQuestions", ids: forceDeletePrompt.ids, force: true });
+                      setQbSelectedIds([]);
+                      setNotice("Selected questions unlinked from exams and deleted");
+                    }
+                    setForceDeletePrompt(null);
+                    await load();
+                  })
+                }
+              >
+                <Trash2 size={14} /> Force Unlink &amp; Delete
+              </button>
             </div>
           </div>
         </div>
@@ -3338,7 +4314,7 @@ export default function AdminView({
             {builderTab === "pick" && (
               <div className="qb-builder-body">
                 <div className="qb-picker-filters">
-                  <div className="field-grid triple">
+                  <div className="field-grid qb-picker-filter-grid">
                     <label className="field">
                       <span>1. Subject</span>
                       <select
@@ -3364,9 +4340,26 @@ export default function AdminView({
                       </select>
                     </label>
                     <label className="field">
-                      <span>3. Search Question Bank</span>
+                      <span>3. Filter by Tag</span>
+                      <select
+                        value={pickerTags.length === 1 ? pickerTags[0] : ""}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPickerTags(val ? [val] : []);
+                        }}
+                      >
+                        <option value="">All Tags ({availablePickerTags.length})</option>
+                        {availablePickerTags.map((tg) => (
+                          <option key={tg.label} value={tg.label}>
+                            {tg.label} ({tg.count})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="field">
+                      <span>4. Search Question Bank</span>
                       <input
-                        placeholder="Search by text or ID (Q-001)..."
+                        placeholder="Search text, ID, or tag..."
                         value={pickerSearch}
                         onChange={(e) => setPickerSearch(e.target.value)}
                       />
@@ -3391,6 +4384,49 @@ export default function AdminView({
                               }
                             >
                               {chosen && <Check size={12} />} {tp.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {availablePickerTags.length > 0 && (
+                    <div className="field">
+                      <div className="qb-tag-filter-head">
+                        <span>Question Tags (Select one or multiple tags)</span>
+                        {pickerTags.length > 0 && (
+                          <button
+                            type="button"
+                            className="text-action"
+                            onClick={() => setPickerTags([])}
+                          >
+                            Clear tags ({pickerTags.length})
+                          </button>
+                        )}
+                      </div>
+                      <div className="chip-list qb-topic-chips">
+                        {availablePickerTags.slice(0, 35).map((tg) => {
+                          const chosen = pickerTags.some(
+                            (pt) => pt.toLowerCase() === tg.label.toLowerCase()
+                          );
+                          return (
+                            <button
+                              type="button"
+                              key={tg.label}
+                              className={`filter-chip ${chosen ? "chosen" : ""}`}
+                              onClick={() =>
+                                setPickerTags((prev) => {
+                                  const exists = prev.some(
+                                    (pt) => pt.toLowerCase() === tg.label.toLowerCase()
+                                  );
+                                  return exists
+                                    ? prev.filter((pt) => pt.toLowerCase() !== tg.label.toLowerCase())
+                                    : [...prev, tg.label];
+                                })
+                              }
+                            >
+                              {chosen ? <Check size={12} /> : <Tag size={11} />} {tg.label} ({tg.count})
                             </button>
                           );
                         })}
@@ -3516,6 +4552,9 @@ export default function AdminView({
                             </span>
                             <span className="tag neutral">{sub?.name}{tp ? ` · ${tp.name}` : ""}</span>
                             <span className="tag neutral">+{q.marks}m</span>
+                            {(q.tags ?? []).slice(0, 3).map((tg) => (
+                              <span key={tg} className="tag info"><Tag size={10} /> {tg}</span>
+                            ))}
                             {alreadyInExam && <span className="tag success"><CheckCircle2 size={11} /> Already in Exam</span>}
                           </div>
                           <strong>{q.text}</strong>
