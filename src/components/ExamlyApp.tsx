@@ -52,7 +52,6 @@ import {
   Trophy,
   Check,
   AlertCircle,
-  UserRound,
   Camera,
   Lightbulb,
   Maximize2,
@@ -163,7 +162,6 @@ const modes = [
 
 const ACTIVE_TEST_STORAGE_KEY = "aimt_active_test_v1";
 const DEMO_WORKSPACE_STORAGE_KEY = "aimt_demo_workspace_v1";
-const DEMO_USER_ID = "demo-client-user";
 
 type PersistedActiveTest = {
   attempt: Attempt;
@@ -373,7 +371,7 @@ export default function ExamlyApp({
     try { localStorage.removeItem(key); } catch {}
   };
 
-  const isDemoClient = data?.user?.id === DEMO_USER_ID;
+  const isDemoClient = false;
 
   const persistActiveTest = useCallback((snapshot: PersistedActiveTest) => {
     writeStorage(ACTIVE_TEST_STORAGE_KEY, JSON.stringify(snapshot));
@@ -524,22 +522,7 @@ export default function ExamlyApp({
       }
 
       const hasQueryAction = Boolean(window.location.search);
-      // Pure anonymous guests stay Zero-DB; restore cached Demo Mode workspace if previously opened
-      if (!pendingAuthSync && !hasQueryAction) {
-        const cachedDemoRaw = readStorage(DEMO_WORKSPACE_STORAGE_KEY);
-        if (cachedDemoRaw) {
-          try {
-            const demoData = JSON.parse(cachedDemoRaw) as WorkspaceData;
-            if (demoData?.user?.id === DEMO_USER_ID) {
-              setData((prev) => ({
-                ...(prev ?? demoData),
-                ...demoData,
-              }));
-              setProfile((p) => ({ ...p, name: demoData.user?.name || "Riya Sharma (Demo)" }));
-            }
-          } catch {}
-        }
-      }
+      removeStorage(DEMO_WORKSPACE_STORAGE_KEY);
 
       if (!initialData || pendingAuthSync || hasQueryAction) {
         void load();
@@ -547,7 +530,7 @@ export default function ExamlyApp({
       const code = new URLSearchParams(window.location.search).get("authError");
       if (code) {
         const messages: Record<string, string> = {
-          "google-not-configured": "Google sign-in is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or use email sign-in.",
+          "google-not-configured": "Google sign-in is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in your environment or Cloudflare Worker secrets, or use email sign-in below.",
           "google-denied": "Google sign-in was cancelled.",
           "google-invalid-state": "The Google sign-in session expired. Please try again.",
           "google-email-unverified": "Please use a Google account with a verified email address.",
@@ -944,116 +927,6 @@ export default function ExamlyApp({
     setDemoQuestionsPool(combined);
     return combined;
   }, [demoQuestionsPool]);
-
-  const activateClientDemoMode = useCallback(async () => {
-    await run(async () => {
-      if (lang === "hi") void ensureHindiLoaded();
-      const staticQs = await fetchStaticQuestionsClient();
-      const now = Date.now();
-      const examCounts: Record<string, number> = {};
-      const subjectCounts: Record<string, number> = {};
-      for (const q of staticQs) {
-        if (q.examId) examCounts[q.examId] = (examCounts[q.examId] ?? 0) + 1;
-        if (q.subjectId) subjectCounts[q.subjectId] = (subjectCounts[q.subjectId] ?? 0) + 1;
-      }
-
-      const sampleBm = staticQs.slice(0, 3);
-      const sampleMistakes = staticQs.slice(3, 7);
-      const sampleAttempts: Attempt[] = [0, 1, 2, 3, 4].map((idx) => {
-        const subset = staticQs.slice(idx * 5, idx * 5 + 10);
-        const corr = 7 + (idx % 3);
-        const incorr = Math.max(0, 10 - corr);
-        const resMap: Record<string, Response> = {};
-        subset.forEach((sq, qi) => {
-          const rightIdx = sq.correctAnswers?.[0] ?? 0;
-          resMap[sq.id] = {
-            selected: qi < corr ? [rightIdx] : [(rightIdx + 1) % Math.max(2, sq.options.length)],
-            review: false,
-            time: 24 + qi * 3,
-          };
-        });
-        return {
-          id: `demo-att-${idx + 1}`,
-          examId: subset[0]?.examId ?? null,
-          title: idx % 2 === 0 ? "SSC CGL Tier-I Sectional Test" : "Quantitative & Reasoning Drill",
-          mode: idx % 2 === 0 ? "subject" : "practice",
-          status: "completed",
-          questionIds: subset.map((q) => q.id),
-          responses: resMap,
-          duration: 20,
-          negativeMarking: true,
-          score: Math.round(corr - incorr * 0.25),
-          maxScore: subset.length,
-          correct: corr,
-          incorrect: incorr,
-          timeSpent: 420 + idx * 45,
-          startedAt: new Date(now - (idx + 1) * 86400000).toISOString(),
-          completedAt: new Date(now - (idx + 1) * 86400000 + 450000).toISOString(),
-          isLocalOnly: true,
-        };
-      });
-
-      const demoUser: User = {
-        id: DEMO_USER_ID,
-        name: "Riya Sharma (Demo)",
-        email: "demo@allindiamocktest.com",
-        mobile: null,
-        avatar: null,
-        role: "student",
-        theme: dark ? "dark" : "light",
-        membershipTier: "free",
-        membershipExpiresAt: null,
-        isAdFree: false,
-      };
-
-      const base = data ?? ({} as WorkspaceData);
-      const demoWorkspace: WorkspaceData = {
-        ...base,
-        authOptions: base.authOptions ?? { google: false },
-        user: demoUser,
-        previewUser: null,
-        isAdFree: false,
-        exams: base.exams ?? [],
-        subjects: base.subjects ?? [],
-        topics: base.topics ?? [],
-        posts: base.posts ?? [],
-        examQuestionCounts: examCounts,
-        subjectQuestionCounts: subjectCounts,
-        attempts: sampleAttempts,
-        bookmarks: sampleBm.map((q, idx) => ({
-          id: `demo-bm-${idx}`,
-          questionId: q.id,
-          note: idx === 0 ? "Revise shortcut formula before exam." : null,
-          collection: "Saved questions",
-        })),
-        bookmarkQuestions: sampleBm,
-        mistakeQuestions: sampleMistakes.map((q) => ({
-          ...q,
-          examName: "Demo Practice",
-          subjectName: "Core Subject",
-          topicName: "High-Yield Topic",
-          wrongCount: 1,
-          lastWrongAt: new Date(now - 86400000).toISOString(),
-        })),
-        summary: {
-          totalTests: sampleAttempts.length,
-          totalQuestions: 50,
-          accuracy: 78,
-          averageScore: 74,
-          studyMinutes: 42,
-          streak: 4,
-        },
-        admin: null,
-        counts: { questions: staticQs.length, users: 1 },
-      };
-
-      setData(demoWorkspace);
-      writeStorage(DEMO_WORKSPACE_STORAGE_KEY, JSON.stringify(demoWorkspace));
-      setProfile((p) => ({ ...p, name: demoUser.name }));
-      setAuthOpen(false);
-      setNotice(lang === "hi" ? "डेमो छात्र खाते में आपका स्वागत है (शून्य DB लोड)!" : "Welcome to the Demo Student workspace (Zero-DB client mode)!");
-    });
-  }, [data, dark, ensureHindiLoaded, fetchStaticQuestionsClient, lang]);
 
   const launchAttemptSession = useCallback(
     (attempt: Attempt, qs: Question[], useNeg: boolean) => {
@@ -2406,7 +2279,9 @@ export default function ExamlyApp({
               {!data.user && !dashboardLoading && (
                 <div className="preview-banner">
                   <div><Sparkles size={18} /><span>{t.previewBanner}</span></div>
-                  <button type="button" onClick={() => void activateClientDemoMode()}>{t.tryDemo} <ArrowRight size={15} /></button>
+                  <button type="button" onClick={() => setAuthOpen(true)}>
+                    {lang === "hi" ? "साइन इन / खाता बनाएं" : "Sign in / Create account"} <ArrowRight size={15} />
+                  </button>
                 </div>
               )}
 
@@ -3993,11 +3868,16 @@ export default function ExamlyApp({
                   className="google-button"
                   type="button"
                   onClick={() => {
-                    if (!data?.authOptions?.google) {
-                      setError("Google sign-in is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to .env, or use email sign-in.");
-                      return;
+                    const targetUrl = "/api/auth/google";
+                    try {
+                      if (window.self !== window.top && window.top) {
+                        window.top.location.assign(targetUrl);
+                        return;
+                      }
+                    } catch {
+                      // Cross-origin iframe prevents setting window.top.location; fall through to current window
                     }
-                    window.location.assign("/api/auth/google");
+                    window.location.assign(targetUrl);
                   }}
                 >
                   <span className="google-g">G</span> Continue with Google
@@ -4062,16 +3942,8 @@ export default function ExamlyApp({
               </div>
               <button className="btn btn-primary auth-submit" disabled={busy} type="submit">{busy ? "Please wait..." : authFlow === "forgot" ? "Get reset link" : authFlow === "reset" ? "Update password" : authTab === "login" ? "Sign in" : "Create account"}<ArrowRight size={17} /></button>
             </form>
-            {authFlow !== "login" ? (
+            {authFlow !== "login" && (
               <button className="auth-back" onClick={() => { setAuthFlow("login"); setError(""); }}><ChevronLeft size={15} /> Back to sign in</button>
-            ) : (
-              <>
-                <div className="auth-divider">or try a demo account</div>
-                <div className="demo-buttons">
-                  <button type="button" onClick={() => void activateClientDemoMode()}><UserRound size={17} /> Student demo</button>
-                  <button type="button" onClick={() => void run(async () => { await post({ action: "demoLogin", admin: true }); await load(); setAuthOpen(false); setPage("Admin"); setNotice("Welcome to the admin dashboard!"); })}><Shield size={17} /> Admin demo</button>
-                </div>
-              </>
             )}
           </div>
         </div>
@@ -4093,10 +3965,9 @@ export default function ExamlyApp({
       <SupportChatDrawer
         open={supportChatOpen}
         onClose={() => setSupportChatOpen(false)}
-        user={isDemoClient ? null : data.user}
+        user={data.user}
         lang={lang}
         onOpenAuth={() => setAuthOpen(true)}
-        onTryDemo={() => void activateClientDemoMode()}
         onUnreadChange={setSupportUnread}
       />
 

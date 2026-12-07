@@ -22,7 +22,6 @@ export default function SupportChatDrawer({
   user,
   lang,
   onOpenAuth,
-  onTryDemo,
   onUnreadChange,
 }: {
   open: boolean;
@@ -30,7 +29,6 @@ export default function SupportChatDrawer({
   user: User | null;
   lang: Lang;
   onOpenAuth: () => void;
-  onTryDemo: () => void;
   onUnreadChange: (count: number) => void;
 }) {
   const [messages, setMessages] = useState<SupportMessage[]>([]);
@@ -220,15 +218,6 @@ export default function SupportChatDrawer({
                 }}
               >
                 {lang === "hi" ? "साइन इन / खाता बनाएं" : "Sign in / Create account"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-outline"
-                onClick={() => {
-                  onTryDemo();
-                }}
-              >
-                {lang === "hi" ? "डेमो छात्र से लॉग इन करें" : "Try Demo Student"}
               </button>
             </div>
           </div>

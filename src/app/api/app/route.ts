@@ -262,18 +262,19 @@ export async function POST(request: NextRequest) {
 
     if (action === "register") {
       const name = String(body.name ?? "").trim(), email = String(body.email ?? "").trim().toLowerCase(), password = String(body.password ?? "");
+      const cleanMobile = String(body.mobile ?? "").trim() || null;
       if (name.length < 2 || !/^\S+@\S+\.\S+$/.test(email) || password.length < 8) return error("Enter a name, valid email, and password of at least 8 characters.");
       if (await db.select().from(users).where(eq(users.email, email)).limit(1).then(r => r.length)) return error("An account with this email already exists.");
-      const u = (await db.insert(users).values({ name, email, mobile: body.mobile ? String(body.mobile) : null, passwordHash: hashPassword(password) }).returning())[0];
+      const u = (await db.insert(users).values({ name, email, mobile: cleanMobile, passwordHash: hashPassword(password) }).returning())[0];
       await createSession(u.id);
       return NextResponse.json({ user: safeUser(u) });
     }
 
-    if (action === "login" || action === "demoLogin") {
-      const identifier = action === "demoLogin" ? (body.admin ? "admin@examly.com" : "demo@examly.com") : String(body.email ?? "").toLowerCase().trim();
-      const password = action === "demoLogin" ? (body.admin ? "Admin@123" : "Demo@123") : String(body.password ?? "");
+    if (action === "login") {
+      const identifier = String(body.email ?? "").toLowerCase().trim();
+      const password = String(body.password ?? "");
       const found = (await db.select().from(users).where(identifier.includes("@") ? eq(users.email, identifier) : eq(users.mobile, identifier)).limit(1))[0];
-      if (!found) return error("No account found for that email or mobile. Use a demo account or create one.", 401);
+      if (!found) return error("No account found for that email or mobile. Create an account to get started.", 401);
       if (!verifyPassword(password, found.passwordHash)) return error("Incorrect password. Use 'Forgot password?' to reset it.", 401);
       await createSession(found.id);
       return NextResponse.json({ user: safeUser(found) });

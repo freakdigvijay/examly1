@@ -10,7 +10,7 @@ import {
 import { eq, desc } from "drizzle-orm";
 import { ensureSeed } from "@/lib/seed";
 import { getUser } from "@/lib/auth";
-import { isGoogleConfigured } from "@/lib/google";
+import { isGoogleConfigured, isGoogleConfiguredAsync } from "@/lib/google";
 import {
   getDefaultPaymentSettings,
   getPaymentSettings,
@@ -83,10 +83,14 @@ export function safeQuestion(q: QuestionLike) {
   };
 }
 
-export function buildGuestWorkspaceData(staticAllQuestionsCount: number, staticDailyCaCount: number) {
+export function buildGuestWorkspaceData(
+  staticAllQuestionsCount: number,
+  staticDailyCaCount: number,
+  googleConfigured?: boolean
+) {
   const defaultUpi = getDefaultPaymentSettings();
   return {
-    authOptions: { google: isGoogleConfigured() },
+    authOptions: { google: googleConfigured ?? isGoogleConfigured() },
     youpiConfigured: isYoupiExternalConfigured(),
     upiSettings: {
       ...defaultUpi,
@@ -172,26 +176,28 @@ export function buildGuestWorkspaceData(staticAllQuestionsCount: number, staticD
 }
 
 export async function getGuestWorkspaceData() {
-  const [staticAllQuestions, staticDailyCa] = await Promise.all([
+  const [staticAllQuestions, staticDailyCa, googleConfigured] = await Promise.all([
     getStaticAllQuestions(),
     getStaticDailyCa(),
+    isGoogleConfiguredAsync(),
   ]);
-  return buildGuestWorkspaceData(staticAllQuestions.length, staticDailyCa.length);
+  return buildGuestWorkspaceData(staticAllQuestions.length, staticDailyCa.length, googleConfigured);
 }
 
 export async function getWorkspaceData() {
-  const [staticCategories, staticCatalog, staticAllQuestions, staticDailyCa] = await Promise.all([
+  const [staticCategories, staticCatalog, staticAllQuestions, staticDailyCa, googleConfigured] = await Promise.all([
     getStaticCategories(),
     getStaticCatalog(),
     getStaticAllQuestions(),
     getStaticDailyCa(),
+    isGoogleConfiguredAsync(),
   ]);
 
   const actual = await getUser();
 
   // Keep Neon asleep when anonymous users browse static categories, exams, subjects, topics, practice cards, or job updates
   if (!actual) {
-    return buildGuestWorkspaceData(staticAllQuestions.length, staticDailyCa.length);
+    return buildGuestWorkspaceData(staticAllQuestions.length, staticDailyCa.length, googleConfigured);
   }
 
   try {
@@ -415,7 +421,7 @@ export async function getWorkspaceData() {
       : null;
 
     return {
-      authOptions: { google: isGoogleConfigured() },
+      authOptions: { google: googleConfigured },
       youpiConfigured: isYoupiExternalConfigured(),
       upiSettings: {
         ...upiSettings,

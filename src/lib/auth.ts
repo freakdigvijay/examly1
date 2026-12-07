@@ -16,7 +16,7 @@ export function verifyPassword(password: string, stored: string) {
   } catch { return false; }
 }
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
-export async function createSession(userId: string) {
+export async function createSession(userId: string): Promise<string> {
   const token = randomBytes(32).toString("hex");
   await db.insert(sessions).values({ userId, tokenHash: tokenHash(token), expiresAt: new Date(Date.now() + 30 * 86400000) });
   const proto = (await headers()).get("x-forwarded-proto")?.split(",")[0].trim();
@@ -28,6 +28,7 @@ export async function createSession(userId: string) {
     path: "/",
     maxAge: 30 * 86400,
   });
+  return token;
 }
 export async function getUser() {
   try {
