@@ -24,7 +24,7 @@ export function AdBanner({
           <p>{body}</p>
         </div>
       </div>
-      <Link href="/membership" className="btn btn-primary btn-sm">
+      <Link href="/membership" prefetch={false} className="btn btn-primary btn-sm">
         <QrCode size={14} /> {cta}
       </Link>
     </aside>

@@ -2,7 +2,7 @@
 
 import { ArrowRight, BookOpenCheck, Brain, CheckCircle2, Crown, Lock, RotateCcw, Sparkles } from "lucide-react";
 import type { Lang } from "@/lib/i18n";
-import { PageHeading } from "../SharedUi";
+import { AdBanner, PageHeading } from "../SharedUi";
 import type { AiExplanation, AiQuota, Dict, MistakeQuestion, Question } from "../types";
 
 export default function MistakeNotebookView({
@@ -10,6 +10,7 @@ export default function MistakeNotebookView({
   lang,
   busy,
   isPaidMember,
+  isAdFree,
   mistakeQuestions,
   aiExplanations,
   aiExplainLoading,
@@ -25,6 +26,7 @@ export default function MistakeNotebookView({
   lang: Lang;
   busy: boolean;
   isPaidMember: boolean;
+  isAdFree: boolean;
   mistakeQuestions: MistakeQuestion[];
   aiExplanations: Record<string, AiExplanation>;
   aiExplainLoading: Record<string, boolean>;
@@ -36,6 +38,43 @@ export default function MistakeNotebookView({
   qPrimaryText: (q: Question) => string;
   optPrimary: (q: Question, idx: number) => string;
 }) {
+  if (!isPaidMember) {
+    return (
+      <>
+        <PageHeading eyebrow="ERROR LOG & REVISION" title={t.mistakesTitle} desc={t.mistakesDesc} />
+        {!isAdFree && <AdBanner label={t.adLabel} title={t.adBannerTitle} body={t.adBannerBody} cta={t.removeAdsCta} />}
+        <section className="card pro-lock-banner">
+          <div className="pro-lock-left">
+            <span className="tiny-icon purple"><Lock size={20} /></span>
+            <div>
+              <span className="tag warning"><Crown size={11} /> PRO MEMBER ONLY</span>
+              <h2>{lang === "hi" ? "मिस्टेक नोटबुक और गलत प्रश्न अभ्यास (Pro)" : "Mistake Notebook & One-Click Re-attempt"}</h2>
+              <p>
+                {lang === "hi"
+                  ? "गलत हुए प्रश्नों का ऑटो-लॉग और एक-क्लिक में केवल गलत प्रश्नों का दोबारा अभ्यास केवल प्रो सदस्यों के लिए उपलब्ध है।"
+                  : "Automatic capture of wrong answers and one-click Mistake Re-attempt Drills are exclusively for Pro Members."}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() =>
+              openUpgradeModal(
+                lang === "hi" ? "मिस्टेक नोटबुक (Pro)" : "Mistake Notebook & Wrong-Question Drills",
+                lang === "hi"
+                  ? "अपने सभी गलत उत्तरों को सहेजने और दोबारा हल करने के लिए प्रो सदस्यता लें।"
+                  : "Track every wrong question automatically and re-attempt your mistakes in focused drills with Pro Membership."
+              )
+            }
+          >
+            <Crown size={15} /> {t.upgradeCta}
+          </button>
+        </section>
+      </>
+    );
+  }
+
   return (
     <>
       <PageHeading
@@ -49,31 +88,11 @@ export default function MistakeNotebookView({
             disabled={busy}
             onClick={() => void startWrongQuestionsDrill(mistakeQuestions.map((m) => m.id))}
           >
-            {!isPaidMember ? <Lock size={15} /> : <RotateCcw size={15} />}
+            <RotateCcw size={15} />
             {lang === "hi" ? "सभी गलत प्रश्न पुनः हल करें" : "Re-attempt All Mistakes"}
           </button>
         }
       />
-
-      {!isPaidMember && (
-        <section className="card pro-lock-banner">
-          <div className="pro-lock-left">
-            <span className="tiny-icon orange"><Lock size={20} /></span>
-            <div>
-              <span className="tag warning">PRO MISTAKE NOTEBOOK</span>
-              <h2>{lang === "hi" ? "एक-क्लिक गलत प्रश्न री-टेस्ट और AI शॉर्टकट ट्रिक्स अनलॉक करें" : "Unlock One-Click Mistake Re-testing & AI Explanations"}</h2>
-              <p>{lang === "hi" ? "आप अपनी गलत प्रश्नों की सूची देख सकते हैं; री-टेस्ट और AI समाधान प्रो में उपलब्ध हैं।" : "Upgrade to Pro (₹29/mo) to convert all captured mistakes into instant timed drills with AI mnemonics."}</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => openUpgradeModal(t.mistakesTitle, "Automatically save every wrong question and re-test them in one click with AI shortcut tricks.")}
-          >
-            <Crown size={15} /> {t.upgradeCta}
-          </button>
-        </section>
-      )}
 
       {mistakeQuestions.length > 0 ? (
         <div className="bookmark-list">
@@ -91,7 +110,7 @@ export default function MistakeNotebookView({
                       disabled={aiBusy}
                       onClick={() => void explainQuestionWithAi(q.id)}
                     >
-                      {!isPaidMember ? <Lock size={13} /> : <Sparkles size={13} />}
+                      <Sparkles size={13} />
                       {aiBusy ? (lang === "hi" ? "AI सोच रहा है..." : "Thinking...") : t.explainWithAiBtn}
                     </button>
                   </div>

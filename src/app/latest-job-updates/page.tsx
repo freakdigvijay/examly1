@@ -54,7 +54,7 @@ export default async function LatestJobUpdatesPage() {
         <ul>
           {seoPosts.map((post) => (
             <li key={post.id}>
-              <Link href={`/latest-job-updates/${post.slug}`}>
+              <Link href={`/latest-job-updates/${post.slug}`} prefetch={false}>
                 {post.titleEn} ({post.vacancies}) — Apply / Status: {post.applyDeadline}
               </Link>
             </li>

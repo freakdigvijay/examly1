@@ -67,8 +67,8 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ slu
             <li key={s.id}>{s.name}</li>
           ))}
         </ul>
-        <Link href="/exams">All Examinations</Link>
-        <Link href="/latest-job-updates">Latest Job Updates</Link>
+        <Link href="/exams" prefetch={false}>All Examinations</Link>
+        <Link href="/latest-job-updates" prefetch={false}>Latest Job Updates</Link>
       </article>
       <ExamlyApp initialData={initialData} initialPage="Explore Exams" initialExamSlug={canonicalSlug} pendingAuthSync={hasSession} />
     </>

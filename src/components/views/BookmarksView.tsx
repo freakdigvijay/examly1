@@ -40,6 +40,43 @@ export default function BookmarksView({
   qPrimaryText: (q: Question) => string;
   optPrimary: (q: Question, idx: number) => string;
 }) {
+  if (!isPaidMember) {
+    return (
+      <>
+        <PageHeading eyebrow={t.bookmarksEyebrow} title={t.bookmarksTitle} desc={t.bookmarksDesc} />
+        {!isAdFree && <AdBanner label={t.adLabel} title={t.adBannerTitle} body={t.adBannerBody} cta={t.removeAdsCta} />}
+        <section className="card pro-lock-banner">
+          <div className="pro-lock-left">
+            <span className="tiny-icon purple"><Lock size={20} /></span>
+            <div>
+              <span className="tag warning"><Crown size={11} /> PRO MEMBER ONLY</span>
+              <h2>{lang === "hi" ? "बुकमार्क और रिवीजन नोट्स (Pro)" : "Bookmarks & Revision Notes"}</h2>
+              <p>
+                {lang === "hi"
+                  ? "महत्वपूर्ण प्रश्नों को बुकमार्क करना, व्यक्तिगत नोट्स जोड़ना और सहेजे गए प्रश्नों का अभ्यास केवल प्रो सदस्यों के लिए है।"
+                  : "Saving important questions, writing personal revision notes, and practicing bookmarked question pools are exclusively for Pro Members."}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() =>
+              openUpgradeModal(
+                lang === "hi" ? "बुकमार्क और रिवीजन नोट्स (Pro)" : "Bookmarks & Revision Notes",
+                lang === "hi"
+                  ? "प्रश्नों को बुकमार्क करने और व्यक्तिगत नोट्स सहेजने के लिए प्रो सदस्यता लें।"
+                  : "Save tricky questions, attach personal notes, and re-practice bookmarked pools with Pro Membership."
+              )
+            }
+          >
+            <Crown size={15} /> {t.upgradeCta}
+          </button>
+        </section>
+      </>
+    );
+  }
+
   return (
     <>
       <PageHeading
@@ -47,67 +84,15 @@ export default function BookmarksView({
         title={t.bookmarksTitle}
         desc={t.bookmarksDesc}
         action={
-          isPaidMember ? (
-            <button className="btn btn-primary" onClick={() => openConfig("", "practice", "bookmarked")}>
-              <Play size={16} /> {t.practiceSaved}
-            </button>
-          ) : (
-            <button
-              className="btn btn-primary"
-              onClick={() =>
-                openUpgradeModal(
-                  lang === "hi" ? "बुकमार्क और रिवीजन नोट्स (Pro)" : "Bookmarks & Revision Notes",
-                  lang === "hi"
-                    ? "महत्वपूर्ण प्रश्नों को बुकमार्क करने, नोट्स लिखने और केवल बुकमार्क किए गए प्रश्नों का अभ्यास करने के लिए प्रो सदस्यता लें।"
-                    : "Save tricky questions, attach personal revision notes, and launch custom tests from your bookmarked pool with Pro Membership."
-                )
-              }
-            >
-              <Crown size={15} /> {t.upgradeCta}
-            </button>
-          )
+          <button className="btn btn-primary" onClick={() => openConfig("", "practice", "bookmarked")}>
+            <Play size={16} /> {t.practiceSaved}
+          </button>
         }
       />
 
       {!isAdFree && <AdBanner label={t.adLabel} title={t.adBannerTitle} body={t.adBannerBody} cta={t.removeAdsCta} />}
 
-      {!isPaidMember ? (
-        <section className="card pro-lock-banner pro-gate-card">
-          <div className="pro-lock-left">
-            <span className="tiny-icon purple"><Lock size={22} /></span>
-            <div>
-              <span className="tag warning">PRO MEMBERS ONLY</span>
-              <h2>{lang === "hi" ? "बुकमार्क संग्रह और व्यक्तिगत नोट्स — केवल प्रो सदस्य" : "Saved Bookmarks & Revision Notes — Pro Only"}</h2>
-              <p>
-                {lang === "hi"
-                  ? "महत्वपूर्ण प्रश्नों को सहेजें, अपने शॉर्टकट नोट्स जोड़ें और किसी भी समय बुकमार्क प्रश्नों का विशेष टेस्ट दें।"
-                  : "Bookmark high-yield MCQs during review, add personal formula notes, and build focused practice drills exclusively from your saved questions."}
-              </p>
-              <div className="pro-gate-bullets">
-                <span><CheckCircle2 size={14} /> {lang === "hi" ? "असीमित प्रश्न बुकमार्क करें" : "Unlimited saved question bookmarks"}</span>
-                <span><CheckCircle2 size={14} /> {lang === "hi" ? "हर प्रश्न पर व्यक्तिगत रिवीजन नोट्स" : "Personal revision notes per question"}</span>
-                <span><CheckCircle2 size={14} /> {lang === "hi" ? "बुकमार्क प्रश्न पूल से डायरेक्ट टेस्ट" : "One-click tests from Bookmarked pool"}</span>
-              </div>
-            </div>
-          </div>
-          <div className="pro-gate-actions">
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() =>
-                openUpgradeModal(
-                  lang === "hi" ? "बुकमार्क और रिवीजन नोट्स (Pro)" : "Bookmarks & Revision Notes",
-                  lang === "hi"
-                    ? "महत्वपूर्ण प्रश्नों को बुकमार्क करने, नोट्स लिखने और केवल बुकमार्क किए गए प्रश्नों का अभ्यास करने के लिए प्रो सदस्यता लें।"
-                    : "Save tricky questions, attach personal revision notes, and launch custom tests from your bookmarked pool with Pro Membership."
-                )
-              }
-            >
-              <Crown size={15} /> {t.upgradeCta}
-            </button>
-          </div>
-        </section>
-      ) : bookmarkQuestions.length ? (
+      {bookmarkQuestions.length ? (
         <div className="bookmark-list">
           {bookmarkQuestions.map((q, i) => (
             <div className="card bookmark-card" key={q.id}>

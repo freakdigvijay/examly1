@@ -50,8 +50,8 @@ export default async function MembershipPage() {
           Unlock unlimited TCS iON mock tests, AI step-by-step solutions, Weak-Topic AI Quiz Generator, Mistake Notebook,
           and ad-free prep using zero-fee UPI payments (Monthly ₹29 for 30 days, 6 Months ₹179, Annual ₹299).
         </p>
-        <Link href="/exams">Explore Exams</Link>
-        <Link href="/latest-job-updates">Latest Job Updates</Link>
+        <Link href="/exams" prefetch={false}>Explore Exams</Link>
+        <Link href="/latest-job-updates" prefetch={false}>Latest Job Updates</Link>
       </article>
       <ExamlyApp initialData={initialData} initialPage="Membership" pendingAuthSync={hasSession} />
     </>

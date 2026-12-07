@@ -88,94 +88,15 @@ export default function AdminSupportView({
   }, [loadThreads]);
 
   useEffect(() => {
-    const es = new EventSource("/api/support/stream?scope=admin");
-    es.onmessage = (ev) => {
-      try {
-        const evt = JSON.parse(ev.data) as {
-          type?: string;
-          userId?: string;
-          message?: SupportMessage;
-          threadStatus?: "open" | "resolved";
-          status?: "open" | "resolved";
-          userName?: string;
-          userEmail?: string;
-          userAvatar?: string | null;
-          membershipTier?: string;
-          readBy?: string;
-        };
-        if (evt.type === "message:created" && evt.message && evt.userId) {
-          const msg = evt.message;
-          const uid = evt.userId;
-          setThreads((prev) => {
-            const idx = prev.findIndex((th) => th.userId === uid);
-            let next: SupportThread[];
-            if (idx === -1) {
-              const newThread: SupportThread = {
-                userId: uid,
-                userName: evt.userName || msg.senderName || "Student",
-                userEmail: evt.userEmail || "",
-                userAvatar: evt.userAvatar ?? null,
-                membershipTier: evt.membershipTier || "free",
-                status: evt.threadStatus || "open",
-                unreadCount: msg.senderRole === "student" ? 1 : 0,
-                lastMessage: msg.message,
-                lastMessageAt: msg.createdAt,
-                lastSenderRole: msg.senderRole,
-                messages: [msg],
-              };
-              next = [newThread, ...prev];
-            } else {
-              next = prev.map((th) => {
-                if (th.userId !== uid) return th;
-                const exists = th.messages.some((m) => m.id === msg.id);
-                const msgs = exists ? th.messages : [...th.messages, msg];
-                const isSelected = uid === selectedUserId;
-                const unread =
-                  msg.senderRole === "student" && !isSelected && !exists
-                    ? th.unreadCount + 1
-                    : msg.senderRole === "admin"
-                    ? 0
-                    : th.unreadCount;
-                return {
-                  ...th,
-                  status: evt.threadStatus || th.status,
-                  unreadCount: unread,
-                  lastMessage: msg.message,
-                  lastMessageAt: msg.createdAt,
-                  lastSenderRole: msg.senderRole,
-                  messages: msgs,
-                };
-              });
-              next.sort((a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime());
-            }
-            onUnreadChange(next.reduce((s, th) => s + th.unreadCount, 0));
-            return next;
-          });
-          if (uid === selectedUserId && msg.senderRole === "student") {
-            void markThreadRead(uid);
-          }
-        } else if (evt.type === "thread:updated" && evt.userId) {
-          setThreads((prev) => {
-            const next = prev.map((th) => {
-              if (th.userId !== evt.userId) return th;
-              return {
-                ...th,
-                status: evt.status ?? th.status,
-                unreadCount: evt.readBy === "admin" ? 0 : th.unreadCount,
-              };
-            });
-            onUnreadChange(next.reduce((s, th) => s + th.unreadCount, 0));
-            return next;
-          });
-        }
-      } catch {
-        // ignore parse issues
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadThreads();
       }
-    };
+    }, 60_000);
     return () => {
-      es.close();
+      clearInterval(timer);
     };
-  }, [selectedUserId, markThreadRead, onUnreadChange]);
+  }, [loadThreads]);
 
   const activeThread = useMemo(
     () => threads.find((th) => th.userId === selectedUserId) ?? null,

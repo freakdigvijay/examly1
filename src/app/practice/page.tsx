@@ -31,8 +31,8 @@ export default async function PracticePage() {
           Choose from Topic Practice, Full Mock Test, Daily Quiz, Speed Test, Bookmarked Questions, and Incorrect Question
           revision modes on AllIndiamocktest.
         </p>
-        <Link href="/exams">Explore Exams</Link>
-        <Link href="/latest-job-updates">Latest Job Updates</Link>
+        <Link href="/exams" prefetch={false}>Explore Exams</Link>
+        <Link href="/latest-job-updates" prefetch={false}>Latest Job Updates</Link>
       </article>
       <ExamlyApp initialData={initialData} initialPage="Practice Zone" pendingAuthSync={hasSession} />
     </>

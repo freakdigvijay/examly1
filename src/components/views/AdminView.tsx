@@ -766,7 +766,7 @@ export default function AdminView({
     return () => {
       cancelled = true;
     };
-  }, [adminTab]);
+  }, []);
 
   const categories: CategoryItem[] = useMemo(
     () => (data.categories?.length ? data.categories : DEFAULT_EXAM_CATEGORIES),
@@ -3329,7 +3329,7 @@ export default function AdminView({
                   <strong>{p.titleEn}</strong>
                   <small>{p.titleHi}</small>
                   <div>
-                    <Link href={`/latest-job-updates/${p.slug}`} className="text-action"><Eye size={14} /> View</Link>
+                    <Link href={`/latest-job-updates/${p.slug}`} prefetch={false} className="text-action"><Eye size={14} /> View</Link>
                     <button onClick={() => run(async () => { await post({ action: "adminDeletePost", id: p.id }); await load(); setNotice("Post deleted"); })}><Trash2 size={14} /> Delete</button>
                   </div>
                 </div>
@@ -3451,7 +3451,7 @@ export default function AdminView({
                 <p>
                   Dynamic QR mode encodes your UPI ID and the exact plan amount (₹29 / ₹179 / ₹299) automatically on checkout. Upload a custom image only if you prefer your own fixed PhonePe/GPay/Bank QR sticker.
                 </p>
-                <Link href="/membership" className="btn btn-outline btn-sm">
+                <Link href="/membership" prefetch={false} className="btn btn-outline btn-sm">
                   <Crown size={14} /> View Membership Checkout
                 </Link>
               </div>

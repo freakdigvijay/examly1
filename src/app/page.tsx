@@ -20,10 +20,10 @@ export default async function HomePage() {
           explanations, and performance analytics.
         </p>
         <nav aria-label="Primary sections">
-          <Link href="/exams">Explore Government Exams</Link>
-          <Link href="/latest-job-updates">Latest Job Updates, Admit Cards & Results</Link>
-          <Link href="/practice">Practice Zone</Link>
-          <Link href="/membership">Ad-Free Membership via UPI</Link>
+          <Link href="/exams" prefetch={false}>Explore Government Exams</Link>
+          <Link href="/latest-job-updates" prefetch={false}>Latest Job Updates, Admit Cards & Results</Link>
+          <Link href="/practice" prefetch={false}>Practice Zone</Link>
+          <Link href="/membership" prefetch={false}>Ad-Free Membership via UPI</Link>
         </nav>
       </article>
       <ExamlyApp initialData={initialData} initialPage="Overview" pendingAuthSync={hasSession} />

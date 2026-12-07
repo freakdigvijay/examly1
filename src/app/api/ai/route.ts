@@ -5,8 +5,8 @@ import { questions } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { ensureSeed } from "@/lib/seed";
 import { getUser } from "@/lib/auth";
-import { isUserAdFree } from "@/lib/youpi";
 import { safeQuestion } from "@/lib/workspace";
+import { isUserAdFree } from "@/lib/youpi";
 import { getStaticAllQuestions, getStaticCatalog } from "@/lib/static-data";
 import { getNextTopicSeq, questionInputToJsonbColumns, rowToQuestionLike } from "@/lib/data-service";
 import {
@@ -21,12 +21,6 @@ export const dynamic = "force-dynamic";
 
 const err = (message: string, status = 400) => NextResponse.json({ error: message }, { status });
 
-function canAccessPaidAi(user: NonNullable<Awaited<ReturnType<typeof getUser>>>, previewPaid: boolean): boolean {
-  if (isUserAdFree(user) || user.role === "admin") return true;
-  if (user.email === "demo@examly.com" && previewPaid) return true;
-  return false;
-}
-
 export async function POST(request: NextRequest) {
   try {
     await ensureSeed();
@@ -35,15 +29,10 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const action = String(body.action ?? "");
-    const previewPaid = body.previewPaid === true;
 
     if (action === "quota") {
       const quota = await getAiQuotaStatus(user.id);
       return NextResponse.json({ quota });
-    }
-
-    if (!canAccessPaidAi(user, previewPaid)) {
-      return err("Pro Membership required for AI solutions, custom weak-topic quizzes, and AI study plans.", 403);
     }
 
     if (action === "explain") {
@@ -168,6 +157,13 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "studyPlan") {
+      const isPaid =
+        isUserAdFree(user) ||
+        user.role === "admin" ||
+        (user.email === "demo@examly.com" && body.previewPaid === true);
+      if (!isPaid) {
+        return err("Personalized AI Study Plan inside Analytics is reserved for Pro Members.", 403);
+      }
       const lang = body.lang === "hi" ? "hi" : "en";
       const weakTopics = Array.isArray(body.weakTopics) ? body.weakTopics.map(String).slice(0, 8) : [];
       const recentMistakes = Array.isArray(body.recentMistakes) ? body.recentMistakes.map(String).slice(0, 8) : [];

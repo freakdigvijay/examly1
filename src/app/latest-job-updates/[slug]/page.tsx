@@ -69,7 +69,7 @@ export default async function LatestJobPostDetailPage({ params }: { params: Prom
         <p>{post.bodyEn}</p>
         {post.applicationFeeEn && <p>Application Fee: {post.applicationFeeEn}</p>}
         {post.ageLimitEn && <p>Age Limit: {post.ageLimitEn}</p>}
-        <Link href="/latest-job-updates">Back to Latest Job Updates</Link>
+        <Link href="/latest-job-updates" prefetch={false}>Back to Latest Job Updates</Link>
       </article>
       <ExamlyApp initialData={initialData} initialPage="Exam Updates" initialPostSlug={canonicalSlug} pendingAuthSync={hasSession} />
     </>

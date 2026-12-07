@@ -58,95 +58,64 @@ export default function SupportChatDrawer({
     }
   }, [userId, onUnreadChange]);
 
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
-    void fetch("/api/support?scope=student", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then(
-        (
-          json: {
-            threadStatus?: "open" | "resolved";
-            unreadCount?: number;
-            messages?: SupportMessage[];
-          } | null
-        ) => {
-          if (cancelled || !json) return;
-          setThreadStatus(json.threadStatus === "resolved" ? "resolved" : "open");
-          setMessages(json.messages ?? []);
+  const refreshStudentSupport = useCallback(
+    async (markVisibleRead: boolean, isCancelled?: () => boolean) => {
+      if (!userId) return;
+      try {
+        const r = await fetch("/api/support?scope=student", { cache: "no-store" });
+        if (!r.ok || isCancelled?.()) return;
+        const json = (await r.json()) as {
+          threadStatus?: "open" | "resolved";
+          unreadCount?: number;
+          messages?: SupportMessage[];
+        };
+        if (isCancelled?.()) return;
+        setThreadStatus(json.threadStatus === "resolved" ? "resolved" : "open");
+        const nextMessages = json.messages ?? [];
+        setMessages(nextMessages);
+        if (markVisibleRead && (json.unreadCount ?? 0) > 0) {
+          void markRead();
+        } else {
           onUnreadChange(json.unreadCount ?? 0);
-          setLoading(false);
         }
-      )
-      .catch(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [userId, onUnreadChange]);
+      } catch {
+        // ignore transient network failures
+      } finally {
+        if (!isCancelled?.()) setLoading(false);
+      }
+    },
+    [userId, markRead, onUnreadChange]
+  );
 
   useEffect(() => {
     if (!userId) return;
-    const es = new EventSource("/api/support/stream?scope=student");
-    es.onmessage = (ev) => {
-      try {
-        const evt = JSON.parse(ev.data) as {
-          type?: string;
-          message?: SupportMessage;
-          threadStatus?: "open" | "resolved";
-          status?: "open" | "resolved";
-          readBy?: string;
-        };
-        if (evt.type === "message:created" && evt.message) {
-          const incoming = evt.message;
-          setMessages((prev) => (prev.some((m) => m.id === incoming.id) ? prev : [...prev, incoming]));
-          if (evt.threadStatus) setThreadStatus(evt.threadStatus);
-          if (incoming.senderRole === "admin") {
-            if (open) {
-              void markRead();
-            } else {
-              void fetch("/api/support?scope=student", { cache: "no-store" })
-                .then((r) => (r.ok ? r.json() : null))
-                .then((json: { unreadCount?: number } | null) => {
-                  if (json && typeof json.unreadCount === "number") {
-                    onUnreadChange(json.unreadCount);
-                  }
-                })
-                .catch(() => {});
-            }
-          }
-        } else if (evt.type === "thread:updated") {
-          if (evt.status) setThreadStatus(evt.status);
-          if (evt.readBy === "student") onUnreadChange(0);
-        }
-      } catch {
-        // ignore parse errors
-      }
-    };
+    let cancelled = false;
+    const kick = setTimeout(() => {
+      if (!cancelled) void refreshStudentSupport(false, () => cancelled);
+    }, 0);
     return () => {
-      es.close();
+      cancelled = true;
+      clearTimeout(kick);
     };
-  }, [userId, open, markRead, onUnreadChange]);
+  }, [userId, refreshStudentSupport]);
 
   useEffect(() => {
     if (!open || !userId) return;
     let cancelled = false;
-    void fetch("/api/support", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "markRead" }),
-    })
-      .then((r) => {
-        if (cancelled || !r.ok) return;
-        onUnreadChange(0);
-        setMessages((prev) => prev.map((m) => (m.senderRole === "admin" ? { ...m, readByStudent: true } : m)));
-      })
-      .catch(() => {});
+    const kick = setTimeout(() => {
+      if (!cancelled) void refreshStudentSupport(true, () => cancelled);
+    }, 0);
+    const timer = setInterval(() => {
+      if (!cancelled && document.visibilityState === "visible") {
+        void refreshStudentSupport(true, () => cancelled);
+      }
+    }, 60_000);
     return () => {
       cancelled = true;
+      clearTimeout(kick);
+      clearInterval(timer);
     };
-  }, [open, userId, onUnreadChange]);
+  }, [open, userId, refreshStudentSupport]);
 
   useEffect(() => {
     if (!open) return;

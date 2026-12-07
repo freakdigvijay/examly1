@@ -89,6 +89,20 @@ import type {
 } from "./types";
 import { fmtDate, mergeCategoryLists, mins } from "./types";
 import type { AdminFormState, PostFormState } from "./views/AdminView";
+import {
+  getDailyCaBundle,
+  getStaticCatalogBundle,
+  getStaticHindiBundle,
+  getStaticQuestionsBundle,
+  invalidateStaticCatalogCache,
+  peekStaticCatalogBundle,
+  peekStaticHindiBundle,
+  type RawExamsEn,
+  type RawExamsHi,
+  type RawPostEn,
+  type RawQuestionHiMap,
+  type RawUpdatesHi,
+} from "@/lib/static-client-cache";
 
 const AnalyticsView = dynamic(() => import("./views/AnalyticsView"), {
   loading: () => <div className="card view-skeleton">Loading analytics...</div>,
@@ -109,54 +123,21 @@ const AdminView = dynamic(() => import("./views/AdminView"), {
   loading: () => <div className="card view-skeleton">Loading admin...</div>,
 });
 
-type RawExamsEn = { exams: Exam[]; subjects: Subject[]; topics: Topic[] };
-type RawExamsHi = {
-  exams: Record<string, { nameHi: string; categoryHi: string; descriptionHi: string }>;
-  subjects: Record<string, string>;
-  topics: Record<string, string>;
-};
-type RawQuestionHiMap = Record<string, { textHi: string; optionsHi: string[]; explanationHi: string }>;
-type RawPostEn = {
-  id: string;
-  slug: string;
-  examId: string | null;
-  category: string;
-  organizationEn: string;
-  titleEn: string;
-  summaryEn: string;
-  bodyEn: string;
-  vacancies: string;
-  eligibilityEn: string;
-  applicationFeeEn?: string | null;
-  ageLimitEn?: string | null;
-  selectionProcessEn?: string | null;
-  officialUrl?: string | null;
-  statusBadgeEn?: string | null;
-  applyDeadline: string;
-  examDateLabel: string;
-  importantDates: Array<{ labelEn: string; dateEn: string }>;
-  vacancyBreakdown: Array<{ postEn: string; count: string; eligibilityEn: string }>;
-  syllabus: Array<{ stageEn: string; subjects: Array<{ nameEn: string; marks: string; topicsEn: string[] }> }>;
-  featured: boolean;
-  publishedAt: string;
-};
-type RawUpdatesHi = Record<
-  string,
-  {
-    organizationHi: string;
-    titleHi: string;
-    summaryHi: string;
-    bodyHi: string;
-    eligibilityHi: string;
-    applicationFeeHi?: string | null;
-    ageLimitHi?: string | null;
-    selectionProcessHi?: string | null;
-    statusBadgeHi?: string | null;
-    importantDatesHi?: Array<{ labelHi: string; dateHi: string }>;
-    vacancyBreakdownHi?: Array<{ postHi: string; eligibilityHi: string }>;
-    syllabusHi?: Array<{ stageHi: string; subjectsHi: Array<{ nameHi: string; topicsHi: string[] }> }>;
-  }
->;
+const STATIC_MUTATING_ACTIONS = new Set([
+  "adminCategory",
+  "adminToggleCategory",
+  "adminDeleteCategory",
+  "adminExam",
+  "adminToggleExam",
+  "adminDeleteExam",
+  "adminSubject",
+  "adminDeleteSubject",
+  "adminTopic",
+  "adminDeleteTopic",
+  "adminPost",
+  "adminDeletePost",
+  "adminBulkQuestions",
+]);
 
 const nav = [
   { key: "Overview" as const, href: "/", icon: LayoutDashboard },
@@ -198,12 +179,6 @@ type PersistedActiveTest = {
   savedAt: number;
 };
 
-let hiBundlePromise: Promise<{
-  exHi: RawExamsHi | null;
-  upHi: RawUpdatesHi | null;
-  qMap: RawQuestionHiMap;
-}> | null = null;
-
 function createClientAttemptId(prefix: string) {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return `${prefix}-${crypto.randomUUID()}`;
@@ -227,12 +202,12 @@ export default function ExamlyApp({
   const [data, setData] = useState<WorkspaceData | null>(() => initialData ?? null);
   const [dashboardLoading, setDashboardLoading] = useState<boolean>(() => Boolean(pendingAuthSync && !initialData?.user));
   const [demoQuestionsPool, setDemoQuestionsPool] = useState<Question[] | null>(null);
-  const [staticCategoriesEn, setStaticCategoriesEn] = useState<CategoryItem[] | null>(null);
-  const [staticCatalogEn, setStaticCatalogEn] = useState<RawExamsEn | null>(null);
-  const [staticUpdatesEn, setStaticUpdatesEn] = useState<RawPostEn[] | null>(null);
-  const [hiExamsDict, setHiExamsDict] = useState<RawExamsHi | null>(null);
-  const [hiUpdatesDict, setHiUpdatesDict] = useState<RawUpdatesHi | null>(null);
-  const [hiQuestionsDict, setHiQuestionsDict] = useState<RawQuestionHiMap | null>(null);
+  const [staticCategoriesEn, setStaticCategoriesEn] = useState<CategoryItem[] | null>(() => peekStaticCatalogBundle()?.categories ?? null);
+  const [staticCatalogEn, setStaticCatalogEn] = useState<RawExamsEn | null>(() => peekStaticCatalogBundle()?.catalog ?? null);
+  const [staticUpdatesEn, setStaticUpdatesEn] = useState<RawPostEn[] | null>(() => peekStaticCatalogBundle()?.updates ?? null);
+  const [hiExamsDict, setHiExamsDict] = useState<RawExamsHi | null>(() => peekStaticHindiBundle()?.exHi ?? null);
+  const [hiUpdatesDict, setHiUpdatesDict] = useState<RawUpdatesHi | null>(() => peekStaticHindiBundle()?.upHi ?? null);
+  const [hiQuestionsDict, setHiQuestionsDict] = useState<RawQuestionHiMap | null>(() => peekStaticHindiBundle()?.qMap ?? null);
 
   const [page, setPage] = useState(() => initialPage);
   const [lang, setLang] = useState<Lang>("en");
@@ -286,9 +261,8 @@ export default function ExamlyApp({
   // Freemium vs Paid Role & Retention States
   const [rolePreview, setRolePreview] = useState<"auto" | "FREE_USER" | "PAID_MEMBER">("auto");
   const [upgradeModal, setUpgradeModal] = useState<{ feature: string; benefit: string } | null>(null);
-  const [weeklyWindowOpen, setWeeklyWindowOpen] = useState(true);
   const [localTopicDelta, setLocalTopicDelta] = useState(0);
-  const [localMockCats, setLocalMockCats] = useState<string[]>([]);
+  const [localWeeklyMocks, setLocalWeeklyMocks] = useState<Array<{ id: string; startedAt: string }>>([]);
   const [supportChatOpen, setSupportChatOpen] = useState(false);
   const [supportUnread, setSupportUnread] = useState(0);
 
@@ -408,33 +382,11 @@ export default function ExamlyApp({
   const ensureHindiLoaded = useCallback(async () => {
     if (hiExamsDict && hiUpdatesDict && hiQuestionsDict) return;
     try {
-      if (!hiBundlePromise) {
-        hiBundlePromise = Promise.all([
-          fetch("/data/exams-hi.json"),
-          fetch("/data/updates-hi.json"),
-          fetch("/data/questions-hi.json"),
-          fetch("/data/daily-ca-hi.json"),
-        ]).then(async ([exRes, upRes, qRes, caRes]) => {
-          const [exHi, upHi, qHi, caHi] = await Promise.all([
-            exRes.ok ? exRes.json() : null,
-            upRes.ok ? upRes.json() : null,
-            qRes.ok ? qRes.json() : {},
-            caRes.ok ? caRes.json() : {},
-          ]);
-          return {
-            exHi: exHi as RawExamsHi | null,
-            upHi: upHi as RawUpdatesHi | null,
-            qMap: { ...(qHi as RawQuestionHiMap), ...(caHi as RawQuestionHiMap) },
-          };
-        });
-      }
-      const bundle = await hiBundlePromise;
+      const bundle = await getStaticHindiBundle();
       if (bundle.exHi) setHiExamsDict(bundle.exHi);
       if (bundle.upHi) setHiUpdatesDict(bundle.upHi);
       setHiQuestionsDict(bundle.qMap);
-    } catch {
-      hiBundlePromise = null;
-    }
+    } catch {}
   }, [hiExamsDict, hiUpdatesDict, hiQuestionsDict]);
 
   const switchLang = (next: Lang) => {
@@ -445,19 +397,10 @@ export default function ExamlyApp({
     }
   };
 
-  const fetchStaticCatalogPayload = useCallback(async (bypassCache = false) => {
-    const opts: RequestInit = bypassCache ? { cache: "no-store" } : {};
-    const [catRes, exRes, upRes] = await Promise.all([
-      fetch("/data/categories.json", opts),
-      fetch("/data/exams-en.json", opts),
-      fetch("/data/updates-en.json", opts),
-    ]);
-    const [catJson, exJson, upJson] = await Promise.all([
-      catRes.ok ? catRes.json() : null,
-      exRes.ok ? exRes.json() : null,
-      upRes.ok ? upRes.json() : null,
-    ]);
-    return { catJson, exJson, upJson };
+  const applyStaticCatalogBundle = useCallback((bundle: { categories: CategoryItem[] | null; catalog: RawExamsEn | null; updates: RawPostEn[] | null }) => {
+    if (Array.isArray(bundle.categories)) setStaticCategoriesEn(bundle.categories);
+    if (bundle.catalog) setStaticCatalogEn(bundle.catalog);
+    if (Array.isArray(bundle.updates)) setStaticUpdatesEn(bundle.updates);
   }, []);
 
   const load = useCallback(async (silent = false) => {
@@ -468,14 +411,6 @@ export default function ExamlyApp({
       const j = await r.json();
       if (r.ok) {
         setData(j);
-        if (j.user?.role === "admin") {
-          try {
-            const { catJson, exJson, upJson } = await fetchStaticCatalogPayload(true);
-            if (Array.isArray(catJson)) setStaticCategoriesEn(catJson as CategoryItem[]);
-            if (exJson) setStaticCatalogEn(exJson as RawExamsEn);
-            if (Array.isArray(upJson)) setStaticUpdatesEn(upJson as RawPostEn[]);
-          } catch {}
-        }
         if (j.upiSettings) {
           setUpiForm({
             upiVpa: j.upiSettings.upiVpa || "allindiamocktest@upi",
@@ -506,23 +441,20 @@ export default function ExamlyApp({
     } finally {
       setDashboardLoading(false);
     }
-  }, [fetchStaticCatalogPayload]);
+  }, []);
 
-  // Load static English JSON datasets on demand via fetch('/data/...')
+  // Load static English JSON datasets once per session via deduplicated client cache
   useEffect(() => {
     let cancelled = false;
-    void fetchStaticCatalogPayload(false)
-      .then(({ catJson, exJson, upJson }) => {
-        if (cancelled) return;
-        if (Array.isArray(catJson)) setStaticCategoriesEn(catJson as CategoryItem[]);
-        if (exJson) setStaticCatalogEn(exJson as RawExamsEn);
-        if (Array.isArray(upJson)) setStaticUpdatesEn(upJson as RawPostEn[]);
+    void getStaticCatalogBundle(false)
+      .then((bundle) => {
+        if (!cancelled) applyStaticCatalogBundle(bundle);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [fetchStaticCatalogPayload]);
+  }, [applyStaticCatalogBundle]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -542,11 +474,18 @@ export default function ExamlyApp({
       const todayKey = `aimt-topic-delta-${new Date().toISOString().slice(0, 10)}`;
       const savedDelta = Number(readStorage(todayKey) || "0");
       if (Number.isFinite(savedDelta) && savedDelta > 0) setLocalTopicDelta(savedDelta);
-      const savedCats = readStorage("aimt-mock-cats");
-      if (savedCats) {
+      const savedWeeklyMocks = readStorage("aimt-weekly-mocks-v1");
+      if (savedWeeklyMocks) {
         try {
-          const parsed = JSON.parse(savedCats);
-          if (Array.isArray(parsed)) setLocalMockCats(parsed.map(String));
+          const parsed = JSON.parse(savedWeeklyMocks) as Array<{ id?: unknown; startedAt?: unknown }>;
+          const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+          if (Array.isArray(parsed)) {
+            setLocalWeeklyMocks(
+              parsed
+                .filter((m) => typeof m?.id === "string" && typeof m?.startedAt === "string" && new Date(m.startedAt).getTime() >= cutoff)
+                .map((m) => ({ id: String(m.id), startedAt: String(m.startedAt) }))
+            );
+          }
         } catch {}
       }
 
@@ -645,6 +584,12 @@ export default function ExamlyApp({
       err.requiresForce = Boolean(j.requiresForce);
       if (Array.isArray(j.inUseExams)) err.inUseExams = j.inUseExams;
       throw err;
+    }
+    if (typeof payload.action === "string" && STATIC_MUTATING_ACTIONS.has(payload.action)) {
+      invalidateStaticCatalogCache();
+      void getStaticCatalogBundle(true)
+        .then((bundle) => applyStaticCatalogBundle(bundle))
+        .catch(() => {});
     }
     return j;
   }
@@ -931,8 +876,8 @@ export default function ExamlyApp({
     writeStorage("allindiamocktest-role-preview", next);
     setNotice(
       next === "PAID_MEMBER"
-        ? (lang === "hi" ? "PAID_MEMBER व्यू सक्रिय: सभी प्रो फ़ीचर व विज्ञापन-मुक्त अनुभव अनलॉक।" : "Switched to PAID_MEMBER view: Pro features unlocked & ads hidden.")
-        : (lang === "hi" ? "FREE_USER व्यू सक्रिय: फ्री लिमिट और विज्ञापन प्रीव्यू चालू।" : "Switched to FREE_USER view: Free daily limits & ad slots active.")
+        ? (lang === "hi" ? "PAID_MEMBER व्यू सक्रिय: विज्ञापन-मुक्त अनुभव, असीमित मॉक, एनालिटिक्स, बुकमार्क और मिस्टेक नोटबुक अनलॉक।" : "Switched to PAID_MEMBER view: Ad-free, unlimited mocks, Analytics, Bookmarks & Mistake Notebook unlocked.")
+        : (lang === "hi" ? "FREE_USER व्यू सक्रिय: विज्ञापन चालू, 1 मॉक/सप्ताह (एनालिटिक्स, बुकमार्क व मिस्टेक नोटबुक लॉक)।" : "Switched to FREE_USER view: Ads active, 1 mock/week (Analytics, Bookmarks & Mistake Notebook Pro-only).")
     );
   };
 
@@ -940,20 +885,34 @@ export default function ExamlyApp({
     setUpgradeModal({ feature, benefit });
   };
 
+  const openWeeklyMockUpgradeModal = (featureTitle?: string) => {
+    openUpgradeModal(
+      featureTitle || (lang === "hi" ? "साप्ताहिक फ्री मॉक सीमा पूर्ण (1/सप्ताह)" : "Weekly Free Mock Test Limit Reached"),
+      lang === "hi"
+        ? "फ्री खातों में प्रति सप्ताह 1 फुल मॉक टेस्ट और विज्ञापन होते हैं। असीमित मॉक टेस्ट और विज्ञापन-मुक्त तैयारी के लिए प्रो अपग्रेड करें।"
+        : "Free accounts include 1 full mock test per week (with unlimited daily practice questions). Upgrade to Pro from ₹29/month for unlimited mock tests and a 100% ad-free experience."
+    );
+  };
+
   const todayTopicUsed = Math.max(data?.todayTopicCount ?? 0, localTopicDelta);
-  const FREE_TOPIC_DAILY_LIMIT = 25;
-  const remainingTopicQuota = Math.max(0, FREE_TOPIC_DAILY_LIMIT - todayTopicUsed);
-  const mockCategoriesUsed = Array.from(new Set([...(data?.mockCategoriesUsed ?? []), ...localMockCats]));
+  const [weekCutoffMs] = useState(() => Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const recentServerMockIds = new Set(
+    (data?.attempts ?? [])
+      .filter((a) => (a.mode === "mock" || a.mode === "weekly_mock") && new Date(a.startedAt).getTime() >= weekCutoffMs)
+      .map((a) => a.id)
+  );
+  const extraLocalMockCount = localWeeklyMocks.filter(
+    (m) => !recentServerMockIds.has(m.id) && new Date(m.startedAt).getTime() >= weekCutoffMs
+  ).length;
+  const weeklyMockUsed = Math.max(data?.weeklyMockUsedCount ?? 0, recentServerMockIds.size) + extraLocalMockCount;
+  const WEEKLY_FREE_MOCK_LIMIT = data?.weeklyMockLimit ?? 1;
+  const weeklyMockRemaining = Math.max(0, WEEKLY_FREE_MOCK_LIMIT - weeklyMockUsed);
+  const canAttemptMock = isPaidMember || weeklyMockRemaining > 0;
   const aiQuota = aiQuotaOverride ?? data?.aiQuota ?? { used: 0, remaining: 30, limit: 30 };
 
   const fetchStaticQuestionsClient = useCallback(async (): Promise<Question[]> => {
     if (demoQuestionsPool && demoQuestionsPool.length > 0) return demoQuestionsPool;
-    const [qRes, caRes] = await Promise.all([fetch("/data/questions-en.json"), fetch("/data/daily-ca-en.json")]);
-    const [qList, caList] = await Promise.all([
-      qRes.ok ? (qRes.json() as Promise<Question[]>) : Promise.resolve([]),
-      caRes.ok ? (caRes.json() as Promise<Question[]>) : Promise.resolve([]),
-    ]);
-    const combined = [...qList, ...caList];
+    const combined = await getStaticQuestionsBundle();
     setDemoQuestionsPool(combined);
     return combined;
   }, [demoQuestionsPool]);
@@ -988,8 +947,8 @@ export default function ExamlyApp({
         return {
           id: `demo-att-${idx + 1}`,
           examId: subset[0]?.examId ?? null,
-          title: idx % 2 === 0 ? "SSC CGL Tier-I Demo Mock" : "Quantitative & Reasoning Drill",
-          mode: idx % 2 === 0 ? "mock" : "practice",
+          title: idx % 2 === 0 ? "SSC CGL Tier-I Sectional Test" : "Quantitative & Reasoning Drill",
+          mode: idx % 2 === 0 ? "subject" : "practice",
           status: "completed",
           questionIds: subset.map((q) => q.id),
           responses: resMap,
@@ -1144,31 +1103,32 @@ export default function ExamlyApp({
       mixHard: preset.hardCount,
       difficulty: "Mixed",
       negativeMarking: preset.negativeMarking,
-      source: isPaidMember ? c.source : "all",
+      source: !isPaidMember && (c.source === "bookmarked" || c.source === "incorrect") ? "all" : c.source,
+      includeBookmarked: isPaidMember ? c.includeBookmarked : false,
       language: lang === "hi" ? "Hindi" : "English",
     }));
   };
 
   const openMockTestConfig = (preset: MockTestTemplate) => {
     if (!requireLogin()) return;
+    if (!canAttemptMock) {
+      openWeeklyMockUpgradeModal();
+      return;
+    }
     applyMockPreset(preset);
     setConfigOpen(true);
   };
 
   const openConfig = (examId = "", mode = "practice", source = "all", subjectId = "") => {
     if (!requireLogin()) return;
-    if (!isPaidMember && source && source !== "all") {
-      const featureLabel =
-        source === "bookmarked"
-          ? (lang === "hi" ? "बुकमार्क प्रश्न और संग्रह" : "Bookmarked Questions Pool")
-          : source === "incorrect"
-          ? (lang === "hi" ? "मिस्टेक नोटबुक और गलत प्रश्न री-अटेम्प्ट" : "Re-attempt Wrong Questions Only")
-          : (lang === "hi" ? "कस्टम प्रश्न पूल फ़िल्टर" : "Custom Question Pool Filters");
+    if (!isPaidMember && (source === "bookmarked" || source === "incorrect")) {
       openUpgradeModal(
-        featureLabel,
+        source === "bookmarked"
+          ? (lang === "hi" ? "बुकमार्क प्रश्नों का अभ्यास (Pro)" : "Bookmarked Question Pool")
+          : (lang === "hi" ? "गलत प्रश्नों का अभ्यास (Pro)" : "Incorrect Question Pool"),
         lang === "hi"
-          ? "बुकमार्क, अनअटेम्प्टेड, अटेम्प्टेड और गलत प्रश्न पूल केवल प्रो सदस्यों के लिए उपलब्ध हैं।"
-          : "Filtering tests by Unattempted, Attempted, Bookmarked, or Incorrect question pools is a Pro Membership feature (from ₹29/month)."
+          ? "बुकमार्क और गलत प्रश्नों का कस्टम अभ्यास केवल प्रो सदस्यों के लिए उपलब्ध है।"
+          : "Practicing saved bookmarks and Mistake Notebook pools is exclusively for Pro Members."
       );
       return;
     }
@@ -1176,27 +1136,12 @@ export default function ExamlyApp({
     const targetExamId = isSubjectMode && subjectId && !examId
       ? ""
       : examId || config.examId || mergedExams[0]?.id || "";
-    const targetExam = targetExamId ? mergedExams.find((e) => e.id === targetExamId) : undefined;
-    if (!isPaidMember && mode === "mock" && targetExam && mockCategoriesUsed.includes(targetExam.category)) {
-      openUpgradeModal(
-        lang === "hi" ? `असीमित ${targetExam.category} मॉक टेस्ट` : `Unlimited ${targetExam.category} Full Mock Tests`,
-        lang === "hi" ? "फ्री यूज़र्स प्रति परीक्षा श्रेणी केवल 1 डायग्नोस्टिक मॉक दे सकते हैं। सभी मॉक अनलॉक करने के लिए प्रो लें।" : `Free users get 1 diagnostic full-length mock test per category (${targetExam.category} diagnostic already used). Upgrade to unlock unlimited mocks & TCS iON sectional timers.`
-      );
+    if (mode === "mock" && !canAttemptMock) {
+      openWeeklyMockUpgradeModal();
       return;
     }
-    if (!isPaidMember && mode !== "mock" && remainingTopicQuota <= 0) {
-      openUpgradeModal(
-        lang === "hi" ? "दैनिक 25 MCQ अभ्यास सीमा पूर्ण" : "Daily 25 Free Topic MCQs Limit Reached",
-        lang === "hi" ? "आपने आज के 25 फ्री अभ्यास प्रश्न पूरे कर लिए हैं। असीमित अभ्यास और AI समाधान के लिए प्रो अपग्रेड करें।" : "You've completed today's 25 free practice MCQs. Upgrade to Pro for unlimited daily questions and AI shortcut explanations."
-      );
-      return;
-    }
-    const maxCount = !isPaidMember && mode !== "mock"
-      ? Math.min(remainingTopicQuota, isSubjectMode ? 25 : 10)
-      : mode === "mock" || isSubjectMode
-      ? 25
-      : 10;
-    const safeSource = isPaidMember ? source : "all";
+    const maxCount = mode === "mock" || isSubjectMode ? 25 : 10;
+    const safeSource = !isPaidMember && (source === "bookmarked" || source === "incorrect") ? "all" : source || "all";
     setConfig((c) => ({
       ...c,
       mockTestId: "",
@@ -1212,9 +1157,9 @@ export default function ExamlyApp({
       source: safeSource,
       includeBookmarked: isPaidMember ? c.includeBookmarked : false,
       count: safeSource === "bookmarked" || safeSource === "incorrect"
-        ? Math.min(10, maxCount || 10)
+        ? Math.min(10, maxCount)
         : mode === "mock" || isSubjectMode
-        ? Math.min(25, maxCount || 25)
+        ? Math.min(25, maxCount)
         : Math.max(5, maxCount),
       duration: mode === "mock" ? (data?.systemSettings?.defaultTestDuration ?? 45) : isSubjectMode ? 20 : mode === "speed" ? 10 : 20,
       language: lang === "hi" ? "Hindi" : "English",
@@ -1226,9 +1171,7 @@ export default function ExamlyApp({
   const startDailyCAQuiz = async () => {
     await run(async () => {
       if (lang === "hi") void ensureHindiLoaded();
-      const res = await fetch("/data/daily-ca-en.json");
-      if (!res.ok) throw new Error("Daily Current Affairs quiz is currently unavailable.");
-      const allCa = (await res.json()) as Question[];
+      const allCa = await getDailyCaBundle();
       const picked = allCa.slice(0, 20);
       if (!picked.length) throw new Error("Daily Current Affairs quiz is currently unavailable.");
       const attemptId = createClientAttemptId("ca");
@@ -1324,11 +1267,8 @@ export default function ExamlyApp({
   };
 
   const startWeeklyLiveMock = async () => {
-    if (!weeklyWindowOpen && !isPaidMember) {
-      openUpgradeModal(
-        lang === "hi" ? "ऑल-इंडिया लाइव वीकली मॉक (आर्काइव)" : "All-India Live Weekly Mock Archive",
-        lang === "hi" ? "24-घंटे की फ्री लाइव विंडो समाप्त हो चुकी है। पिछला वीकली मॉक देने के लिए प्रो सदस्यता लें।" : "The 24-hour free live attempt window has closed. Upgrade to Pro to unlock all past Weekly Live Mocks anytime."
-      );
+    if (!canAttemptMock) {
+      openWeeklyMockUpgradeModal();
       return;
     }
     if (!requireLogin()) return;
@@ -1344,21 +1284,23 @@ export default function ExamlyApp({
         });
         return;
       }
-      const j = await post({ action: "startWeeklyMock", negativeMarking: true });
+      const j = await post({ action: "startWeeklyMock", negativeMarking: true, previewPaid: isPaidMember });
       setTestBilingual(lang === "hi");
       launchAttemptSession(j.attempt, j.questions, true);
     });
   };
 
   const startWrongQuestionsDrill = async (questionIds?: string[]) => {
+    if (!requireLogin()) return;
     if (!isPaidMember) {
       openUpgradeModal(
-        lang === "hi" ? "केवल गलत प्रश्न पुनः हल करें" : "Re-attempt Wrong Questions Only",
-        lang === "hi" ? "एक क्लिक में अपने गलत प्रश्नों की कस्टम ड्रिल शुरू करने के लिए प्रो में अपग्रेड करें।" : "Turn every mistake into mastery with one-click Wrong Questions Re-attempt & Mistake Notebook (Pro feature)."
+        lang === "hi" ? "मिस्टेक नोटबुक और गलत प्रश्न अभ्यास (Pro)" : "Mistake Notebook & Wrong-Question Drills",
+        lang === "hi"
+          ? "गलत हुए प्रश्नों को दोबारा हल करने और मिस्टेक नोटबुक का उपयोग करने के लिए प्रो सदस्य बनें।"
+          : "Automatically capture wrong answers and re-attempt your mistakes in focused drills with Pro Membership."
       );
       return;
     }
-    if (!requireLogin()) return;
     await run(async () => {
       if (lang === "hi") void ensureHindiLoaded();
       if (isDemoClient) {
@@ -1380,13 +1322,6 @@ export default function ExamlyApp({
   };
 
   const explainQuestionWithAi = async (questionId: string) => {
-    if (!isPaidMember) {
-      openUpgradeModal(
-        lang === "hi" ? "AI स्टेप-बाय-स्टेप समाधान और शॉर्टकट ट्रिक्स" : "AI Step-by-Step Solutions & Shortcut Tricks",
-        lang === "hi" ? "हर प्रश्न के लिए शॉर्टकट ट्रिक और मेमोरी न्यूमोनिक पाने के लिए प्रो प्लान अनलॉक करें।" : "Unlock instant AI shortcut tricks, memory mnemonics, and step-by-step explanations on every question (up to 30/day)."
-      );
-      return;
-    }
     if (!requireLogin()) return;
     setAiExplainLoading((prev) => ({ ...prev, [questionId]: true }));
     setError("");
@@ -1394,7 +1329,7 @@ export default function ExamlyApp({
       const r = await fetch("/api/ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "explain", questionId, lang, previewPaid: isPaidMember }),
+        body: JSON.stringify({ action: "explain", questionId, lang }),
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || "Unable to generate AI explanation.");
@@ -1408,20 +1343,13 @@ export default function ExamlyApp({
   };
 
   const generateWeakTopicAiQuiz = async () => {
-    if (!isPaidMember) {
-      openUpgradeModal(
-        lang === "hi" ? "कस्टम AI कमजोर-टॉपिक क्विज़ जनरेटर" : "Custom AI Weak-Topic Quiz Generator",
-        lang === "hi" ? "अपने कमजोर विषय और कठिनाई स्तर के अनुसार 10–25 प्रश्नों का लाइव AI टेस्ट जनरेट करें।" : "Dynamically generate 10–25 bilingual exam-grade MCQs tailored to your weak subject & topic with Pro Membership."
-      );
-      return;
-    }
     if (!requireLogin()) return;
     await run(async () => {
       const resolvedExamId = aiQuizForm.examId || mergedExams[0]?.id || "";
       const r = await fetch("/api/ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "generateQuiz", ...aiQuizForm, examId: resolvedExamId, previewPaid: isPaidMember }),
+        body: JSON.stringify({ action: "generateQuiz", ...aiQuizForm, examId: resolvedExamId }),
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || "Unable to generate custom AI quiz.");
@@ -1433,14 +1361,16 @@ export default function ExamlyApp({
   };
 
   const generateAiStudyRoadmap = async () => {
+    if (!requireLogin()) return;
     if (!isPaidMember) {
       openUpgradeModal(
-        lang === "hi" ? "व्यक्तिगत AI स्टडी प्लान" : "Personalized AI Study Plan",
-        lang === "hi" ? "अपने गलत उत्तरों के आधार पर 7-दिवसीय AI रिवीजन प्लान पाने के लिए प्रो अपग्रेड करें।" : "Get an AI-crafted 7-day revision plan targeting your wrong answers and weak subjects with Pro Membership."
+        lang === "hi" ? "व्यक्तिगत AI स्टडी प्लान (Pro)" : "Personalized AI Study Plan (Analytics)",
+        lang === "hi"
+          ? "Analytics और AI स्टडी प्लान केवल प्रो सदस्यों के लिए उपलब्ध हैं।"
+          : "Performance Analytics and Personalized AI Study Plans are exclusively for Pro Members."
       );
       return;
     }
-    if (!requireLogin()) return;
     setAiStudyPlanLoading(true);
     setError("");
     try {
@@ -1669,13 +1599,14 @@ export default function ExamlyApp({
         setLocalTopicDelta(nextDelta);
         writeStorage(`aimt-topic-delta-${new Date().toISOString().slice(0, 10)}`, String(nextDelta));
       }
-      if (activeAttempt.mode === "mock" && activeAttempt.examId) {
-        const exCat = mergedExams.find((e) => e.id === activeAttempt.examId)?.category;
-        if (exCat) {
-          const updatedCats = Array.from(new Set([...localMockCats, exCat]));
-          setLocalMockCats(updatedCats);
-          writeStorage("aimt-mock-cats", JSON.stringify(updatedCats));
-        }
+      if (activeAttempt.mode === "mock" || activeAttempt.mode === "weekly_mock") {
+        const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+        const nextWeeklyMocks = [
+          ...localWeeklyMocks.filter((m) => m.id !== activeAttempt.id && new Date(m.startedAt).getTime() >= cutoff),
+          { id: activeAttempt.id, startedAt: activeAttempt.startedAt || new Date().toISOString() },
+        ];
+        setLocalWeeklyMocks(nextWeeklyMocks);
+        writeStorage("aimt-weekly-mocks-v1", JSON.stringify(nextWeeklyMocks));
       }
 
       removeStorage(ACTIVE_TEST_STORAGE_KEY);
@@ -1696,9 +1627,8 @@ export default function ExamlyApp({
     hydratedTestQuestions,
     isDemoClient,
     load,
-    localMockCats,
     localTopicDelta,
-    mergedExams,
+    localWeeklyMocks,
     responses,
     activeNegativeMarking,
     secondsLeft,
@@ -2416,7 +2346,7 @@ export default function ExamlyApp({
               <button type="button" className={lang === "hi" ? "active" : ""} onClick={() => switchLang("hi")}>हिंदी</button>
             </div>
             {!isAdFree && (
-              <Link href="/membership" className="btn btn-outline btn-sm topbar-pro-btn">
+              <Link href="/membership" prefetch={false} className="btn btn-outline btn-sm topbar-pro-btn">
                 <Crown size={14} /> {t.removeAdsCta}
               </Link>
             )}
@@ -2463,58 +2393,57 @@ export default function ExamlyApp({
                       <p>{t.upcomingAlertSub}</p>
                       <div className="gazette-strip-pills">
                         {mergedPosts.slice(0, 3).map((p) => (
-                          <Link key={p.id} href={`/latest-job-updates/${p.slug}`} className="gazette-pill">
+                          <Link key={p.id} href={`/latest-job-updates/${p.slug}`} prefetch={false} className="gazette-pill">
                             <Flame size={12} /> {lang === "hi" ? p.titleHi.slice(0, 34) : p.titleEn.slice(0, 34)}… · {p.vacancies}
                           </Link>
                         ))}
                       </div>
                     </div>
                   </div>
-                  <Link href="/latest-job-updates" className="btn btn-outline btn-sm">{t.readNewsletter} <ArrowRight size={14} /></Link>
+                  <Link href="/latest-job-updates" prefetch={false} className="btn btn-outline btn-sm">{t.readNewsletter} <ArrowRight size={14} /></Link>
                 </div>
               )}
 
               {!isAdFree && <AdBanner label={t.adLabel} title={t.adBannerTitle} body={t.adBannerBody} cta={t.removeAdsCta} />}
 
-              <section className={`card weekly-mock-banner ${!weeklyWindowOpen ? "closed" : ""}`}>
+              <section className={`card weekly-mock-banner ${!canAttemptMock ? "closed" : ""}`}>
                 <div className="weekly-mock-left">
-                  <span className={`tiny-icon ${weeklyWindowOpen ? "green" : "purple"}`}><Radio size={19} /></span>
+                  <span className={`tiny-icon ${canAttemptMock ? "green" : "purple"}`}><Radio size={19} /></span>
                   <div>
                     <div className="weekly-mock-kicker">
-                      <span className={`tag ${weeklyWindowOpen ? "success" : "warning"}`}>
-                        {weeklyWindowOpen
-                          ? (lang === "hi" ? "लाइव · 24 घंटे फ्री विंडो" : "LIVE NOW · 24H FREE WINDOW")
-                          : (lang === "hi" ? "विंडो बंद · केवल प्रो" : "24H WINDOW CLOSED · PRO ONLY")}
+                      <span className={`tag ${canAttemptMock ? "success" : "warning"}`}>
+                        {isPaidMember
+                          ? (lang === "hi" ? "प्रो · असीमित मॉक टेस्ट" : "PRO · UNLIMITED MOCKS")
+                          : canAttemptMock
+                          ? (lang === "hi" ? "निःशुल्क · 1/1 साप्ताहिक मॉक उपलब्ध" : "FREE · 1/1 MOCK LEFT THIS WEEK")
+                          : (lang === "hi" ? "साप्ताहिक सीमा पूर्ण · 1/1 उपयोग" : "WEEKLY FREE MOCK USED · 1/1")}
                       </span>
                       <span className="weekly-countdown tabular-nums">
-                        <Clock3 size={13} /> {weeklyWindowOpen ? "18h 42m remaining" : "Ended · Archive Mode"}
+                        <Clock3 size={13} />{" "}
+                        {isPaidMember
+                          ? (lang === "hi" ? "विज्ञापन-मुक्त व असीमित" : "Unlimited Weekly & Full Mocks")
+                          : canAttemptMock
+                          ? (lang === "hi" ? "फ्री खाता: प्रति सप्ताह 1 मॉक टेस्ट" : "Free plan includes 1 mock test / week")
+                          : (lang === "hi" ? "असीमित मॉक के लिए Pro चुनें" : "Upgrade to Pro for unlimited mocks")}
                       </span>
                     </div>
                     <h2>{t.weeklyMockTitle} — SSC CGL / Banking / RRB Combined Challenge</h2>
                     <p>
-                      {weeklyWindowOpen
-                        ? (lang === "hi" ? "अगले 24 घंटों के लिए सभी छात्रों हेतु निःशुल्क। लाइव रैंकिंग के साथ 25 प्रश्नों का TCS iON टेस्ट।" : "Free for all aspirants during this 24-hour window. Attempt 25 curated MCQs with real negative marking & percentile.")
-                        : (lang === "hi" ? "निःशुल्क लाइव विंडो समाप्त हो गई है। अब यह टेस्ट केवल PAID_MEMBER के लिए उपलब्ध है।" : "The 24-hour free window has closed. Locked for FREE_USER — Pro members retain unlimited archive access.")}
+                      {canAttemptMock
+                        ? (lang === "hi" ? "असीमित अभ्यास प्रश्नों के साथ प्रति सप्ताह 1 निःशुल्क मॉक टेस्ट। लाइव रैंकिंग और वास्तविक निगेटिव मार्किंग।" : "Attempt 25 curated MCQs with real negative marking & percentile. Free accounts include 1 full mock test every week.")
+                        : (lang === "hi" ? "आप इस सप्ताह का 1 निःशुल्क मॉक टेस्ट उपयोग कर चुके हैं। असीमित मॉक टेस्ट और विज्ञापन-मुक्त अनुभव के लिए Pro में अपग्रेड करें।" : "You have used your 1 free mock test for this week. Upgrade to Pro for unlimited mock tests and a 100% ad-free experience.")}
                     </p>
                   </div>
                 </div>
                 <div className="weekly-mock-actions">
                   <button
                     type="button"
-                    className="btn btn-outline btn-sm"
-                    onClick={() => setWeeklyWindowOpen((w) => !w)}
-                    title="Test 24h free window vs expired Pro-only state"
-                  >
-                    {weeklyWindowOpen ? "Simulate Window Closed" : "Simulate 24h Live"}
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${!weeklyWindowOpen && !isPaidMember ? "btn-outline" : "btn-primary"}`}
+                    className={`btn btn-sm ${!canAttemptMock ? "btn-outline" : "btn-primary"}`}
                     disabled={busy}
-                    onClick={() => void startWeeklyLiveMock()}
+                    onClick={() => (!canAttemptMock ? openWeeklyMockUpgradeModal() : void startWeeklyLiveMock())}
                   >
-                    {!weeklyWindowOpen && !isPaidMember ? <Lock size={14} /> : <Play size={14} />}
-                    {!weeklyWindowOpen && !isPaidMember ? (lang === "hi" ? "Pro केवल" : "Unlock Pro") : (lang === "hi" ? "लाइव मॉक शुरू करें" : "Attempt Live Mock")}
+                    {!canAttemptMock ? <Lock size={14} /> : <Play size={14} />}
+                    {!canAttemptMock ? (lang === "hi" ? "असीमित मॉक अनलॉक करें" : "Unlock Unlimited Mocks") : (lang === "hi" ? "लाइव मॉक शुरू करें" : "Attempt Live Mock")}
                   </button>
                 </div>
               </section>
@@ -2538,8 +2467,8 @@ export default function ExamlyApp({
                   <div className="ca-quiz-head">
                     <span className="tiny-icon purple"><Wand2 size={18} /></span>
                     <div>
-                      <span className={`tag ${isPaidMember ? "info" : "warning"}`}>
-                        {isPaidMember ? `PRO · ${aiQuota.remaining}/${aiQuota.limit} AI left` : "PRO FEATURE"}
+                      <span className="tag info">
+                        {lang === "hi" ? `AI मेंटर · ${aiQuota.remaining}/${aiQuota.limit} शेष` : `AI MENTOR · ${aiQuota.remaining}/${aiQuota.limit} left today`}
                       </span>
                       <h3>{t.aiQuizTitle}</h3>
                     </div>
@@ -2547,11 +2476,11 @@ export default function ExamlyApp({
                   <p>{lang === "hi" ? "अपना कमजोर विषय चुनें और 10–25 प्रश्नों का कस्टम AI मिनी-टेस्ट तुरंत बनाएं।" : "Select a weak subject/sub-topic and difficulty to dynamically generate a 10–25 MCQ timed mini-test."}</p>
                   <button
                     type="button"
-                    className={`btn btn-sm ${isPaidMember ? "btn-primary" : "btn-outline"}`}
-                    onClick={() => (isPaidMember ? setAiQuizOpen(true) : openUpgradeModal(t.aiQuizTitle, "Dynamically generate 10–25 exam-level MCQs for any weak topic using Gemini AI."))}
+                    className="btn btn-primary btn-sm"
+                    onClick={() => setAiQuizOpen(true)}
                   >
-                    {isPaidMember ? <Sparkles size={14} /> : <Lock size={14} />}
-                    {isPaidMember ? (lang === "hi" ? "AI क्विज़ जनरेट करें" : "Build AI Weak-Topic Quiz") : (lang === "hi" ? "Pro से अनलॉक करें" : "Unlock with Pro")}
+                    <Sparkles size={14} />
+                    {lang === "hi" ? "AI क्विज़ जनरेट करें" : "Build AI Weak-Topic Quiz"}
                   </button>
                 </section>
               </div>
@@ -2583,7 +2512,7 @@ export default function ExamlyApp({
                           <div><strong className="tabular-nums">{Math.min(25, todayTopicUsed)}<small>/25</small></strong><span>{t.questionsUnit} today</span></div>
                         </div>
                       </div>
-                      <div className="goal-bottom"><div><span className="flame-emoji">🔥</span><strong className="tabular-nums">{stats?.streak ?? 0} {t.dayStreak}</strong></div><p>{!isPaidMember ? `${remainingTopicQuota}/25 free practice Qs left today` : t.streakMessage}</p></div>
+                      <div className="goal-bottom"><div><span className="flame-emoji">🔥</span><strong className="tabular-nums">{stats?.streak ?? 0} {t.dayStreak}</strong></div><p>{t.streakMessage}</p></div>
                       <button className="goal-link" onClick={() => openConfig()}>{t.continuePracticing} <ArrowRight size={16} /></button>
                     </section>
                   </div>
@@ -2642,7 +2571,7 @@ export default function ExamlyApp({
               <section className="section-block">
                 <div className="section-title">
                   <div><h2>{t.explorePopular}</h2><p>{t.explorePopularSub}</p></div>
-                  <Link href="/exams" className="link-button">{t.viewAllExams} <ArrowRight size={17} /></Link>
+                  <Link href="/exams" prefetch={false} className="link-button">{t.viewAllExams} <ArrowRight size={17} /></Link>
                 </div>
                 <div className="exam-card-grid">
                   {allExams.slice(0, 4).map((e) => (
@@ -2766,7 +2695,7 @@ export default function ExamlyApp({
                     </div>
                   </div>
                   <div className="exam-detail-actions">
-                    <Link href="/exams" className="btn btn-outline btn-sm">{t.viewAllExams}</Link>
+                    <Link href="/exams" prefetch={false} className="btn btn-outline btn-sm">{t.viewAllExams}</Link>
                     <button className="btn btn-primary" onClick={() => openConfig(matchedExamDetail.id)}><Play size={15} /> {t.startPractice}</button>
                   </div>
                 </section>
@@ -2777,10 +2706,14 @@ export default function ExamlyApp({
               {!isPaidMember && (
                 <div className="daily-quota-bar">
                   <div>
-                    <strong>{lang === "hi" ? "दैनिक फ्री अभ्यास सीमा" : "Free Topic Practice Counter"}</strong>
-                    <span>{lang === "hi" ? `आज के ${remainingTopicQuota}/${FREE_TOPIC_DAILY_LIMIT} फ्री प्रश्न शेष` : `${remainingTopicQuota}/${FREE_TOPIC_DAILY_LIMIT} free questions left today`}</span>
+                    <strong>{lang === "hi" ? "असीमित फ्री अभ्यास + 1 मॉक टेस्ट/सप्ताह" : "Unlimited Practice Questions · Weekly Mock Allowance"}</strong>
+                    <span>
+                      {lang === "hi"
+                        ? `अभ्यास प्रश्न: असीमित · इस सप्ताह शेष मॉक टेस्ट: ${weeklyMockRemaining}/1`
+                        : `Practice Questions: Unlimited · ${weeklyMockRemaining}/1 free mock test left this week`}
+                    </span>
                   </div>
-                  <Link href="/membership" className="btn btn-primary btn-sm"><Crown size={14} /> {t.upgradeCta}</Link>
+                  <Link href="/membership" prefetch={false} className="btn btn-primary btn-sm"><Crown size={14} /> {t.removeAdsCta}</Link>
                 </div>
               )}
 
@@ -2825,7 +2758,6 @@ export default function ExamlyApp({
                 </section>
               )}
               {[...new Set(filteredExams.map((e) => e.category))].map((category) => {
-                const catUsed = mockCategoriesUsed.includes(category);
                 const catExam = filteredExams.find((e) => e.category === category);
                 const catDisplay = catExam ? examDisplayCategory(catExam) : category;
                 return (
@@ -2848,17 +2780,17 @@ export default function ExamlyApp({
                     {catExam && (
                       <div className="mock-series-grid">
                         {[
-                          { num: 1, title: `${catDisplay} Mock Test #1`, sub: catUsed && !isPaidMember ? "Free Diagnostic Used" : "Free Diagnostic Mock (1/Category)", locked: !isPaidMember && catUsed },
-                          { num: 2, title: `${catDisplay} Mock Test #2 (Tier-II Level)`, sub: "TCS iON Sectional Timers + AI Tricks", locked: !isPaidMember },
-                          { num: 3, title: `${catDisplay} Mock Test #3 (PYQ Pattern)`, sub: "All-India Percentile + Mistake Capture", locked: !isPaidMember },
+                          { num: 1, title: `${catDisplay} Mock Test #1`, sub: !canAttemptMock ? "Weekly free mock used (1/1) · Upgrade for unlimited" : isPaidMember ? "Pro Unlimited Access · Ad-Free" : "Includes 1 Free Mock Test / Week" },
+                          { num: 2, title: `${catDisplay} Mock Test #2 (Tier-II Level)`, sub: "TCS iON Sectional Timers + Detailed Solutions" },
+                          { num: 3, title: `${catDisplay} Mock Test #3 (PYQ Pattern)`, sub: "All-India Percentile + Mistake Capture" },
                         ].map((m) => (
                           <button
                             key={m.num}
                             type="button"
-                            className={`mock-series-card ${m.locked ? "locked" : ""}`}
+                            className={`mock-series-card ${!canAttemptMock ? "locked" : ""}`}
                             onClick={() =>
-                              m.locked
-                                ? openUpgradeModal(m.title, `Free users get 1 diagnostic full-length mock test per category. Unlock unlimited ${category} full mocks & sectional timers with Pro.`)
+                              !canAttemptMock
+                                ? openWeeklyMockUpgradeModal(m.title)
                                 : openConfig(catExam.id, "mock")
                             }
                           >
@@ -2866,8 +2798,8 @@ export default function ExamlyApp({
                               <strong>{m.title}</strong>
                               <small>{m.sub}</small>
                             </div>
-                            <span className={`tag ${m.locked ? "warning" : "success"}`}>
-                              {m.locked ? <><Lock size={11} /> Pro</> : <><Play size={11} /> Start</>}
+                            <span className={`tag ${!canAttemptMock ? "warning" : "success"}`}>
+                              {!canAttemptMock ? <><Lock size={11} /> Pro</> : <><Play size={11} /> Start</>}
                             </span>
                           </button>
                         ))}
@@ -2888,10 +2820,14 @@ export default function ExamlyApp({
               {!isPaidMember && (
                 <div className="daily-quota-bar">
                   <div>
-                    <strong>{lang === "hi" ? "फ्री टॉपिक अभ्यास कोटा" : "Free Topic-Wise Practice Quota"}</strong>
-                    <span>{lang === "hi" ? `आज के ${remainingTopicQuota}/${FREE_TOPIC_DAILY_LIMIT} फ्री प्रश्न शेष` : `${remainingTopicQuota}/${FREE_TOPIC_DAILY_LIMIT} free questions left today`}</span>
+                    <strong>{lang === "hi" ? "असीमित फ्री अभ्यास प्रश्न" : "Unlimited Free Practice Questions"}</strong>
+                    <span>
+                      {lang === "hi"
+                        ? `टॉपिक, विषय व कस्टम अभ्यास की कोई सीमा नहीं · मॉक टेस्ट: ${weeklyMockRemaining}/1 इस सप्ताह शेष`
+                        : `Practice unlimited questions daily · ${weeklyMockRemaining}/1 free mock test left this week`}
+                    </span>
                   </div>
-                  <Link href="/membership" className="btn btn-primary btn-sm"><Crown size={14} /> {t.upgradeCta}</Link>
+                  <Link href="/membership" prefetch={false} className="btn btn-primary btn-sm"><Crown size={14} /> {t.removeAdsCta}</Link>
                 </div>
               )}
 
@@ -2904,9 +2840,9 @@ export default function ExamlyApp({
                     <button className="btn btn-white" onClick={() => openConfig()}>{t.createOwnTest} <ArrowRight size={17} /></button>
                     <button
                       className="btn btn-outline hero-ai-btn"
-                      onClick={() => (isPaidMember ? setAiQuizOpen(true) : openUpgradeModal(t.aiQuizTitle, "Build a custom 10–25 MCQ timed quiz on any weak topic using Gemini AI."))}
+                      onClick={() => setAiQuizOpen(true)}
                     >
-                      {isPaidMember ? <Wand2 size={16} /> : <Lock size={15} />} {t.aiQuizTitle}
+                      <Wand2 size={16} /> {t.aiQuizTitle}
                     </button>
                   </div>
                 </div>
@@ -3207,6 +3143,7 @@ export default function ExamlyApp({
                 lang={lang}
                 busy={busy}
                 isPaidMember={isPaidMember}
+                isAdFree={isAdFree}
                 mistakeQuestions={hydratedMistakeQuestions}
                 aiExplanations={aiExplanations}
                 aiExplainLoading={aiExplainLoading}
@@ -3308,7 +3245,7 @@ export default function ExamlyApp({
                   <div className="settings-preference">
                     <span className="tiny-icon green"><Crown size={18} /></span>
                     <div><strong>{t.nav.Membership}</strong><p>{isAdFree ? t.adFreeActiveTitle : t.adBannerTitle}</p></div>
-                    <Link href="/membership" className="btn btn-outline btn-sm">{isAdFree ? "PRO" : t.removeAdsCta}</Link>
+                    <Link href="/membership" prefetch={false} className="btn btn-outline btn-sm">{isAdFree ? "PRO" : t.removeAdsCta}</Link>
                   </div>
                   {data.user && (
                     <button
@@ -3353,26 +3290,18 @@ export default function ExamlyApp({
               {!isAdFree && <AdBanner label={t.adLabel} title={t.adBannerTitle} body={t.adBannerBody} cta={t.removeAdsCta} />}
               <div className="results-hero">
                 <div className="result-trophy"><Trophy size={35} /></div>
-                <span className="eyebrow">{lang === "hi" ? "टेस्ट पूर्ण" : "TEST COMPLETED"} · {isPaidMember ? "PRO SCORECARD" : "BASIC SCORECARD"}</span>
+                <span className="eyebrow">{lang === "hi" ? "टेस्ट पूर्ण" : "TEST COMPLETED"} · {isPaidMember ? "PRO AD-FREE SCORECARD" : "DETAILED SCORECARD"}</span>
                 <h1>{lang === "hi" ? `शाबाश, ${displayUser?.name?.split(" ")[0]}!` : `Great work, ${displayUser?.name?.split(" ")[0]}!`}</h1>
                 <p>{lang === "hi" ? "हर टेस्ट आपको सफलता के एक कदम करीब लाता है।" : "Every test is a step forward. Here's how you did."}</p>
                 <div className="result-score tabular-nums"><strong>{hydratedResult.attempt.score}<span> / {hydratedResult.attempt.maxScore}</span></strong><small>{t.score} {hydratedResult.negativePenalty ? `(-${hydratedResult.negativePenalty} neg)` : ""}</small></div>
               </div>
 
-              {!isPaidMember ? (
-                <div className="result-metrics basic-metrics">
-                  <StatCard icon={Trophy} label="Total Score" value={`${hydratedResult.attempt.score} / ${hydratedResult.attempt.maxScore}`} note={t.score} color="blue" />
-                  <StatCard icon={CheckCircle2} label={`${t.correct} / ${t.incorrect}`} value={`${resultStats.corr} / ${resultStats.incorr}`} note={`${resultStats.totalQs - resultStats.corr - resultStats.incorr} Unattempted`} color="green" />
-                  <StatCard icon={Target} label="Accuracy %" value={`${resultStats.accuracyPct}%`} note="Basic Free Score Card" color="purple" />
-                </div>
-              ) : (
-                <div className="result-metrics">
-                  <StatCard icon={CheckCircle2} label={t.correct} value={resultStats.corr} note={t.keepItUp} color="green" />
-                  <StatCard icon={X} label={t.incorrect} value={resultStats.incorr} note={hydratedResult.negativePenalty ? `-${hydratedResult.negativePenalty} penalty` : "No penalty"} color="rose" />
-                  <StatCard icon={Trophy} label="All-India Percentile" value={`${Math.min(99.7, Math.max(48, resultStats.accuracyPct + 12))}%ile`} note={`Est. Rank #${Math.max(150, Math.round((100 - resultStats.accuracyPct) * 850))}`} color="purple" />
-                  <StatCard icon={Clock3} label="Avg Time / Q" value={`${resultStats.avgTimePerQ}s`} note="Topper Avg: 22s/Q" color="blue" />
-                </div>
-              )}
+              <div className="result-metrics">
+                <StatCard icon={CheckCircle2} label={t.correct} value={resultStats.corr} note={t.keepItUp} color="green" />
+                <StatCard icon={X} label={t.incorrect} value={resultStats.incorr} note={hydratedResult.negativePenalty ? `-${hydratedResult.negativePenalty} penalty` : "No penalty"} color="rose" />
+                <StatCard icon={Trophy} label="All-India Percentile" value={`${Math.min(99.7, Math.max(48, resultStats.accuracyPct + 12))}%ile`} note={`Est. Rank #${Math.max(150, Math.round((100 - resultStats.accuracyPct) * 850))}`} color="purple" />
+                <StatCard icon={Clock3} label="Avg Time / Q" value={`${resultStats.avgTimePerQ}s`} note="Topper Avg: 22s/Q" color="blue" />
+              </div>
 
               <div className="result-actions">
                 <button className="btn btn-primary" onClick={() => openConfig(hydratedResult.attempt.examId ?? "", hydratedResult.attempt.mode)}><RotateCcw size={17} /> {t.retake}</button>
@@ -3392,9 +3321,7 @@ export default function ExamlyApp({
                 <div>
                   <h2>{lang === "hi" ? "प्रश्न-वार समीक्षा" : "Question-by-question review"}</h2>
                   <p>
-                    {isPaidMember
-                      ? `${lang === "hi" ? "AI स्टेप-बाय-स्टेप समाधान उपलब्ध" : "AI Step-by-Step Solutions & Shortcut Tricks enabled"} (${aiQuota.remaining}/${aiQuota.limit} left today)`
-                      : (lang === "hi" ? "फ्री प्लान: केवल सही उत्तर और संक्षिप्त 1-पंक्ति व्याख्या" : "Free Tier: showing correct answer & brief 1-line explanation")}
+                    {lang === "hi" ? "विस्तृत व्याख्या और AI स्टेप-बाय-स्टेप समाधान उपलब्ध" : "Detailed explanations & AI Step-by-Step Shortcut Tricks enabled"} ({aiQuota.remaining}/{aiQuota.limit} left today)
                   </p>
                 </div>
               </div>
@@ -3403,7 +3330,6 @@ export default function ExamlyApp({
                   const r = hydratedResult.attempt.responses[q.id];
                   const isCorrect = JSON.stringify([...(r?.selected || [])].sort()) === JSON.stringify([...(q.correctAnswers || [])].sort());
                   const fullExp = expPrimary(q);
-                  const oneLineExp = fullExp.split(/(?<=[.?!।])\s+/)[0] || fullExp;
                   const aiExp = aiExplanations[q.id];
                   const aiBusy = Boolean(aiExplainLoading[q.id]);
                   return (
@@ -3431,9 +3357,9 @@ export default function ExamlyApp({
                       <div className="explanation">
                         <Lightbulb size={18} />
                         <div>
-                          <strong>{isPaidMember ? (lang === "hi" ? "व्याख्या" : "Explanation") : (lang === "hi" ? "संक्षिप्त उत्तर व्याख्या (1-पंक्ति)" : "Brief 1-Line Explanation")}</strong>
-                          <p>{isPaidMember ? fullExp : oneLineExp}</p>
-                          {isPaidMember && expSecondary(q) && <p className="exp-sub">{expSecondary(q)}</p>}
+                          <strong>{lang === "hi" ? "व्याख्या" : "Explanation"}</strong>
+                          <p>{fullExp}</p>
+                          {expSecondary(q) && <p className="exp-sub">{expSecondary(q)}</p>}
                         </div>
                       </div>
                       {aiExp && (
@@ -3496,7 +3422,7 @@ export default function ExamlyApp({
                           disabled={aiBusy}
                           onClick={() => void explainQuestionWithAi(q.id)}
                         >
-                          {!isPaidMember ? <Lock size={13} /> : <Sparkles size={13} />}
+                          <Sparkles size={13} />
                           {aiBusy ? (lang === "hi" ? "AI सोच रहा है..." : "Generating AI Trick...") : t.explainWithAiBtn}
                         </button>
                       </div>
@@ -3743,10 +3669,9 @@ export default function ExamlyApp({
                   <label className="field">
                     <span>{t.questionsLabel}</span>
                     <select value={config.count} onChange={(e) => setConfig((c) => ({ ...c, count: Number(e.target.value) }))}>
-                      {Array.from(new Set([5, 10, 15, 20, 25, 30, 50, 100, config.count])).sort((a, b) => a - b).map((n) => {
-                        const blocked = !isPaidMember && config.mode !== "mock" && n > remainingTopicQuota;
-                        return <option value={n} key={n} disabled={blocked}>{n} {t.questionsUnit}{blocked ? " (Over daily limit)" : ""}</option>;
-                      })}
+                      {Array.from(new Set([5, 10, 15, 20, 25, 30, 50, 100, config.count])).sort((a, b) => a - b).map((n) => (
+                        <option value={n} key={n}>{n} {t.questionsUnit}</option>
+                      ))}
                     </select>
                   </label>
                 </div>
@@ -3803,18 +3728,19 @@ export default function ExamlyApp({
                 <label className="field">
                   <span className="field-head-inline">
                     <span>{t.questionPool}</span>
-                    {!isPaidMember && <span className="tag warning"><Lock size={10} /> Pro</span>}
                   </span>
                   <select
-                    value={isPaidMember ? config.source : "all"}
+                    value={!isPaidMember && (config.source === "bookmarked" || config.source === "incorrect") ? "all" : config.source}
                     onChange={(e) => {
                       const nextSource = e.target.value;
-                      if (!isPaidMember && nextSource !== "all") {
+                      if (!isPaidMember && (nextSource === "bookmarked" || nextSource === "incorrect")) {
                         openUpgradeModal(
-                          lang === "hi" ? "कस्टम प्रश्न पूल (Pro)" : "Custom Question Pool Selection",
+                          nextSource === "bookmarked"
+                            ? (lang === "hi" ? "बुकमार्क प्रश्न पूल (Pro)" : "Bookmarked Question Pool")
+                            : (lang === "hi" ? "गलत प्रश्न पूल (Pro)" : "Incorrect Question Pool"),
                           lang === "hi"
-                            ? "Unattempted, Attempted, Bookmarked और Incorrect प्रश्न पूल चुनने के लिए प्रो सदस्यता लें।"
-                            : "Choosing Unattempted, Previously Attempted, Bookmarked, or Incorrect question pools is reserved for Pro members."
+                            ? "Bookmarked और Incorrect प्रश्न पूल केवल प्रो सदस्यों के लिए उपलब्ध हैं।"
+                            : "Practicing Bookmarked or Incorrect question pools is reserved for Pro Members."
                         );
                         return;
                       }
@@ -3822,8 +3748,8 @@ export default function ExamlyApp({
                     }}
                   >
                     <option value="all">{lang === "hi" ? "सभी प्रश्न (All)" : "All questions"}</option>
-                    <option value="unattempted">{lang === "hi" ? "केवल नए (Unattempted)" : "Unattempted only"}{!isPaidMember ? " (Pro 🔒)" : ""}</option>
-                    <option value="attempted">{lang === "hi" ? "पहले हल किए गए (Attempted)" : "Previously attempted"}{!isPaidMember ? " (Pro 🔒)" : ""}</option>
+                    <option value="unattempted">{lang === "hi" ? "केवल नए (Unattempted)" : "Unattempted only"}</option>
+                    <option value="attempted">{lang === "hi" ? "पहले हल किए गए (Attempted)" : "Previously attempted"}</option>
                     <option value="bookmarked">{lang === "hi" ? "केवल बुकमार्क (Bookmarked)" : "Bookmarked only"}{!isPaidMember ? " (Pro 🔒)" : ""}</option>
                     <option value="incorrect">{lang === "hi" ? "केवल गलत (Incorrect)" : "Incorrect only"}{!isPaidMember ? " (Pro 🔒)" : ""}</option>
                   </select>
@@ -3858,7 +3784,12 @@ export default function ExamlyApp({
               </div>
             </div>
             <div className="config-footer">
-              <span><Shield size={16} /> {!isPaidMember && config.mode !== "mock" ? `${remainingTopicQuota}/25 free Qs left today` : t.autoSavedNote}</span>
+              <span>
+                <Shield size={16} />{" "}
+                {config.mode === "mock" && !isPaidMember
+                  ? (lang === "hi" ? `फ्री मॉक शेष: ${weeklyMockRemaining}/1 इस सप्ताह` : `${weeklyMockRemaining}/1 free mock left this week`)
+                  : t.autoSavedNote}
+              </span>
               <button
                 className="btn btn-primary"
                 disabled={busy}
@@ -3871,18 +3802,24 @@ export default function ExamlyApp({
                       setError(lang === "hi" ? "कृपया प्रश्न मिश्रण में कम से कम 1 प्रश्न चुनें।" : "Please include at least 1 question in your mix.");
                       return;
                     }
-                    if (!isPaidMember && config.mode !== "mock" && effectiveCount > remainingTopicQuota) {
-                      setConfigOpen(false);
-                      openUpgradeModal("Unlimited Daily Practice Questions", `You have ${remainingTopicQuota} free questions left today. Upgrade to Pro for unlimited daily practice.`);
+                    if (!isPaidMember && (config.source === "bookmarked" || config.source === "incorrect" || config.includeBookmarked)) {
+                      openUpgradeModal(
+                        lang === "hi" ? "बुकमार्क व गलत प्रश्न पूल (Pro)" : "Bookmarks & Mistake Pool",
+                        lang === "hi"
+                          ? "Bookmarked या Incorrect प्रश्न पूल से टेस्ट बनाने के लिए प्रो सदस्यता लें।"
+                          : "Selecting Bookmarked or Incorrect question pools is reserved for Pro Members."
+                      );
                       return;
                     }
-                    if (!isPaidMember && (config.source !== "all" || config.includeBookmarked)) {
-                      openUpgradeModal("Custom Question Pool Selection", "Selecting custom question pools (Unattempted, Attempted, Bookmarked, Incorrect) is for Pro members only.");
+                    if (config.mode === "mock" && !canAttemptMock) {
+                      setConfigOpen(false);
+                      openWeeklyMockUpgradeModal();
                       return;
                     }
                     if (config.language !== "English") {
                       void ensureHindiLoaded();
                     }
+                    const effectiveSource = !isPaidMember && (config.source === "bookmarked" || config.source === "incorrect") ? "all" : config.source;
                     if (isDemoClient) {
                       if (config.language === "Hindi") switchLang("hi");
                       await startDemoClientTest({
@@ -3895,7 +3832,7 @@ export default function ExamlyApp({
                         count: effectiveCount,
                         duration: config.duration,
                         negativeMarking: config.negativeMarking,
-                        source: isPaidMember ? config.source : "all",
+                        source: effectiveSource,
                       });
                       return;
                     }
@@ -3908,7 +3845,7 @@ export default function ExamlyApp({
                         : undefined,
                       mockTestId: config.mockTestId || undefined,
                       customTitle: config.customTitle || undefined,
-                      source: isPaidMember ? config.source : "all",
+                      source: effectiveSource,
                       includeBookmarked: isPaidMember ? config.includeBookmarked : false,
                       previewPaid: isPaidMember,
                     });
@@ -3930,7 +3867,7 @@ export default function ExamlyApp({
           <div className="modal-card config-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div>
-                <span className="eyebrow">PRO AI QUIZ GENERATOR · {aiQuota.remaining}/{aiQuota.limit} LEFT TODAY</span>
+                <span className="eyebrow">AI QUIZ GENERATOR · {aiQuota.remaining}/{aiQuota.limit} LEFT TODAY</span>
                 <h2>{t.aiQuizTitle}</h2>
                 <p>{lang === "hi" ? "कमजोर विषय चुनें और 10–25 प्रश्नों का कस्टम AI टेस्ट तुरंत बनाएं।" : "Select a weak subject/sub-topic and difficulty to dynamically generate a timed mini-test."}</p>
               </div>
@@ -4007,7 +3944,7 @@ export default function ExamlyApp({
               <button type="button" className="btn btn-outline" onClick={() => setUpgradeModal(null)}>
                 {lang === "hi" ? "बाद में" : "Maybe Later"}
               </button>
-              <Link href="/membership" className="btn btn-primary" onClick={() => setUpgradeModal(null)}>
+              <Link href="/membership" prefetch={false} className="btn btn-primary" onClick={() => setUpgradeModal(null)}>
                 <Crown size={15} /> {t.upgradeCta}
               </Link>
             </div>
@@ -4159,11 +4096,11 @@ function ExamCard({ exam, questions, ctaLabel, questionsUnit, onClick }: { exam:
     <div className="exam-card">
       <div className="exam-card-top">
         <span className={`exam-icon ${exam.color}`}><ExamIcon icon={exam.icon} /></span>
-        <Link href={`/exams/${exam.slug}`} className="exam-card-arrow" aria-label={`View ${exam.name} details`}><ArrowUpRight size={18} /></Link>
+        <Link href={`/exams/${exam.slug}`} prefetch={false} className="exam-card-arrow" aria-label={`View ${exam.name} details`}><ArrowUpRight size={18} /></Link>
       </div>
       <div className="exam-card-content">
         <span className="exam-category">{exam.category}</span>
-        <h3><Link href={`/exams/${exam.slug}`} style={{ color: "inherit" }}>{exam.name}</Link></h3>
+        <h3><Link href={`/exams/${exam.slug}`} prefetch={false} style={{ color: "inherit" }}>{exam.name}</Link></h3>
         <p>{exam.description}</p>
       </div>
       <div className="exam-card-bottom">

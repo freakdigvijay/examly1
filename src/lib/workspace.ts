@@ -111,7 +111,9 @@ export function buildGuestWorkspaceData(staticAllQuestionsCount: number, staticD
     aiQuota: { used: 0, remaining: AI_DAILY_LIMIT, limit: AI_DAILY_LIMIT },
     dailyCaCount: staticDailyCaCount,
     todayTopicCount: 0,
-    mockCategoriesUsed: [] as string[],
+    weeklyMockUsedCount: 0,
+    weeklyMockLimit: 1,
+    weeklyMockNextAt: null as string | null,
     isAdFree: false,
     user: null,
     previewUser: null,
@@ -363,19 +365,22 @@ export async function getWorkspaceData() {
       });
     }
 
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const nowMs = Date.now();
+    const weekCutoffMs = nowMs - 7 * 24 * 60 * 60 * 1000;
+    const todayIso = new Date(nowMs).toISOString().slice(0, 10);
     const todayTopicCount = completed
       .filter((a) => new Date(a.startedAt).toISOString().slice(0, 10) === todayIso && (a.mode === "practice" || a.mode === "speed" || a.mode === "subject"))
       .reduce((n, a) => n + a.questionIds.length, 0);
 
-    const mockCategoriesUsed = Array.from(
-      new Set(
-        completed
-          .filter((a) => a.mode === "mock" && a.examId)
-          .map((a) => examById.get(a.examId!)?.category)
-          .filter((c): c is string => Boolean(c))
-      )
-    );
+    const weeklyMockTimestamps = completed
+      .filter((a) => (a.mode === "mock" || a.mode === "weekly_mock") && new Date(a.startedAt).getTime() >= weekCutoffMs)
+      .map((a) => new Date(a.startedAt).getTime())
+      .filter((ts) => Number.isFinite(ts));
+    const weeklyMockUsedCount = weeklyMockTimestamps.length;
+    const weeklyMockLimit = 1;
+    const weeklyMockNextAt = weeklyMockTimestamps.length > 0
+      ? new Date(Math.min(...weeklyMockTimestamps) + 7 * 24 * 60 * 60 * 1000).toISOString()
+      : null;
 
     return {
       authOptions: { google: isGoogleConfigured() },
@@ -405,7 +410,9 @@ export async function getWorkspaceData() {
       aiQuota,
       dailyCaCount: staticDailyCa.length,
       todayTopicCount,
-      mockCategoriesUsed,
+      weeklyMockUsedCount,
+      weeklyMockLimit,
+      weeklyMockNextAt,
       isAdFree: Boolean(safeActual?.isAdFree),
       user: safeActual,
       previewUser: null,
@@ -429,14 +436,17 @@ export async function getWorkspaceData() {
         startedAt: new Date(a.startedAt).toISOString(),
         completedAt: a.completedAt ? new Date(a.completedAt).toISOString() : null,
       })),
-      bookmarks: bookmarkItems,
-      bookmarkQuestions: resolvedBookmarkQuestions.map((q) => ({
-        ...safeQuestion(q),
-        correctAnswers: q.correctAnswers,
-        explanation: q.explanation,
-        explanationHi: q.explanationHi,
-      })),
-      mistakeQuestions: mistakeList,
+      bookmarks: isUserAdFree(actual) || isAdmin ? bookmarkItems : [],
+      bookmarkQuestions:
+        isUserAdFree(actual) || isAdmin
+          ? resolvedBookmarkQuestions.map((q) => ({
+              ...safeQuestion(q),
+              correctAnswers: q.correctAnswers,
+              explanation: q.explanation,
+              explanationHi: q.explanationHi,
+            }))
+          : [],
+      mistakeQuestions: isUserAdFree(actual) || isAdmin ? mistakeList : [],
       summary: dashboard.summary,
       admin: isAdmin
         ? {

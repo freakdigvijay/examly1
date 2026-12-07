@@ -80,7 +80,7 @@ export default function ExamUpdatesView({
     return (
       <div className="article-wrap">
         <div className="article-topbar">
-          <Link href="/latest-job-updates" className="btn btn-outline btn-sm" onClick={() => setSelectedPost(null)}>
+          <Link href="/latest-job-updates" prefetch={false} className="btn btn-outline btn-sm" onClick={() => setSelectedPost(null)}>
             <ChevronLeft size={16} /> {t.backToUpdates}
           </Link>
           <div className="heading-actions">
@@ -283,7 +283,7 @@ export default function ExamUpdatesView({
             </div>
             <div className="tayari-board-list">
               {board.items.slice(0, 4).map((p) => (
-                <Link key={p.id} href={`/latest-job-updates/${p.slug}`} className="tayari-board-link">
+                <Link key={p.id} href={`/latest-job-updates/${p.slug}`} prefetch={false} className="tayari-board-link">
                   <span>
                     {lang === "hi" ? p.titleHi.slice(0, 54) : p.titleEn.slice(0, 54)}…
                     <small>{lang === "hi" ? p.organizationHi : p.organizationEn} · {p.vacancies}</small>
@@ -370,7 +370,7 @@ export default function ExamUpdatesView({
                   <div className="update-meta-item"><small>{t.examDateLabel}</small><strong>{p.examDateLabel}</strong></div>
                 </div>
                 <div className="update-card-footer">
-                  <Link href={`/latest-job-updates/${p.slug}`} className="btn btn-primary btn-sm">
+                  <Link href={`/latest-job-updates/${p.slug}`} prefetch={false} className="btn btn-primary btn-sm">
                     {t.readFullGuide} <ArrowRight size={14} />
                   </Link>
                   <div className="update-card-actions">

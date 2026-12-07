@@ -45,6 +45,22 @@ function canUsePaidFeatures(
   return false;
 }
 
+const WEEKLY_FREE_MOCK_LIMIT = 1;
+const WEEK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function getWeeklyMockUsedCount(userId: string): Promise<number> {
+  const cutoff = Date.now() - WEEK_WINDOW_MS;
+  const recent = await db
+    .select({ mode: testAttempts.mode, startedAt: testAttempts.startedAt })
+    .from(testAttempts)
+    .where(eq(testAttempts.userId, userId))
+    .orderBy(desc(testAttempts.startedAt))
+    .limit(30);
+  return recent.filter(
+    (a) => (a.mode === "mock" || a.mode === "weekly_mock") && new Date(a.startedAt).getTime() >= cutoff
+  ).length;
+}
+
 const ALLOWED_POST_CATEGORIES = ["latest_jobs", "admit_card", "result", "answer_key", "syllabus"] as const;
 
 function sanitizeHttpsUrl(raw: unknown): string | null {
@@ -276,9 +292,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "bookmark") {
-      if (!isPaid) {
-        return error("Bookmarks are available for Pro members only. Upgrade to Pro to save questions.", 403);
-      }
+      if (!isPaid) return error("Saving bookmarks and revision notes is reserved for Pro Members.", 403);
       const questionId = String(body.questionId ?? "").trim();
       if (!questionId) return error("Question ID is required.");
       let numericIdHint: number | null | undefined;
@@ -297,9 +311,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "bookmarkNote") {
-      if (!isPaid) {
-        return error("Bookmark notes are available for Pro members only.", 403);
-      }
+      if (!isPaid) return error("Saving revision notes is reserved for Pro Members.", 403);
       const questionId = String(body.questionId ?? "").trim();
       if (!questionId) return error("Question ID is required.");
       let numericIdHint: number | null | undefined;
@@ -343,6 +355,9 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "startWeeklyMock") {
+      if (!isPaid && (await getWeeklyMockUsedCount(user.id)) >= WEEKLY_FREE_MOCK_LIMIT) {
+        return error("Free accounts include 1 full mock test per week. Upgrade to Pro for unlimited mock tests and an ad-free experience.", 403);
+      }
       const sysSettings = await getSystemSettings();
       const reqCount = Math.min(100, Math.max(1, Number(body.count) || sysSettings.defaultQuestionCount || 25));
       const [staticAll, dbPicked] = await Promise.all([
@@ -388,9 +403,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "startWrongQuestions") {
-      if (!isPaid) {
-        return error("Wrong Questions Re-attempt is available for Pro members only.", 403);
-      }
+      if (!isPaid) return error("Mistake Notebook and wrong-question re-attempt drills are reserved for Pro Members.", 403);
       const all = await getCombinedQuestions();
       const requestedIds = Array.isArray(body.questionIds) ? body.questionIds.map(String) : [];
       let picked = requestedIds.length ? all.filter((q) => requestedIds.includes(q.id)) : [];
@@ -454,8 +467,11 @@ export async function POST(request: NextRequest) {
     if (action === "start") {
       const sysSettings = await getSystemSettings();
       const requestedSource = String(body.source ?? "all");
-      if (!isPaid && ((requestedSource && requestedSource !== "all") || body.includeBookmarked === true)) {
-        return error("Selecting custom question pools (Unattempted, Attempted, Bookmarked, Incorrect) is available for Pro members only.", 403);
+      if (!isPaid && (requestedSource === "bookmarked" || requestedSource === "incorrect" || Boolean(body.includeBookmarked))) {
+        return error("Bookmarked and Incorrect question pools are reserved for Pro Members.", 403);
+      }
+      if (body.mode === "mock" && !isPaid && (await getWeeklyMockUsedCount(user.id)) >= WEEKLY_FREE_MOCK_LIMIT) {
+        return error("Free accounts include 1 full mock test per week. Upgrade to Pro for unlimited mock tests and an ad-free experience.", 403);
       }
 
       const staticCatalog = await getStaticCatalog();

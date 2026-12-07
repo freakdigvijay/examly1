@@ -52,7 +52,7 @@ export default async function ExamsPage() {
         <ul>
           {seoExams.map((exam) => (
             <li key={exam.id}>
-              <Link href={`/exams/${exam.slug}`}>{exam.name} ({exam.category}) — {exam.description}</Link>
+              <Link href={`/exams/${exam.slug}`} prefetch={false}>{exam.name} ({exam.category}) — {exam.description}</Link>
             </li>
           ))}
         </ul>

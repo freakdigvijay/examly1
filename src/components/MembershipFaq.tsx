@@ -20,8 +20,8 @@ const FAQ_ITEMS = [
   {
     qEn: "What extra features do Pro Members get compared to Free Users?",
     qHi: "फ्री यूज़र की तुलना में प्रो सदस्यों को क्या अतिरिक्त लाभ मिलते हैं?",
-    aEn: "Free users get 20 Daily Current Affairs MCQs, 25 Topic Practice MCQs/day, and 1 diagnostic full mock per category. Pro Members unlock unlimited full-length TCS iON mocks, zero ads, AI Step-by-Step Explanations & Shortcut Tricks, Custom AI Weak-Topic Quiz Generator, All-India Percentile analytics, AI Study Plan, and Mistake Notebook.",
-    aHi: "फ्री यूज़र्स को 20 दैनिक करंट अफेयर्स प्रश्न, 25 टॉपिक प्रश्न/दिन व प्रति श्रेणी 1 डायग्नोस्टिक मॉक मिलता है। प्रो सदस्यता में विज्ञापन-मुक्त तैयारी, असीमित TCS iON मॉक टेस्ट, AI शॉर्टकट ट्रिक्स, कस्टम AI क्विज़ जनरेटर, पर्सेंटाइल एनालिटिक्स, AI स्टडी प्लान व मिस्टेक नोटबुक अनलॉक हो जाते हैं।",
+    aEn: "Free accounts get unlimited practice questions, Daily Current Affairs, detailed explanations, AI Mentor, and 1 full-length mock test per week (with ads). Pro Members unlock a 100% ad-free experience, unlimited mock tests, Performance Analytics & Percentile Simulator, Bookmarks & Revision Notes, and the Mistake Notebook.",
+    aHi: "फ्री खातों में असीमित अभ्यास प्रश्न, दैनिक करंट अफेयर्स, विस्तृत व्याख्या, AI मेंटर और प्रति सप्ताह 1 पूर्ण मॉक टेस्ट (विज्ञापनों के साथ) मिलता है। प्रो सदस्यता में 100% विज्ञापन-मुक्त तैयारी, असीमित मॉक टेस्ट, प्रदर्शन विश्लेषण (Analytics), बुकमार्क व नोट्स और मिस्टेक नोटबुक अनलॉक हो जाते हैं।",
   },
   {
     qEn: "Are there any convenience charges or auto-renewals on UPI payments?",
@@ -32,8 +32,8 @@ const FAQ_ITEMS = [
   {
     qEn: "What is the fair-usage limit on AI Explanations, AI Quizzes & AI Study Plans?",
     qHi: "AI समाधान, कस्टम AI क्विज़ और AI स्टडी प्लान की दैनिक सीमा क्या है?",
-    aEn: "To keep platform performance fast for all aspirants, Pro Members receive up to 30 AI generations per day (covering Explain with AI shortcut tricks, Weak-Topic Quiz generation, and 7-day AI Study Plans). Your quota resets automatically every day.",
-    aHi: "तेज़ गति बनाए रखने के लिए प्रो सदस्यों को प्रतिदिन 30 AI जनरेशन (AI शॉर्टकट व्याख्या, कमजोर-टॉपिक क्विज़ और 7-दिवसीय AI स्टडी प्लान सहित) मिलते हैं, जो हर दिन स्वतः रीसेट होते हैं।",
+    aEn: "To keep platform performance fast for all aspirants, every signed-in account receives up to 30 AI generations per day (covering Explain with AI shortcut tricks, Weak-Topic Quiz generation, and 7-day AI Study Plans). Your quota resets automatically every day.",
+    aHi: "तेज़ गति बनाए रखने के लिए प्रत्येक साइन-इन खाते को प्रतिदिन 30 AI जनरेशन (AI शॉर्टकट व्याख्या, कमजोर-टॉपिक क्विज़ और 7-दिवसीय AI स्टडी प्लान सहित) मिलते हैं, जो हर दिन स्वतः रीसेट होते हैं।",
   },
   {
     qEn: "What happens if I renew early before my current Pro pass expires?",

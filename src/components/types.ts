@@ -259,7 +259,9 @@ export type WorkspaceData = {
   aiQuota?: AiQuota;
   dailyCaCount?: number;
   todayTopicCount?: number;
-  mockCategoriesUsed?: string[];
+  weeklyMockUsedCount?: number;
+  weeklyMockLimit?: number;
+  weeklyMockNextAt?: string | null;
   isAdFree?: boolean;
   user: User | null;
   previewUser: User | null;
@@ -328,8 +330,8 @@ export const MEMBERSHIP_PLANS = [
     amountInr: 29,
     durationEn: "30 Days",
     durationHi: "30 दिन",
-    descEn: "Zero ads, unlimited TCS iON full-length mocks, AI shortcut explanations & Mistake Notebook for 30 days.",
-    descHi: "30 दिनों तक विज्ञापन-मुक्त तैयारी, असीमित TCS iON मॉक टेस्ट, AI समाधान व मिस्टेक नोटबुक।",
+    descEn: "30 days ad-free with unlimited mock tests, Analytics, Bookmarks & Mistake Notebook.",
+    descHi: "30 दिनों तक विज्ञापन-मुक्त तैयारी, असीमित मॉक टेस्ट, एनालिटिक्स, बुकमार्क और मिस्टेक नोटबुक।",
     popular: false,
   },
   {
@@ -340,8 +342,8 @@ export const MEMBERSHIP_PLANS = [
     amountInr: 179,
     durationEn: "6 Months",
     durationHi: "6 माह",
-    descEn: "6 months of unlimited mocks, Custom AI Weak-Topic Quiz Generator, percentile analytics & AI Study Plan.",
-    descHi: "6 महीनों के लिए सभी मॉक टेस्ट, कस्टम AI क्विज़ जनरेटर, पर्सेंटाइल विश्लेषण व AI स्टडी प्लान।",
+    descEn: "6 months of zero ads, unlimited mocks, Analytics, Bookmarks & Mistake Notebook across all exams.",
+    descHi: "6 महीनों के लिए विज्ञापन-मुक्त अनुभव, असीमित मॉक टेस्ट, एनालिटिक्स, बुकमार्क और मिस्टेक नोटबुक।",
     popular: false,
   },
   {
@@ -352,8 +354,8 @@ export const MEMBERSHIP_PLANS = [
     amountInr: 299,
     durationEn: "1 Year",
     durationHi: "1 वर्ष",
-    descEn: "Best value for 1 full year across SSC, Banking, Railways, UPSC & State PSC with AI mentor & ad-free prep.",
-    descHi: "पूरे 1 वर्ष के लिए SSC, बैंकिंग, रेलवे, UPSC व राज्य परीक्षाओं हेतु सर्वश्रेष्ठ प्लान।",
+    descEn: "Best value: 1 full year ad-free with unlimited mocks, Analytics, Bookmarks & Mistake Notebook.",
+    descHi: "पूरे 1 वर्ष के लिए विज्ञापन-मुक्त तैयारी, असीमित मॉक टेस्ट, एनालिटिक्स, बुकमार्क और मिस्टेक नोटबुक।",
     popular: true,
   },
 ] as const;
