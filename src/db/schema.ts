@@ -285,3 +285,10 @@ export const supportMessages = sqliteTable(
   },
   (table) => [index("support_messages_user_created_idx").on(table.userId, table.createdAt)]
 );
+
+export const catalogDocuments = sqliteTable("catalog_documents", {
+  key: text("key").primaryKey(),
+  data: text("data", { mode: "json" }).$type<unknown>().notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});
+

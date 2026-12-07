@@ -86,19 +86,28 @@ export function invalidateStaticCatalogCache() {
   catalogBundlePromise = null;
 }
 
-export async function getStaticCatalogBundle(forceRefresh = false): Promise<StaticCatalogBundle> {
-  if (!forceRefresh && catalogBundleCache) {
+export function updateStaticCatalogCache(patch: Partial<StaticCatalogBundle>): StaticCatalogBundle {
+  const next: StaticCatalogBundle = {
+    categories: patch.categories !== undefined ? patch.categories : (catalogBundleCache?.categories ?? null),
+    catalog: patch.catalog !== undefined ? patch.catalog : (catalogBundleCache?.catalog ?? null),
+    updates: patch.updates !== undefined ? patch.updates : (catalogBundleCache?.updates ?? null),
+  };
+  catalogBundleCache = next;
+  return next;
+}
+
+export async function getStaticCatalogBundle(): Promise<StaticCatalogBundle> {
+  if (catalogBundleCache) {
     return catalogBundleCache;
   }
-  if (!forceRefresh && catalogBundlePromise) {
+  if (catalogBundlePromise) {
     return catalogBundlePromise;
   }
 
-  const opts: RequestInit = forceRefresh ? { cache: "no-store" } : {};
   const pending = Promise.all([
-    fetch("/data/categories.json", opts),
-    fetch("/data/exams-en.json", opts),
-    fetch("/data/updates-en.json", opts),
+    fetch("/api/catalog/categories.json"),
+    fetch("/api/catalog/exams-en.json"),
+    fetch("/api/catalog/updates-en.json"),
   ])
     .then(async ([catRes, exRes, upRes]) => {
       const [catJson, exJson, upJson] = await Promise.all([
@@ -135,8 +144,8 @@ export async function getStaticHindiBundle(): Promise<StaticHindiBundle> {
   }
 
   const pending = Promise.all([
-    fetch("/data/exams-hi.json"),
-    fetch("/data/updates-hi.json"),
+    fetch("/api/catalog/exams-hi.json"),
+    fetch("/api/catalog/updates-hi.json"),
     fetch("/data/questions-hi.json"),
     fetch("/data/daily-ca-hi.json"),
   ])

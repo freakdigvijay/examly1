@@ -207,3 +207,10 @@ CREATE TABLE IF NOT EXISTS "support_messages" (
 );
 
 CREATE INDEX IF NOT EXISTS "support_messages_user_created_idx" ON "support_messages" ("user_id", "created_at");
+
+CREATE TABLE IF NOT EXISTS "catalog_documents" (
+  "key" TEXT PRIMARY KEY NOT NULL,
+  "data" TEXT NOT NULL,
+  "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
+);
+

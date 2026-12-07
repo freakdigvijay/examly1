@@ -899,13 +899,21 @@ export async function POST(request: NextRequest) {
             ];
         await saveStaticCategories(nextCategories);
 
+        let nextCatalogPatch: typeof catalog | undefined;
         if (previousName && previousName !== name && catalog.exams.some((e) => e.category === previousName)) {
-          await saveStaticCatalog({
+          nextCatalogPatch = {
             ...catalog,
             exams: catalog.exams.map((e) => (e.category === previousName ? { ...e, category: name } : e)),
-          });
+          };
+          await saveStaticCatalog(nextCatalogPatch);
         }
-        return NextResponse.json({ ok: true });
+        return NextResponse.json({
+          ok: true,
+          catalogPatch: {
+            categories: nextCategories,
+            ...(nextCatalogPatch ? { catalog: nextCatalogPatch } : {}),
+          },
+        });
       }
 
       if (action === "adminToggleCategory") {
@@ -917,8 +925,9 @@ export async function POST(request: NextRequest) {
           (c) => (rawId && c.id === rawId) || (fallbackName && c.name.toLowerCase() === fallbackName.toLowerCase())
         );
         if (!target) return error("Category not found.", 404);
-        await saveStaticCategories(categories.map((c) => (c.id === target.id ? { ...c, active } : c)));
-        return NextResponse.json({ ok: true });
+        const nextCategories = categories.map((c) => (c.id === target.id ? { ...c, active } : c));
+        await saveStaticCategories(nextCategories);
+        return NextResponse.json({ ok: true, catalogPatch: { categories: nextCategories } });
       }
 
       if (action === "adminDeleteCategory") {
@@ -929,7 +938,7 @@ export async function POST(request: NextRequest) {
           (c) => !((rawId && c.id === rawId) || (fallbackName && c.name.toLowerCase() === fallbackName.toLowerCase()))
         );
         await saveStaticCategories(nextCategories);
-        return NextResponse.json({ ok: true });
+        return NextResponse.json({ ok: true, catalogPatch: { categories: nextCategories } });
       }
 
       if (action === "adminExam") {
@@ -963,11 +972,13 @@ export async function POST(request: NextRequest) {
                   createdAt: new Date().toISOString(),
                 },
               ];
-          await saveStaticCatalog({ ...catalog, exams: nextExams });
+          const nextCatalog = { ...catalog, exams: nextExams };
+          await saveStaticCatalog(nextCatalog);
+          return NextResponse.json({ ok: true, catalogPatch: { catalog: nextCatalog } });
         } else {
           const duplicate = catalog.exams.find((e) => e.name.toLowerCase() === name.toLowerCase());
           if (duplicate) return error(`An examination named "${name}" already exists.`);
-          await saveStaticCatalog({
+          const nextCatalog = {
             ...catalog,
             exams: [
               ...catalog.exams,
@@ -983,9 +994,10 @@ export async function POST(request: NextRequest) {
                 createdAt: new Date().toISOString(),
               },
             ],
-          });
+          };
+          await saveStaticCatalog(nextCatalog);
+          return NextResponse.json({ ok: true, catalogPatch: { catalog: nextCatalog } });
         }
-        return NextResponse.json({ ok: true });
       }
 
       if (action === "adminToggleExam") {
@@ -994,11 +1006,12 @@ export async function POST(request: NextRequest) {
         const { catalog } = await getJsonCatalog();
         const existing = catalog.exams.find((e) => e.id === rawId);
         if (!existing) return error("Examination not found.", 404);
-        await saveStaticCatalog({
+        const nextCatalog = {
           ...catalog,
           exams: catalog.exams.map((e) => (e.id === rawId ? { ...e, active } : e)),
-        });
-        return NextResponse.json({ ok: true });
+        };
+        await saveStaticCatalog(nextCatalog);
+        return NextResponse.json({ ok: true, catalogPatch: { catalog: nextCatalog } });
       }
 
       if (action === "adminDeleteExam") {
@@ -1007,21 +1020,17 @@ export async function POST(request: NextRequest) {
         const { catalog, hiCatalog } = await getJsonCatalog();
         const nextHiExams = { ...hiCatalog.exams };
         delete nextHiExams[rawId];
-        await saveStaticCatalog(
-          {
-            ...catalog,
-            exams: catalog.exams.filter((e) => e.id !== rawId),
-            subjects: catalog.subjects.map((s) => (s.examId === rawId ? { ...s, examId: null } : s)),
-          },
-          { ...hiCatalog, exams: nextHiExams }
-        );
-        if (UUID_RE.test(rawId)) {
-          await Promise.all([
-            db.update(questions).set({ examId: null }).where(eq(questions.examId, rawId)),
-            db.delete(examQuestions).where(eq(examQuestions.examId, rawId)),
-          ]);
-        }
-        return NextResponse.json({ ok: true });
+        const nextCatalog = {
+          ...catalog,
+          exams: catalog.exams.filter((e) => e.id !== rawId),
+          subjects: catalog.subjects.map((s) => (s.examId === rawId ? { ...s, examId: null } : s)),
+        };
+        await saveStaticCatalog(nextCatalog, { ...hiCatalog, exams: nextHiExams });
+        await Promise.all([
+          db.update(questions).set({ examId: null }).where(eq(questions.examId, rawId)),
+          db.delete(examQuestions).where(eq(examQuestions.examId, rawId)),
+        ]);
+        return NextResponse.json({ ok: true, catalogPatch: { catalog: nextCatalog } });
       }
 
       if (action === "adminExamAddQuestions") {
@@ -1169,8 +1178,9 @@ export async function POST(request: NextRequest) {
         const nextSubjects = existing
           ? catalog.subjects.map((s) => (s.id === rawId ? { ...s, examId, name } : s))
           : [...catalog.subjects, { id: UUID_RE.test(rawId) ? rawId : randomUUID(), examId, name }];
-        await saveStaticCatalog({ ...catalog, subjects: nextSubjects });
-        return NextResponse.json({ ok: true });
+        const nextCatalog = { ...catalog, subjects: nextSubjects };
+        await saveStaticCatalog(nextCatalog);
+        return NextResponse.json({ ok: true, catalogPatch: { catalog: nextCatalog } });
       }
 
       if (action === "adminDeleteSubject") {
@@ -1203,16 +1213,15 @@ export async function POST(request: NextRequest) {
         const nextHiSubjects = { ...hiCatalog.subjects };
         delete nextHiSubjects[rawId];
 
-        await saveStaticCatalog(
-          { ...catalog, subjects: nextSubjects, topics: nextTopics },
-          { ...hiCatalog, subjects: nextHiSubjects }
-        );
+        const nextCatalog = { ...catalog, subjects: nextSubjects, topics: nextTopics };
+        await saveStaticCatalog(nextCatalog, { ...hiCatalog, subjects: nextHiSubjects });
 
         return NextResponse.json({
           ok: true,
           reassignedTo: siblingTarget ? { id: siblingTarget.id, name: siblingTarget.name } : null,
           keptTopicsCount: dependentTopicsCount,
           keptQuestionsCount: dependentQuestionsCount,
+          catalogPatch: { catalog: nextCatalog },
         });
       }
 
@@ -1227,8 +1236,9 @@ export async function POST(request: NextRequest) {
         const nextTopics = existing
           ? catalog.topics.map((tp) => (tp.id === rawId ? { ...tp, subjectId, name, subtopics } : tp))
           : [...catalog.topics, { id: UUID_RE.test(rawId) ? rawId : randomUUID(), subjectId, name, subtopics }];
-        await saveStaticCatalog({ ...catalog, topics: nextTopics });
-        return NextResponse.json({ ok: true });
+        const nextCatalog = { ...catalog, topics: nextTopics };
+        await saveStaticCatalog(nextCatalog);
+        return NextResponse.json({ ok: true, catalogPatch: { catalog: nextCatalog } });
       }
 
       if (action === "adminDeleteTopic") {
@@ -1247,11 +1257,9 @@ export async function POST(request: NextRequest) {
 
         const nextHiTopics = { ...hiCatalog.topics };
         delete nextHiTopics[rawId];
-        await saveStaticCatalog(
-          { ...catalog, topics: catalog.topics.filter((tp) => tp.id !== rawId) },
-          { ...hiCatalog, topics: nextHiTopics }
-        );
-        return NextResponse.json({ ok: true });
+        const nextCatalog = { ...catalog, topics: catalog.topics.filter((tp) => tp.id !== rawId) };
+        await saveStaticCatalog(nextCatalog, { ...hiCatalog, topics: nextHiTopics });
+        return NextResponse.json({ ok: true, catalogPatch: { catalog: nextCatalog } });
       }
 
       if (action === "adminQuestion") {
@@ -1662,7 +1670,7 @@ export async function POST(request: NextRequest) {
           const negativeMarks = Math.min(10, Math.max(0, Math.round(Number(row.negativeMarks) || 0)));
 
           prepared.push({
-            linkExamId: resolvedExam?.id && UUID_RE.test(resolvedExam.id) ? resolvedExam.id : null,
+            linkExamId: resolvedExam?.id || null,
             insertRow: {
               examId: null,
               questionCode: String(row.questionCode ?? "").trim().slice(0, 32) || makeQuestionCode(),
@@ -1706,8 +1714,10 @@ export async function POST(request: NextRequest) {
           );
         }
 
+        let updatedCatalogForPatch: typeof catalog | undefined;
         if (createdSubjectsCount > 0 || createdTopicsCount > 0) {
-          await saveStaticCatalog({ ...catalog, subjects: nextSubjects, topics: nextTopics });
+          updatedCatalogForPatch = { ...catalog, subjects: nextSubjects, topics: nextTopics };
+          await saveStaticCatalog(updatedCatalogForPatch);
         }
 
         const uniqueTopics = Array.from(new Set(prepared.map((p) => p.insertRow.topicId ?? "__null__")));
@@ -1768,6 +1778,7 @@ export async function POST(request: NextRequest) {
           createdTopicsCount,
           importSheet: batchImportSheet,
           failedRows,
+          ...(updatedCatalogForPatch ? { catalogPatch: { catalog: updatedCatalogForPatch } } : {}),
         });
       }
       if (action === "adminPost") {
@@ -1870,8 +1881,9 @@ export async function POST(request: NextRequest) {
           })),
         };
 
-        await saveStaticUpdates([newPostEn, ...enList], { ...hiMap, [postId]: newPostHi });
-        return NextResponse.json({ ok: true, post: { ...newPostEn, ...newPostHi } });
+        const nextEnList = [newPostEn, ...enList];
+        await saveStaticUpdates(nextEnList, { ...hiMap, [postId]: newPostHi });
+        return NextResponse.json({ ok: true, post: { ...newPostEn, ...newPostHi }, catalogPatch: { updates: nextEnList } });
       }
       if (action === "adminDeletePost") {
         const targetId = String(body.id ?? "").trim();
@@ -1879,11 +1891,9 @@ export async function POST(request: NextRequest) {
         const { en: enList, hi: hiMap } = await getStaticUpdatesRaw();
         const nextHi = { ...hiMap };
         delete nextHi[targetId];
-        await saveStaticUpdates(
-          enList.filter((p) => p.id !== targetId),
-          nextHi
-        );
-        return NextResponse.json({ ok: true });
+        const nextEnList = enList.filter((p) => p.id !== targetId);
+        await saveStaticUpdates(nextEnList, nextHi);
+        return NextResponse.json({ ok: true, catalogPatch: { updates: nextEnList } });
       }
       if (action === "adminPaymentSettings") {
         const upiVpa = validateUpiVpa(body.upiVpa);

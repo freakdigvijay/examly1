@@ -94,9 +94,9 @@ import {
   getStaticCatalogBundle,
   getStaticHindiBundle,
   getStaticQuestionsBundle,
-  invalidateStaticCatalogCache,
   peekStaticCatalogBundle,
   peekStaticHindiBundle,
+  updateStaticCatalogCache,
   type RawExamsEn,
   type RawExamsHi,
   type RawPostEn,
@@ -446,7 +446,7 @@ export default function ExamlyApp({
   // Load static English JSON datasets once per session via deduplicated client cache
   useEffect(() => {
     let cancelled = false;
-    void getStaticCatalogBundle(false)
+    void getStaticCatalogBundle()
       .then((bundle) => {
         if (!cancelled) applyStaticCatalogBundle(bundle);
       })
@@ -586,10 +586,14 @@ export default function ExamlyApp({
       throw err;
     }
     if (typeof payload.action === "string" && STATIC_MUTATING_ACTIONS.has(payload.action)) {
-      invalidateStaticCatalogCache();
-      void getStaticCatalogBundle(true)
-        .then((bundle) => applyStaticCatalogBundle(bundle))
-        .catch(() => {});
+      if (j.catalogPatch && typeof j.catalogPatch === "object") {
+        const merged = updateStaticCatalogCache(j.catalogPatch as Partial<{
+          categories: CategoryItem[] | null;
+          catalog: RawExamsEn | null;
+          updates: RawPostEn[] | null;
+        }>);
+        applyStaticCatalogBundle(merged);
+      }
     }
     return j;
   }
@@ -668,49 +672,70 @@ export default function ExamlyApp({
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  // Merge static JSON datasets + custom DB items + on-demand Hindi overlay
+  // Merge cached catalog datasets + authoritative admin D1 state + on-demand Hindi overlay
+  const catalogAuthoritative = Boolean(data?.catalogAuthoritative);
+  const dataExams = data?.exams;
+  const dataSubjects = data?.subjects;
+  const dataTopics = data?.topics;
+  const dataCategories = data?.categories;
+  const dataPosts = data?.posts;
+
   const mergedExams = useMemo(() => {
+    if (catalogAuthoritative && Array.isArray(dataExams)) {
+      return dataExams.filter((e) => !e.deleted);
+    }
     const map = new Map<string, Exam>();
     for (const e of staticCatalogEn?.exams ?? []) map.set(e.id, e);
-    for (const e of data?.exams ?? []) map.set(e.id, e);
+    for (const e of dataExams ?? []) map.set(e.id, e);
     return Array.from(map.values()).filter((e) => !e.deleted);
-  }, [staticCatalogEn, data?.exams]);
+  }, [staticCatalogEn, dataExams, catalogAuthoritative]);
 
   const mergedSubjects = useMemo(() => {
     const validExamIds = new Set(mergedExams.map((e) => e.id));
-    const map = new Map<string, Subject>();
-    for (const s of staticCatalogEn?.subjects ?? []) map.set(s.id, s);
-    for (const s of data?.subjects ?? []) map.set(s.id, s);
-    return Array.from(map.values())
+    const sourceSubjects = catalogAuthoritative && Array.isArray(dataSubjects)
+      ? dataSubjects
+      : (() => {
+          const map = new Map<string, Subject>();
+          for (const s of staticCatalogEn?.subjects ?? []) map.set(s.id, s);
+          for (const s of dataSubjects ?? []) map.set(s.id, s);
+          return Array.from(map.values());
+        })();
+    return sourceSubjects
       .filter((s) => !s.deleted && (!s.examId || !validExamIds.size || validExamIds.has(s.examId)))
       .map((s) => {
         const hiName = lang === "hi" ? hiExamsDict?.subjects?.[s.id] : undefined;
         return hiName ? { ...s, name: hiName } : s;
       });
-  }, [staticCatalogEn, data?.subjects, mergedExams, lang, hiExamsDict]);
+  }, [staticCatalogEn, dataSubjects, catalogAuthoritative, mergedExams, lang, hiExamsDict]);
 
   const mergedTopics = useMemo(() => {
     const validSubjectIds = new Set(mergedSubjects.map((s) => s.id));
-    const map = new Map<string, Topic>();
-    for (const tp of staticCatalogEn?.topics ?? []) map.set(tp.id, tp);
-    for (const tp of data?.topics ?? []) map.set(tp.id, tp);
-    return Array.from(map.values())
+    const sourceTopics = catalogAuthoritative && Array.isArray(dataTopics)
+      ? dataTopics
+      : (() => {
+          const map = new Map<string, Topic>();
+          for (const tp of staticCatalogEn?.topics ?? []) map.set(tp.id, tp);
+          for (const tp of dataTopics ?? []) map.set(tp.id, tp);
+          return Array.from(map.values());
+        })();
+    return sourceTopics
       .filter((tp) => !tp.deleted && (!validSubjectIds.size || validSubjectIds.has(tp.subjectId)))
       .map((tp) => {
         const hiName = lang === "hi" ? hiExamsDict?.topics?.[tp.id] : undefined;
         return hiName ? { ...tp, name: hiName } : tp;
       });
-  }, [staticCatalogEn, data?.topics, mergedSubjects, lang, hiExamsDict]);
+  }, [staticCatalogEn, dataTopics, catalogAuthoritative, mergedSubjects, lang, hiExamsDict]);
 
-  const mergedCategories = useMemo(
-    () =>
-      mergeCategoryLists(
-        staticCategoriesEn ?? data?.categories ?? [],
-        mergedExams.map((e) => e.category),
-        staticCategoriesEn === null && !(data?.categories?.length)
-      ),
-    [staticCategoriesEn, data?.categories, mergedExams]
-  );
+  const mergedCategories = useMemo(() => {
+    const baseCats = catalogAuthoritative && Array.isArray(dataCategories)
+      ? dataCategories
+      : (staticCategoriesEn ?? dataCategories ?? []);
+    return mergeCategoryLists(
+      baseCats,
+      mergedExams.map((e) => e.category),
+      baseCats.length === 0
+    );
+  }, [staticCategoriesEn, dataCategories, catalogAuthoritative, mergedExams]);
 
   const distinctSubjectCards = useMemo(() => {
     const map = new Map<string, { id: string; bestCount: number; name: string; examIds: string[]; count: number }>();
@@ -739,6 +764,9 @@ export default function ExamlyApp({
   }, [mergedSubjects, data?.subjectQuestionCounts]);
 
   const mergedPosts = useMemo(() => {
+    if (catalogAuthoritative && Array.isArray(dataPosts)) {
+      return dataPosts;
+    }
     const map = new Map<string, ExamPost>();
     for (const p of staticUpdatesEn ?? []) {
       const hi = hiUpdatesDict?.[p.id];
@@ -803,11 +831,11 @@ export default function ExamlyApp({
         publishedAt: p.publishedAt,
       });
     }
-    for (const p of data?.posts ?? []) {
+    for (const p of dataPosts ?? []) {
       map.set(p.id, p);
     }
     return Array.from(map.values());
-  }, [staticUpdatesEn, hiUpdatesDict, data?.posts]);
+  }, [staticUpdatesEn, hiUpdatesDict, dataPosts, catalogAuthoritative]);
 
   const selectedPost = useMemo(() => {
     if (selectedPostOverride) {

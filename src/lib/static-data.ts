@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { ExamDateItem, VacancyRow, SyllabusSection } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { db, getD1Binding } from "@/db";
+import { catalogDocuments, type ExamDateItem, type VacancyRow, type SyllabusSection } from "@/db/schema";
 import categoriesBundle from "../../public/data/categories.json";
 import examsEnBundle from "../../public/data/exams-en.json";
 import examsHiBundle from "../../public/data/exams-hi.json";
@@ -188,10 +190,19 @@ const WRITABLE_JSON_FILES = new Set([
   "updates-hi.json",
 ]);
 
+const CATALOG_DOC_KEYS: Record<string, string> = {
+  "categories.json": "categories",
+  "exams-en.json": "exams-en",
+  "exams-hi.json": "exams-hi",
+  "updates-en.json": "updates-en",
+  "updates-hi.json": "updates-hi",
+};
+
 const cache = new Map<string, unknown>();
+const ensuredBindingSet = new WeakSet<object>();
 
 export class StaticCatalogReadOnlyError extends Error {
-  constructor(message = "Static JSON catalog (/public/data/*.json) is read-only in Cloudflare Workers runtime. Edit the JSON files locally and redeploy.") {
+  constructor(message = "Static JSON catalog (/public/data/*.json) is read-only in Cloudflare Workers runtime.") {
     super(message);
     this.name = "StaticCatalogReadOnlyError";
   }
@@ -206,16 +217,34 @@ function resolveStaticDataFile(filename: string): string {
   return resolved;
 }
 
-function readJson<T>(filename: string, fallback: T): T {
-  if (cache.has(filename)) return cache.get(filename) as T;
-  // Prefer local disk JSON when running on Node.js so local admin edits persist across reloads;
+async function ensureCatalogDocumentsTable(): Promise<void> {
+  const binding = getD1Binding() as (ReturnType<typeof getD1Binding> & {
+    prepare?: (sql: string) => { run: () => Promise<unknown> };
+  }) | null;
+  if (!binding || typeof binding.prepare !== "function") return;
+  if (ensuredBindingSet.has(binding as unknown as object)) return;
+  try {
+    await binding
+      .prepare(
+        `CREATE TABLE IF NOT EXISTS "catalog_documents" ("key" TEXT PRIMARY KEY NOT NULL, "data" TEXT NOT NULL, "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000))`
+      )
+      .run();
+    ensuredBindingSet.add(binding as unknown as object);
+  } catch (err) {
+    console.warn("[static-data] Unable to ensure catalog_documents table:", err instanceof Error ? err.message : err);
+  }
+}
+
+function readBundleFallback<T>(filename: string, fallback: T, useMemoryCache = true): T {
+  if (useMemoryCache && cache.has(filename)) return cache.get(filename) as T;
+  // Prefer local disk JSON when running on Node.js so local dev edits persist across reloads;
   // fall back cleanly to ES-bundled JSON in Cloudflare Workers runtime.
   try {
     const resolved = resolveStaticDataFile(filename);
     if (fs.existsSync(resolved)) {
       const raw = fs.readFileSync(resolved, "utf8");
       const parsed = JSON.parse(raw) as T;
-      cache.set(filename, parsed);
+      if (useMemoryCache) cache.set(filename, parsed);
       return parsed;
     }
   } catch {
@@ -223,27 +252,60 @@ function readJson<T>(filename: string, fallback: T): T {
   }
   const bundled = bundledJsonMap[filename];
   if (bundled !== undefined) {
-    cache.set(filename, bundled);
+    if (useMemoryCache) cache.set(filename, bundled);
     return bundled as T;
   }
   return fallback;
 }
 
-function writeJson<T>(filename: string, payload: T): void {
+async function readCatalogDoc<T>(filename: string, fallback: T): Promise<T> {
+  const docKey = CATALOG_DOC_KEYS[filename];
+  if (docKey) {
+    try {
+      const rows = await db
+        .select({ data: catalogDocuments.data })
+        .from(catalogDocuments)
+        .where(eq(catalogDocuments.key, docKey))
+        .limit(1);
+      const raw = rows[0]?.data;
+      if (raw !== undefined && raw !== null) {
+        const parsed = typeof raw === "string" ? (JSON.parse(raw) as T) : (raw as T);
+        return parsed;
+      }
+    } catch {
+      // Table may not exist yet or D1 unavailable; fall through to bundled JSON cleanly
+    }
+  }
+  return readBundleFallback<T>(filename, fallback, false);
+}
+
+async function writeCatalogDoc<T>(filename: string, payload: T): Promise<void> {
   if (!WRITABLE_JSON_FILES.has(filename)) {
     throw new Error(`Disallowed static JSON write target: ${filename}`);
   }
-  const resolved = resolveStaticDataFile(filename);
+  const docKey = CATALOG_DOC_KEYS[filename];
+  if (!docKey) {
+    throw new Error(`Missing catalog key for: ${filename}`);
+  }
+
+  await ensureCatalogDocumentsTable();
+  await db
+    .insert(catalogDocuments)
+    .values({ key: docKey, data: payload, updatedAt: new Date() })
+    .onConflictDoUpdate({
+      target: catalogDocuments.key,
+      set: { data: payload, updatedAt: new Date() },
+    });
+
+  bundledJsonMap[filename] = payload;
+  cache.set(filename, payload);
+
+  // Best-effort local disk sync for Node.js dev (Cloudflare Workers filesystem is read-only)
   try {
+    const resolved = resolveStaticDataFile(filename);
     fs.writeFileSync(resolved, JSON.stringify(payload, null, 2) + "\n", "utf8");
-    bundledJsonMap[filename] = payload;
-    cache.set(filename, payload);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException | null)?.code;
-    if (code === "EROFS" || code === "EACCES" || code === "EPERM" || code === "ENOSYS" || code === "ENOENT") {
-      throw new StaticCatalogReadOnlyError();
-    }
-    throw err;
+  } catch {
+    // Ignore read-only filesystem errors in Cloudflare Workers
   }
 }
 
@@ -260,15 +322,16 @@ export function slugify(value: string): string {
 }
 
 export async function getStaticCategories(): Promise<StaticCategory[]> {
-  return readJson<StaticCategory[]>("categories.json", []).filter((c) => !c.deleted);
+  const list = await readCatalogDoc<StaticCategory[]>("categories.json", []);
+  return Array.isArray(list) ? list.filter((c) => !c.deleted) : [];
 }
 
 export async function saveStaticCategories(categories: StaticCategory[]): Promise<void> {
-  writeJson("categories.json", categories.filter((c) => !c.deleted));
+  await writeCatalogDoc("categories.json", categories.filter((c) => !c.deleted));
 }
 
 export async function getStaticCatalog(): Promise<RawExamsEn> {
-  const raw = readJson<RawExamsEn>("exams-en.json", { exams: [], subjects: [], topics: [] });
+  const raw = await readCatalogDoc<RawExamsEn>("exams-en.json", { exams: [], subjects: [], topics: [] });
   return {
     exams: (raw.exams ?? []).filter((e) => !e.deleted),
     subjects: (raw.subjects ?? []).filter((s) => !s.deleted),
@@ -277,13 +340,13 @@ export async function getStaticCatalog(): Promise<RawExamsEn> {
 }
 
 export async function getStaticCatalogHi(): Promise<RawExamsHi> {
-  return readJson<RawExamsHi>("exams-hi.json", { exams: {}, subjects: {}, topics: {} });
+  return readCatalogDoc<RawExamsHi>("exams-hi.json", { exams: {}, subjects: {}, topics: {} });
 }
 
 export async function saveStaticCatalog(catalog: RawExamsEn, hiCatalog?: RawExamsHi): Promise<void> {
-  writeJson("exams-en.json", catalog);
+  await writeCatalogDoc("exams-en.json", catalog);
   if (hiCatalog) {
-    writeJson("exams-hi.json", hiCatalog);
+    await writeCatalogDoc("exams-hi.json", hiCatalog);
   }
 }
 
@@ -305,14 +368,14 @@ function mergeQuestions(enList: RawQuestionEn[], hiMap: RawQuestionHiMap, prefix
 }
 
 export async function getStaticQuestions(): Promise<StaticQuestion[]> {
-  const enList = readJson<RawQuestionEn[]>("questions-en.json", []);
-  const hiMap = readJson<RawQuestionHiMap>("questions-hi.json", {});
+  const enList = readBundleFallback<RawQuestionEn[]>("questions-en.json", []);
+  const hiMap = readBundleFallback<RawQuestionHiMap>("questions-hi.json", {});
   return mergeQuestions(enList, hiMap, "Q");
 }
 
 export async function getStaticDailyCa(): Promise<StaticQuestion[]> {
-  const enList = readJson<RawQuestionEn[]>("daily-ca-en.json", []);
-  const hiMap = readJson<RawQuestionHiMap>("daily-ca-hi.json", {});
+  const enList = readBundleFallback<RawQuestionEn[]>("daily-ca-en.json", []);
+  const hiMap = readBundleFallback<RawQuestionHiMap>("daily-ca-hi.json", {});
   return mergeQuestions(enList, hiMap, "CA");
 }
 
@@ -322,15 +385,21 @@ export async function getStaticAllQuestions(): Promise<StaticQuestion[]> {
 }
 
 export async function getStaticUpdatesRaw(): Promise<{ en: RawPostEn[]; hi: RawPostHiMap }> {
+  const [en, hi] = await Promise.all([
+    readCatalogDoc<RawPostEn[]>("updates-en.json", []),
+    readCatalogDoc<RawPostHiMap>("updates-hi.json", {}),
+  ]);
   return {
-    en: readJson<RawPostEn[]>("updates-en.json", []),
-    hi: readJson<RawPostHiMap>("updates-hi.json", {}),
+    en: Array.isArray(en) ? en : [],
+    hi: hi && typeof hi === "object" ? hi : {},
   };
 }
 
 export async function saveStaticUpdates(enList: RawPostEn[], hiMap: RawPostHiMap): Promise<void> {
-  writeJson("updates-en.json", enList);
-  writeJson("updates-hi.json", hiMap);
+  await Promise.all([
+    writeCatalogDoc("updates-en.json", enList),
+    writeCatalogDoc("updates-hi.json", hiMap),
+  ]);
 }
 
 export async function getStaticUpdates(): Promise<StaticExamPost[]> {

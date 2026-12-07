@@ -265,6 +265,7 @@ export type WorkspaceData = {
   isAdFree?: boolean;
   user: User | null;
   previewUser: User | null;
+  catalogAuthoritative?: boolean;
   categories?: CategoryItem[];
   exams: Exam[];
   subjects: Subject[];

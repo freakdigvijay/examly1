@@ -416,15 +416,17 @@ export async function getWorkspaceData() {
       isAdFree: Boolean(safeActual?.isAdFree),
       user: safeActual,
       previewUser: null,
-      // Categories, exams, subjects, topics, and job updates live in static JSON under /public/data/ (0 Neon queries)
+      catalogAuthoritative: isAdmin,
+      // Categories, exams, subjects, topics, and job updates are served via edge-cached /api/catalog/*.json for visitors;
+      // admin sessions receive authoritative D1 data directly so edits/deletions reflect immediately on reload.
       categories: staticCategories,
-      exams: [] as typeof staticExams,
-      subjects: [] as typeof staticSubjects,
-      topics: [] as typeof staticTopics,
+      exams: isAdmin ? staticExams : ([] as typeof staticExams),
+      subjects: isAdmin ? staticSubjects : ([] as typeof staticSubjects),
+      topics: isAdmin ? staticTopics : ([] as typeof staticTopics),
       examQuestions: resolvedExamQuestions,
       examQuestionCounts,
       subjectQuestionCounts,
-      posts: [] as Awaited<ReturnType<typeof getStaticUpdates>>,
+      posts: isAdmin ? await getStaticUpdates() : ([] as Awaited<ReturnType<typeof getStaticUpdates>>),
       newsletter: { subscribers: 0, subscribed: userSub.length > 0 },
       paymentOrders: userOrders.map((o) => ({
         ...o,
