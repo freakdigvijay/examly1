@@ -72,9 +72,11 @@ export type StaticQuestion = {
   negativeMarks: number;
   language: string;
   source: string | null;
+  importSheet?: string | null;
   year: number | null;
   tags: string[];
   active: boolean;
+  deleted?: boolean;
   createdAt: string;
 };
 
@@ -217,7 +219,7 @@ function resolveStaticDataFile(filename: string): string {
   return resolved;
 }
 
-async function ensureCatalogDocumentsTable(): Promise<void> {
+export async function ensureCatalogDocumentsTable(): Promise<void> {
   const binding = getD1Binding() as (ReturnType<typeof getD1Binding> & {
     prepare?: (sql: string) => { run: () => Promise<unknown> };
   }) | null;

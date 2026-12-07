@@ -31,7 +31,9 @@ import {
 } from "@/lib/static-data";
 import {
   fetchUserDashboard,
+  getQuestionBankStats,
   normalizeUserStats,
+  resolveQuestionsByIntIds,
   rowToQuestionLike,
   type QuestionLike,
 } from "@/lib/data-service";
@@ -196,6 +198,7 @@ export async function getWorkspaceData() {
     await ensureSeed();
 
     const isAdmin = actual.role === "admin";
+    const canSeeProLists = isUserAdFree(actual) || isAdmin;
     const [
       dashboard,
       userOrders,
@@ -203,10 +206,11 @@ export async function getWorkspaceData() {
       systemSettingsVal,
       aiQuota,
       userSub,
-      dbCustomQuestionsRaw,
-      dbExamQuestions,
       dbMockTests,
       allUsers,
+      dbCustomQuestionsRaw,
+      dbExamQuestions,
+      cachedStatsDoc,
     ] = await Promise.all([
       fetchUserDashboard(actual.id),
       db.select().from(paymentOrders).where(eq(paymentOrders.userId, actual.id)).orderBy(desc(paymentOrders.createdAt)).limit(20),
@@ -214,36 +218,26 @@ export async function getWorkspaceData() {
       getSystemSettings(),
       getAiQuotaStatus(actual.id),
       db.select({ id: newsletterSubscribers.id }).from(newsletterSubscribers).where(eq(newsletterSubscribers.email, actual.email)).limit(1),
-      db.select().from(questions),
-      db.select().from(examQuestions).orderBy(examQuestions.questionOrder),
       db.select().from(mockTests).orderBy(desc(mockTests.createdAt)),
       isAdmin ? db.select({ id: users.id }).from(users) : Promise.resolve([]),
+      isAdmin ? db.select().from(questions).orderBy(desc(questions.updatedAt)).limit(2000) : Promise.resolve([]),
+      isAdmin ? db.select().from(examQuestions).orderBy(examQuestions.questionOrder) : Promise.resolve([]),
+      isAdmin ? Promise.resolve(null) : getQuestionBankStats(staticAllQuestions),
     ]);
 
     const recent = dashboard.recentAttempts;
     const completed = recent.filter((a) => a.status === "completed");
     const safeActual = safeUser({ ...actual, stats: dashboard.stats });
 
-    const questionOverlay = new Map<string, QuestionLike>();
-    for (const q of staticAllQuestions) {
-      questionOverlay.set(q.id, { ...q, numericId: questionIdToIntId(q.id) });
-    }
-    for (const row of dbCustomQuestionsRaw) {
-      const qLike = rowToQuestionLike(row);
-      questionOverlay.set(qLike.id, qLike);
-    }
-    const mergedQuestions: QuestionLike[] = Array.from(questionOverlay.values()).filter((q) => !q.deleted);
-
     const staticExams = staticCatalog.exams.filter((e) => !e.deleted);
     const staticSubjects = staticCatalog.subjects.filter((s) => !s.deleted);
     const staticTopics = staticCatalog.topics.filter((tp) => !tp.deleted);
-
-    const qById = new Map(mergedQuestions.map((q) => [q.id, q]));
     const subById = new Map(staticSubjects.map((s) => [s.id, s]));
     const topicById = new Map(staticTopics.map((tp) => [tp.id, tp]));
     const examById = new Map(staticExams.map((ex) => [ex.id, ex]));
 
-    const resolvedExamQuestions: Array<{
+    let mergedQuestions: QuestionLike[] = [];
+    let resolvedExamQuestions: Array<{
       id: string;
       examId: string;
       questionId: string;
@@ -251,85 +245,123 @@ export async function getWorkspaceData() {
       marksOverride: number | null;
       negativeMarksOverride: number | null;
     }> = [];
-    const seenExamQuestionKeys = new Set<string>();
-    const maxOrderByExam = new Map<string, number>();
+    let examQuestionCounts: Record<string, number> = {};
+    let subjectQuestionCounts: Record<string, number> = {};
+    let totalActiveQuestionCount = 0;
 
-    for (const eqRow of dbExamQuestions) {
-      const key = `${eqRow.examId}:${eqRow.questionId}`;
-      seenExamQuestionKeys.add(key);
-      if (eqRow.deleted) continue;
-      if (!examById.has(eqRow.examId) || !qById.has(eqRow.questionId)) continue;
-      resolvedExamQuestions.push({
-        id: eqRow.id,
-        examId: eqRow.examId,
-        questionId: eqRow.questionId,
-        questionOrder: eqRow.questionOrder,
-        marksOverride: eqRow.marksOverride,
-        negativeMarksOverride: eqRow.negativeMarksOverride,
-      });
-      maxOrderByExam.set(eqRow.examId, Math.max(maxOrderByExam.get(eqRow.examId) ?? 0, eqRow.questionOrder));
-    }
+    let qByIntId = new Map<number, QuestionLike>();
+    let qById = new Map<string, QuestionLike>();
 
-    for (const q of mergedQuestions) {
-      if (!q.examId || !examById.has(q.examId)) continue;
-      const key = `${q.examId}:${q.id}`;
-      if (seenExamQuestionKeys.has(key)) continue;
-      seenExamQuestionKeys.add(key);
-      const nextOrder = (maxOrderByExam.get(q.examId) ?? 0) + 1;
-      maxOrderByExam.set(q.examId, nextOrder);
-      resolvedExamQuestions.push({
-        id: `virtual:${q.examId}:${q.id}`,
-        examId: q.examId,
-        questionId: q.id,
-        questionOrder: nextOrder,
-        marksOverride: null,
-        negativeMarksOverride: null,
-      });
-    }
+    if (isAdmin) {
+      const questionOverlay = new Map<string, QuestionLike>();
+      for (const q of staticAllQuestions) {
+        questionOverlay.set(q.id, { ...q, numericId: questionIdToIntId(q.id) });
+      }
+      for (const row of dbCustomQuestionsRaw) {
+        const qLike = rowToQuestionLike(row);
+        questionOverlay.set(qLike.id, qLike);
+      }
+      mergedQuestions = Array.from(questionOverlay.values()).filter((q) => !q.deleted);
+      qById = new Map(mergedQuestions.map((q) => [q.id, q]));
 
-    const examQuestionCounts: Record<string, number> = {};
-    for (const mapping of resolvedExamQuestions) {
-      examQuestionCounts[mapping.examId] = (examQuestionCounts[mapping.examId] ?? 0) + 1;
-    }
+      const seenExamQuestionKeys = new Set<string>();
+      const maxOrderByExam = new Map<string, number>();
 
-    const subjectQuestionCounts: Record<string, number> = {};
-    for (const q of mergedQuestions) {
-      if (q.subjectId) {
-        subjectQuestionCounts[q.subjectId] = (subjectQuestionCounts[q.subjectId] ?? 0) + 1;
+      for (const eqRow of dbExamQuestions) {
+        const key = `${eqRow.examId}:${eqRow.questionId}`;
+        seenExamQuestionKeys.add(key);
+        if (eqRow.deleted) continue;
+        if (!examById.has(eqRow.examId) || !qById.has(eqRow.questionId)) continue;
+        resolvedExamQuestions.push({
+          id: eqRow.id,
+          examId: eqRow.examId,
+          questionId: eqRow.questionId,
+          questionOrder: eqRow.questionOrder,
+          marksOverride: eqRow.marksOverride,
+          negativeMarksOverride: eqRow.negativeMarksOverride,
+        });
+        maxOrderByExam.set(eqRow.examId, Math.max(maxOrderByExam.get(eqRow.examId) ?? 0, eqRow.questionOrder));
+      }
+
+      for (const q of mergedQuestions) {
+        if (!q.examId || !examById.has(q.examId)) continue;
+        const key = `${q.examId}:${q.id}`;
+        if (seenExamQuestionKeys.has(key)) continue;
+        seenExamQuestionKeys.add(key);
+        const nextOrder = (maxOrderByExam.get(q.examId) ?? 0) + 1;
+        maxOrderByExam.set(q.examId, nextOrder);
+        resolvedExamQuestions.push({
+          id: `virtual:${q.examId}:${q.id}`,
+          examId: q.examId,
+          questionId: q.id,
+          questionOrder: nextOrder,
+          marksOverride: null,
+          negativeMarksOverride: null,
+        });
+      }
+
+      for (const mapping of resolvedExamQuestions) {
+        examQuestionCounts[mapping.examId] = (examQuestionCounts[mapping.examId] ?? 0) + 1;
+      }
+      for (const q of mergedQuestions) {
+        if (q.subjectId) {
+          subjectQuestionCounts[q.subjectId] = (subjectQuestionCounts[q.subjectId] ?? 0) + 1;
+        }
+      }
+      totalActiveQuestionCount = mergedQuestions.filter((q) => q.active !== false).length;
+
+      const { intToId } = buildQuestionIntMaps(mergedQuestions);
+      for (const [intId, qId] of intToId.entries()) {
+        const found = qById.get(qId);
+        if (found) qByIntId.set(intId, found);
+      }
+    } else {
+      examQuestionCounts = cachedStatsDoc?.examQuestionCounts ?? {};
+      subjectQuestionCounts = cachedStatsDoc?.subjectQuestionCounts ?? {};
+      totalActiveQuestionCount = cachedStatsDoc?.totalActive ?? staticAllQuestions.length;
+
+      if (canSeeProLists && (dashboard.bookmarkIds.length > 0 || dashboard.mistakeIds.length > 0)) {
+        qByIntId = await resolveQuestionsByIntIds(
+          [...dashboard.bookmarkIds, ...dashboard.mistakeIds],
+          staticAllQuestions
+        );
+        for (const q of qByIntId.values()) {
+          qById.set(q.id, q);
+        }
       }
     }
-
-    const { intToId } = buildQuestionIntMaps(mergedQuestions);
 
     // Resolve saved bookmarks directly from users.bookmark_ids INT[] + users.bookmark_notes JSONB
     const resolvedBookmarkQuestions: QuestionLike[] = [];
     const bookmarkItems: Array<{ id: string; questionId: string; note: string | null; collection: string }> = [];
-    for (const intId of dashboard.bookmarkIds) {
-      const qId = intToId.get(intId);
-      if (!qId) continue;
-      const q = qById.get(qId);
-      if (!q) continue;
-      const noteEntry = dashboard.bookmarkNotes[String(intId)];
-      resolvedBookmarkQuestions.push(q);
-      bookmarkItems.push({
-        id: `bm:${intId}`,
-        questionId: q.id,
-        note: noteEntry?.note ?? null,
-        collection: noteEntry?.collection ?? "Saved questions",
-      });
+    if (canSeeProLists) {
+      for (const intId of dashboard.bookmarkIds) {
+        const q = qByIntId.get(intId);
+        if (!q) continue;
+        const noteEntry = dashboard.bookmarkNotes[String(intId)];
+        resolvedBookmarkQuestions.push(q);
+        bookmarkItems.push({
+          id: `bm:${intId}`,
+          questionId: q.id,
+          note: noteEntry?.note ?? null,
+          collection: noteEntry?.collection ?? "Saved questions",
+        });
+      }
     }
 
     const mistakeMetaByQId = new Map<string, { wrongCount: number; lastWrongAt: string }>();
-    for (const att of completed) {
-      for (const [qId, resp] of Object.entries(att.responses || {})) {
-        const q = qById.get(qId);
-        if (!q || !resp?.selected?.length) continue;
-        const isRight = JSON.stringify([...resp.selected].sort()) === JSON.stringify([...q.correctAnswers].sort());
-        if (!isRight) {
-          const existing = mistakeMetaByQId.get(qId);
-          const at = new Date(att.completedAt ?? att.startedAt).toISOString();
-          if (existing) existing.wrongCount += 1;
-          else mistakeMetaByQId.set(qId, { wrongCount: 1, lastWrongAt: at });
+    if (canSeeProLists) {
+      for (const att of completed) {
+        for (const [qId, resp] of Object.entries(att.responses || {})) {
+          const q = qById.get(qId);
+          if (!q || !resp?.selected?.length) continue;
+          const isRight = JSON.stringify([...resp.selected].sort()) === JSON.stringify([...q.correctAnswers].sort());
+          if (!isRight) {
+            const existing = mistakeMetaByQId.get(qId);
+            const at = new Date(att.completedAt ?? att.startedAt).toISOString();
+            if (existing) existing.wrongCount += 1;
+            else mistakeMetaByQId.set(qId, { wrongCount: 1, lastWrongAt: at });
+          }
         }
       }
     }
@@ -344,25 +376,25 @@ export async function getWorkspaceData() {
       wrongCount: number;
       lastWrongAt: string;
     }> = [];
-    const seenMistakeQIds = new Set<string>();
-    for (const intId of dashboard.mistakeIds) {
-      const qId = intToId.get(intId);
-      if (!qId || seenMistakeQIds.has(qId)) continue;
-      const q = qById.get(qId);
-      if (!q) continue;
-      seenMistakeQIds.add(qId);
-      const meta = mistakeMetaByQId.get(qId);
-      mistakeList.push({
-        ...safeQuestion(q),
-        correctAnswers: q.correctAnswers,
-        explanation: q.explanation,
-        explanationHi: q.explanationHi,
-        examName: q.examId ? examById.get(q.examId)?.name ?? "" : "Question Bank",
-        subjectName: subById.get(q.subjectId)?.name ?? "",
-        topicName: q.topicId ? topicById.get(q.topicId)?.name ?? "" : "",
-        wrongCount: meta?.wrongCount ?? 1,
-        lastWrongAt: meta?.lastWrongAt ?? new Date().toISOString(),
-      });
+    if (canSeeProLists) {
+      const seenMistakeQIds = new Set<string>();
+      for (const intId of dashboard.mistakeIds) {
+        const q = qByIntId.get(intId);
+        if (!q || seenMistakeQIds.has(q.id)) continue;
+        seenMistakeQIds.add(q.id);
+        const meta = mistakeMetaByQId.get(q.id);
+        mistakeList.push({
+          ...safeQuestion(q),
+          correctAnswers: q.correctAnswers,
+          explanation: q.explanation,
+          explanationHi: q.explanationHi,
+          examName: q.examId ? examById.get(q.examId)?.name ?? "" : "Question Bank",
+          subjectName: subById.get(q.subjectId)?.name ?? "",
+          topicName: q.topicId ? topicById.get(q.topicId)?.name ?? "" : "",
+          wrongCount: meta?.wrongCount ?? 1,
+          lastWrongAt: meta?.lastWrongAt ?? new Date().toISOString(),
+        });
+      }
     }
 
     const nowMs = Date.now();
@@ -467,7 +499,7 @@ export async function getWorkspaceData() {
             activeUsers: new Set(recent.map((a) => a.userId)).size,
           }
         : null,
-      counts: { questions: mergedQuestions.filter((q) => q.active !== false).length, users: allUsers.length },
+      counts: { questions: totalActiveQuestionCount, users: allUsers.length },
     };
   } catch (err) {
     console.warn("[workspace] Database unreachable or uninitialized; falling back to static JSON data:", err instanceof Error ? err.message : err);

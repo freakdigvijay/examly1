@@ -2,6 +2,8 @@ import { randomUUID } from "crypto";
 import { db } from "@/db";
 import {
   DEFAULT_USER_STATS,
+  catalogDocuments,
+  examQuestions,
   questions,
   testAttempts,
   users,
@@ -12,7 +14,8 @@ import {
   type UserStats,
 } from "@/db/schema";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
-import { questionIdToIntId } from "@/lib/question-ids";
+import { intIdToStaticQuestionId, questionIdToIntId } from "@/lib/question-ids";
+import { ensureCatalogDocumentsTable, getStaticAllQuestions } from "@/lib/static-data";
 
 export type QuestionLike = {
   id: string;
@@ -642,4 +645,296 @@ export async function getDbQuestionOverridesByIds(ids: string[]): Promise<Map<st
     }
   }
   return map;
+}
+
+/**
+ * Resolves a specific list of question UUIDs from static bundles + targeted D1 PK lookups,
+ * without scanning the `questions` table.
+ */
+export async function resolveQuestionsByIds(
+  ids: string[],
+  staticAllInput?: QuestionLike[]
+): Promise<Map<string, QuestionLike>> {
+  const uniqueIds = Array.from(new Set(ids.map((x) => String(x || "").trim()).filter(Boolean)));
+  const result = new Map<string, QuestionLike>();
+  if (!uniqueIds.length) return result;
+
+  const staticAll = staticAllInput ?? (await getStaticAllQuestions());
+  const staticById = new Map(staticAll.map((q) => [q.id, q]));
+  const dbOverrides = await getDbQuestionOverridesByIds(uniqueIds);
+
+  for (const id of uniqueIds) {
+    const ov = dbOverrides.get(id);
+    if (ov) {
+      if (ov.active !== false && !ov.deleted) {
+        result.set(id, ov);
+      }
+      continue;
+    }
+    const sq = staticById.get(id);
+    if (sq && sq.active !== false && !sq.deleted) {
+      result.set(id, { ...sq, numericId: questionIdToIntId(sq.id) });
+    }
+  }
+  return result;
+}
+
+/**
+ * Resolves integer bookmark/mistake IDs using deterministic static IDs + indexed `numeric_id` lookups.
+ * Falls back to `WHERE numeric_id IS NULL` only if legacy un-numbered DB rows remain unresolved.
+ */
+export async function resolveQuestionsByIntIds(
+  intIds: number[],
+  staticAllInput?: QuestionLike[]
+): Promise<Map<number, QuestionLike>> {
+  const cleanInts = Array.from(new Set(intIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)));
+  const resolved = new Map<number, QuestionLike>();
+  if (!cleanInts.length) return resolved;
+
+  const staticAll = staticAllInput ?? (await getStaticAllQuestions());
+  const staticById = new Map(staticAll.map((q) => [q.id, q]));
+
+  const staticCandidateIds: string[] = [];
+  const staticIntPairs: Array<{ intId: number; qId: string }> = [];
+  const nonStaticInts: number[] = [];
+
+  for (const intId of cleanInts) {
+    const staticId = intIdToStaticQuestionId(intId);
+    if (staticId && staticById.has(staticId)) {
+      staticCandidateIds.push(staticId);
+      staticIntPairs.push({ intId, qId: staticId });
+    } else {
+      nonStaticInts.push(intId);
+    }
+  }
+
+  const [staticOverrides, numericDbRows] = await Promise.all([
+    staticCandidateIds.length ? getDbQuestionOverridesByIds(staticCandidateIds) : Promise.resolve(new Map<string, QuestionLike>()),
+    (async () => {
+      const found: Array<typeof questions.$inferSelect> = [];
+      for (let i = 0; i < nonStaticInts.length; i += 40) {
+        const chunk = nonStaticInts.slice(i, i + 40);
+        const rows = await db
+          .select()
+          .from(questions)
+          .where(and(inArray(questions.numericId, chunk), eq(questions.deleted, false), eq(questions.active, true)));
+        found.push(...rows);
+      }
+      return found;
+    })(),
+  ]);
+
+  for (const { intId, qId } of staticIntPairs) {
+    const ov = staticOverrides.get(qId);
+    if (ov) {
+      if (ov.active !== false && !ov.deleted) resolved.set(intId, ov);
+    } else {
+      const sq = staticById.get(qId);
+      if (sq && sq.active !== false && !sq.deleted) {
+        resolved.set(intId, { ...sq, numericId: intId });
+      }
+    }
+  }
+
+  for (const row of numericDbRows) {
+    const qLike = rowToQuestionLike(row);
+    const num = questionIdToIntId(qLike.id, qLike.numericId);
+    if (!resolved.has(num)) resolved.set(num, qLike);
+  }
+
+  const stillMissing = cleanInts.filter((n) => !resolved.has(n));
+  if (stillMissing.length > 0) {
+    const legacyNullRows = await db
+      .select()
+      .from(questions)
+      .where(and(isNull(questions.numericId), eq(questions.deleted, false), eq(questions.active, true)))
+      .limit(400);
+    const missingSet = new Set(stillMissing);
+    for (const row of legacyNullRows) {
+      const qLike = rowToQuestionLike(row);
+      const hashed = questionIdToIntId(qLike.id, null);
+      if (missingSet.has(hashed) && !resolved.has(hashed)) {
+        resolved.set(hashed, qLike);
+      }
+    }
+  }
+
+  return resolved;
+}
+
+/**
+ * Filtered bounded query on `questions` using indexed predicates (`exam_id`, `subject_id`, `topic_id`, `deleted`, `active`).
+ * Never executes an unfiltered full table scan.
+ */
+export async function queryFilteredDbQuestions(options: {
+  examId?: string | null;
+  subjectIds?: string[];
+  topicIds?: string[];
+  difficulty?: string;
+  language?: string;
+  limit?: number;
+}): Promise<QuestionLike[]> {
+  const limit = Math.min(250, Math.max(1, options.limit ?? 120));
+  const conditions: SQL[] = [eq(questions.deleted, false), eq(questions.active, true)];
+
+  const cleanTopicIds = (options.topicIds ?? []).filter(Boolean).slice(0, 40);
+  if (cleanTopicIds.length === 1) {
+    conditions.push(eq(questions.topicId, cleanTopicIds[0]));
+  } else if (cleanTopicIds.length > 1) {
+    conditions.push(inArray(questions.topicId, cleanTopicIds));
+  }
+
+  const cleanSubjectIds = (options.subjectIds ?? []).filter(Boolean).slice(0, 40);
+  if (cleanSubjectIds.length === 1) {
+    conditions.push(eq(questions.subjectId, cleanSubjectIds[0]));
+  } else if (cleanSubjectIds.length > 1) {
+    conditions.push(inArray(questions.subjectId, cleanSubjectIds));
+  }
+
+  if (options.examId) {
+    conditions.push(eq(questions.examId, options.examId));
+  }
+  if (options.difficulty && options.difficulty !== "Mixed") {
+    conditions.push(eq(questions.difficulty, options.difficulty));
+  }
+  if (options.language && options.language !== "All" && options.language !== "Bilingual") {
+    const langCond = or(eq(questions.language, options.language), eq(questions.language, "Bilingual"));
+    if (langCond) conditions.push(langCond);
+  }
+
+  const rows = await db
+    .select()
+    .from(questions)
+    .where(and(...conditions))
+    .orderBy(asc(questions.topicSeq))
+    .limit(limit);
+
+  return rows.map(rowToQuestionLike);
+}
+
+export type QuestionBankStatsDoc = {
+  totalActive: number;
+  examQuestionCounts: Record<string, number>;
+  subjectQuestionCounts: Record<string, number>;
+  updatedAt: string;
+};
+
+const QUESTION_STATS_DOC_KEY = "question-bank-stats";
+
+/**
+ * Computes and caches per-exam & per-subject active question counts in `catalog_documents`
+ * so student `GET /api/app` dashboard loads read 1 cached row instead of scanning `questions`.
+ */
+export async function rebuildQuestionBankStats(
+  staticAllInput?: QuestionLike[]
+): Promise<QuestionBankStatsDoc> {
+  const [staticAll, dbLightRows, dbMappings] = await Promise.all([
+    staticAllInput ? Promise.resolve(staticAllInput) : getStaticAllQuestions(),
+    db
+      .select({
+        id: questions.id,
+        examId: questions.examId,
+        subjectId: questions.subjectId,
+        active: questions.active,
+        deleted: questions.deleted,
+      })
+      .from(questions),
+    db
+      .select({
+        examId: examQuestions.examId,
+        questionId: examQuestions.questionId,
+        deleted: examQuestions.deleted,
+      })
+      .from(examQuestions),
+  ]);
+
+  const activeMap = new Map<string, { examId: string | null; subjectId: string; active: boolean }>();
+  for (const q of staticAll) {
+    if (!q.deleted) {
+      activeMap.set(q.id, { examId: q.examId ?? null, subjectId: q.subjectId, active: q.active !== false });
+    }
+  }
+  for (const row of dbLightRows) {
+    if (row.deleted) {
+      activeMap.delete(row.id);
+    } else {
+      activeMap.set(row.id, {
+        examId: row.examId ?? null,
+        subjectId: row.subjectId,
+        active: row.active !== false,
+      });
+    }
+  }
+
+  const seenExamQuestionKeys = new Set<string>();
+  const examQuestionCounts: Record<string, number> = {};
+  for (const m of dbMappings) {
+    const key = `${m.examId}:${m.questionId}`;
+    seenExamQuestionKeys.add(key);
+    if (m.deleted) continue;
+    const qMeta = activeMap.get(m.questionId);
+    if (!qMeta) continue;
+    examQuestionCounts[m.examId] = (examQuestionCounts[m.examId] ?? 0) + 1;
+  }
+
+  const subjectQuestionCounts: Record<string, number> = {};
+  let totalActive = 0;
+
+  for (const [qId, qMeta] of activeMap.entries()) {
+    if (qMeta.active) totalActive++;
+    if (qMeta.subjectId) {
+      subjectQuestionCounts[qMeta.subjectId] = (subjectQuestionCounts[qMeta.subjectId] ?? 0) + 1;
+    }
+    if (qMeta.examId) {
+      const key = `${qMeta.examId}:${qId}`;
+      if (!seenExamQuestionKeys.has(key)) {
+        seenExamQuestionKeys.add(key);
+        examQuestionCounts[qMeta.examId] = (examQuestionCounts[qMeta.examId] ?? 0) + 1;
+      }
+    }
+  }
+
+  const doc: QuestionBankStatsDoc = {
+    totalActive,
+    examQuestionCounts,
+    subjectQuestionCounts,
+    updatedAt: new Date().toISOString(),
+  };
+
+  try {
+    await ensureCatalogDocumentsTable();
+    await db
+      .insert(catalogDocuments)
+      .values({ key: QUESTION_STATS_DOC_KEY, data: doc, updatedAt: new Date() })
+      .onConflictDoUpdate({
+        target: catalogDocuments.key,
+        set: { data: doc, updatedAt: new Date() },
+      });
+  } catch (err) {
+    console.warn("[data-service] Unable to cache question bank stats:", err instanceof Error ? err.message : err);
+  }
+
+  return doc;
+}
+
+export async function getQuestionBankStats(
+  staticAllInput?: QuestionLike[]
+): Promise<QuestionBankStatsDoc> {
+  try {
+    const rows = await db
+      .select({ data: catalogDocuments.data })
+      .from(catalogDocuments)
+      .where(eq(catalogDocuments.key, QUESTION_STATS_DOC_KEY))
+      .limit(1);
+    const raw = rows[0]?.data;
+    if (raw) {
+      const parsed = typeof raw === "string" ? (JSON.parse(raw) as QuestionBankStatsDoc) : (raw as QuestionBankStatsDoc);
+      if (parsed && typeof parsed.totalActive === "number" && parsed.examQuestionCounts && parsed.subjectQuestionCounts) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Cache miss or table not created yet; rebuild once below
+  }
+  return rebuildQuestionBankStats(staticAllInput);
 }
