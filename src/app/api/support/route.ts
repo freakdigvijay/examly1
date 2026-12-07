@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { supportMessages, supportThreads, users } from "@/db/schema";
 import { ensureSeed } from "@/lib/seed";
@@ -26,7 +26,7 @@ function serializeMessage(m: typeof supportMessages.$inferSelect): SupportMessag
 
 async function upsertThreadStatus(userId: string, status: "open" | "resolved") {
   const existing = (
-    await db.select().from(supportThreads).where(eq(supportThreads.userId, userId)).limit(1)
+    await db.select({ id: supportThreads.id }).from(supportThreads).where(eq(supportThreads.userId, userId)).limit(1)
   )[0];
   if (existing) {
     await db
@@ -45,30 +45,85 @@ export async function GET(request: NextRequest) {
     if (!user) return error("Please sign in to access support chat.", 401);
 
     const scope = request.nextUrl.searchParams.get("scope") || "student";
+    const unreadOnly = request.nextUrl.searchParams.get("unreadOnly") === "1";
 
     if (scope === "admin") {
       if (user.role !== "admin") return error("Forbidden", 403);
 
-      const [allUsers, allThreads, allMessages] = await Promise.all([
-        db.select().from(users),
-        db.select().from(supportThreads),
-        db.select().from(supportMessages).orderBy(asc(supportMessages.createdAt)),
+      // Lightweight badge query uses (sender_role, read_by_admin, created_at) index without scanning users/threads
+      if (unreadOnly) {
+        const [row] = await db
+          .select({ count: sql<number>`COUNT(*)` })
+          .from(supportMessages)
+          .where(and(eq(supportMessages.senderRole, "student"), eq(supportMessages.readByAdmin, false)));
+        return NextResponse.json({ totalUnread: Number(row?.count ?? 0) });
+      }
+
+      const [recentThreads, unreadUserRows] = await Promise.all([
+        db.select().from(supportThreads).orderBy(desc(supportThreads.updatedAt)).limit(100),
+        db
+          .select({ userId: supportMessages.userId })
+          .from(supportMessages)
+          .where(and(eq(supportMessages.senderRole, "student"), eq(supportMessages.readByAdmin, false)))
+          .orderBy(desc(supportMessages.createdAt))
+          .limit(100),
       ]);
 
-      const userById = new Map(allUsers.map((u) => [u.id, u]));
-      const threadByUserId = new Map(allThreads.map((th) => [th.userId, th]));
+      const participantIds = Array.from(
+        new Set<string>([
+          ...recentThreads.map((th) => th.userId),
+          ...unreadUserRows.map((r) => r.userId),
+        ])
+      ).slice(0, 100);
+
+      if (participantIds.length === 0) {
+        return NextResponse.json({ threads: [], totalUnread: 0 });
+      }
+
+      const participantUsers: Array<{
+        id: string;
+        name: string;
+        email: string;
+        avatar: string | null;
+        membershipTier: string;
+      }> = [];
+      const participantMessages: Array<typeof supportMessages.$inferSelect> = [];
+
+      for (let i = 0; i < participantIds.length; i += 40) {
+        const chunk = participantIds.slice(i, i + 40);
+        const [uRows, mRows] = await Promise.all([
+          db
+            .select({
+              id: users.id,
+              name: users.name,
+              email: users.email,
+              avatar: users.avatar,
+              membershipTier: users.membershipTier,
+            })
+            .from(users)
+            .where(inArray(users.id, chunk)),
+          db
+            .select()
+            .from(supportMessages)
+            .where(inArray(supportMessages.userId, chunk))
+            .orderBy(desc(supportMessages.createdAt))
+            .limit(400),
+        ]);
+        participantUsers.push(...uRows);
+        participantMessages.push(...mRows);
+      }
+
+      participantMessages.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+
+      const userById = new Map(participantUsers.map((u) => [u.id, u]));
+      const threadByUserId = new Map(recentThreads.map((th) => [th.userId, th]));
       const messagesByUserId = new Map<string, SupportMessageDto[]>();
 
-      for (const m of allMessages) {
+      for (const m of participantMessages) {
         const list = messagesByUserId.get(m.userId) ?? [];
         list.push(serializeMessage(m));
         messagesByUserId.set(m.userId, list);
       }
-
-      const participantIds = new Set<string>([
-        ...messagesByUserId.keys(),
-        ...allThreads.map((th) => th.userId),
-      ]);
 
       const threads: SupportThreadDto[] = [];
       for (const uid of participantIds) {
@@ -100,16 +155,17 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ threads, totalUnread });
     }
 
-    const [threadMeta, msgs] = await Promise.all([
-      db.select().from(supportThreads).where(eq(supportThreads.userId, user.id)).limit(1),
+    const [threadMeta, msgsDesc] = await Promise.all([
+      db.select({ status: supportThreads.status }).from(supportThreads).where(eq(supportThreads.userId, user.id)).limit(1),
       db
         .select()
         .from(supportMessages)
         .where(eq(supportMessages.userId, user.id))
-        .orderBy(asc(supportMessages.createdAt)),
+        .orderBy(desc(supportMessages.createdAt))
+        .limit(200),
     ]);
 
-    const serialized = msgs.map(serializeMessage);
+    const serialized = msgsDesc.reverse().map(serializeMessage);
     const unreadCount = serialized.filter((m) => m.senderRole === "admin" && !m.readByStudent).length;
 
     return NextResponse.json({

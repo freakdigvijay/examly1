@@ -25,6 +25,7 @@ import {
   getDbQuestionOverridesByIds,
   getNextTopicSeq,
   pickRandomDbQuestionsByTopicSeq,
+  queryAdminDbQuestionSummaries,
   queryFilteredDbQuestions,
   questionInputToJsonbColumns,
   rebuildQuestionBankStats,
@@ -32,8 +33,10 @@ import {
   resolveQuestionsByIntIds,
   rowToQuestionLike,
   submitTestAtomically,
+  toQuestionSummaryDto,
   toggleUserBookmark,
   updateUserBookmarkNote,
+  type AdminQuestionSummaryRow,
 } from "@/lib/data-service";
 import { questionIdToIntId } from "@/lib/question-ids";
 
@@ -109,11 +112,12 @@ async function resolveExamPoolByExamId(
 ): Promise<QuestionLike[]> {
   const staticAll = staticAllInput ?? (await getStaticAllQuestions());
   const [rawMappings, dbDirectRows] = await Promise.all([
-    db.select().from(examQuestions).where(eq(examQuestions.examId, examId)),
+    db.select().from(examQuestions).where(eq(examQuestions.examId, examId)).limit(500),
     db
       .select()
       .from(questions)
-      .where(and(eq(questions.examId, examId), eq(questions.deleted, false), eq(questions.active, true))),
+      .where(and(eq(questions.examId, examId), eq(questions.deleted, false), eq(questions.active, true)))
+      .limit(500),
   ]);
 
   const dbMappings = rawMappings.sort((a, b) => a.questionOrder - b.questionOrder);
@@ -189,7 +193,7 @@ async function getExamMappingsByQuestionIds(
   const rows: Array<typeof examQuestions.$inferSelect> = [];
   for (let i = 0; i < uniqueIds.length; i += 40) {
     const chunk = uniqueIds.slice(i, i + 40);
-    const part = await db.select().from(examQuestions).where(inArray(examQuestions.questionId, chunk));
+    const part = await db.select().from(examQuestions).where(inArray(examQuestions.questionId, chunk)).limit(500);
     rows.push(...part);
   }
   return rows;
@@ -256,15 +260,15 @@ export async function POST(request: NextRequest) {
       } else {
         await db.insert(newsletterSubscribers).values({ email, language, categories });
       }
-      const total = await db.select({ id: newsletterSubscribers.id }).from(newsletterSubscribers);
-      return NextResponse.json({ ok: true, subscribers: total.length });
+      const totalRows = await db.select({ count: sql<number>`COUNT(*)` }).from(newsletterSubscribers);
+      return NextResponse.json({ ok: true, subscribers: Number(totalRows[0]?.count ?? 0) });
     }
 
     if (action === "register") {
       const name = String(body.name ?? "").trim(), email = String(body.email ?? "").trim().toLowerCase(), password = String(body.password ?? "");
       const cleanMobile = String(body.mobile ?? "").trim() || null;
       if (name.length < 2 || !/^\S+@\S+\.\S+$/.test(email) || password.length < 8) return error("Enter a name, valid email, and password of at least 8 characters.");
-      if (await db.select().from(users).where(eq(users.email, email)).limit(1).then(r => r.length)) return error("An account with this email already exists.");
+      if (await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1).then(r => r.length)) return error("An account with this email already exists.");
       const u = (await db.insert(users).values({ name, email, mobile: cleanMobile, passwordHash: hashPassword(password) }).returning())[0];
       await createSession(u.id);
       return NextResponse.json({ user: safeUser(u) });
@@ -948,7 +952,7 @@ export async function POST(request: NextRequest) {
       const [staticAll, dbOverrides, examMappings] = await Promise.all([
         getStaticAllQuestions(),
         getDbQuestionOverridesByIds(questionIds),
-        cleanExamId ? db.select().from(examQuestions).where(eq(examQuestions.examId, cleanExamId)) : Promise.resolve([]),
+        cleanExamId ? db.select().from(examQuestions).where(eq(examQuestions.examId, cleanExamId)).limit(500) : Promise.resolve([]),
       ]);
 
       const mappingByQ = new Map(examMappings.filter((m) => !m.deleted).map((m) => [m.questionId, m]));
@@ -1202,11 +1206,12 @@ export async function POST(request: NextRequest) {
         const staticAll = await getStaticAllQuestions();
         const [qMap, existingMappings, dbLegacyRows] = await Promise.all([
           resolveQuestionsByIds(rawIds, staticAll),
-          db.select().from(examQuestions).where(eq(examQuestions.examId, examId)),
+          db.select().from(examQuestions).where(eq(examQuestions.examId, examId)).limit(500),
           db
             .select({ id: questions.id })
             .from(questions)
-            .where(and(eq(questions.examId, examId), eq(questions.deleted, false), eq(questions.active, true))),
+            .where(and(eq(questions.examId, examId), eq(questions.deleted, false), eq(questions.active, true)))
+            .limit(500),
         ]);
 
         const mappingByQ = new Map(existingMappings.map((m) => [m.questionId, m]));
@@ -1463,6 +1468,116 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ ok: true, catalogPatch: { catalog: nextCatalog } });
       }
 
+      if (action === "adminGetQuestion") {
+        const rawId = String(body.id ?? "").trim();
+        if (!rawId) return error("Question ID is required.");
+        const [staticAll, dbMap] = await Promise.all([
+          getStaticAllQuestions(),
+          getDbQuestionOverridesByIds([rawId]),
+        ]);
+        const ov = dbMap.get(rawId);
+        const sq = staticAll.find((item) => item.id === rawId);
+        const q =
+          ov && !ov.deleted
+            ? ov
+            : !ov && sq && !sq.deleted
+              ? { ...sq, numericId: questionIdToIntId(sq.id) }
+              : null;
+        if (!q) return error("Question not found.", 404);
+        return NextResponse.json({ ok: true, question: q });
+      }
+
+      if (action === "adminExportQuestions") {
+        const rawIds: string[] = Array.from(
+          new Set<string>(
+            (Array.isArray(body.ids) ? (body.ids as unknown[]) : [])
+              .map((x: unknown) => String(x ?? "").trim())
+              .filter(Boolean)
+          )
+        ).slice(0, 200);
+        if (!rawIds.length) return error("Select at least one question to export.");
+        const [staticAll, dbMap] = await Promise.all([
+          getStaticAllQuestions(),
+          getDbQuestionOverridesByIds(rawIds),
+        ]);
+        const staticById = new Map(staticAll.map((item) => [item.id, item]));
+        const exported: QuestionLike[] = [];
+        for (const id of rawIds) {
+          const ov = dbMap.get(id);
+          if (ov) {
+            if (!ov.deleted) exported.push(ov);
+          } else {
+            const sq = staticById.get(id);
+            if (sq && !sq.deleted) exported.push({ ...sq, numericId: questionIdToIntId(sq.id) });
+          }
+        }
+        return NextResponse.json({ ok: true, questions: exported });
+      }
+
+      if (action === "adminListQuestions") {
+        const page = Math.max(1, Math.round(Number(body.page) || 1));
+        const pageSize = Math.min(50, Math.max(1, Math.round(Number(body.pageSize) || 15)));
+        const subjectId = String(body.subjectId ?? "").trim() || undefined;
+        const topicId = String(body.topicId ?? "").trim() || undefined;
+        const difficulty = String(body.difficulty ?? "").trim() || undefined;
+        const importSheet = String(body.importSheet ?? "").trim() || undefined;
+        const source = String(body.source ?? "").trim() || undefined;
+        const search = String(body.search ?? "").trim() || undefined;
+        const startOffset = (page - 1) * pageSize;
+
+        const [staticAll, dbRes] = await Promise.all([
+          getStaticAllQuestions(),
+          queryAdminDbQuestionSummaries({
+            subjectId,
+            topicId,
+            difficulty,
+            importSheet,
+            source,
+            search,
+            limit: pageSize,
+            offset: startOffset,
+          }),
+        ]);
+
+        const term = search ? search.toLowerCase() : "";
+        const staticMatching = staticAll.filter((q) => {
+          if (q.deleted) return false;
+          if (subjectId && q.subjectId !== subjectId) return false;
+          if (topicId && q.topicId !== topicId) return false;
+          if (difficulty && q.difficulty !== difficulty) return false;
+          if (importSheet && (q.importSheet ?? "").trim() !== importSheet) return false;
+          if (source && (q.source ?? "").trim() !== source) return false;
+          if (!term) return true;
+          return `${q.questionCode || ""} ${q.id} ${q.text} ${q.textHi || ""} ${q.subtopic || ""} ${(q.tags || []).join(" ")} ${q.source || ""} ${q.importSheet || ""}`
+            .toLowerCase()
+            .includes(term);
+        });
+
+        const staticOverrideMap = staticMatching.length
+          ? await getDbQuestionOverridesByIds(staticMatching.map((q) => q.id))
+          : new Map<string, QuestionLike>();
+
+        const staticOnlySummaries: AdminQuestionSummaryRow[] = staticMatching
+          .filter((q) => !staticOverrideMap.has(q.id))
+          .map((q) => toQuestionSummaryDto({ ...q, numericId: questionIdToIntId(q.id) }))
+          .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+
+        const remainingSlots = Math.max(0, pageSize - dbRes.rows.length);
+        const staticSliceOffset = Math.max(0, startOffset - dbRes.total);
+        const staticSlice =
+          remainingSlots > 0
+            ? staticOnlySummaries.slice(staticSliceOffset, staticSliceOffset + remainingSlots)
+            : [];
+
+        return NextResponse.json({
+          ok: true,
+          questions: [...dbRes.rows, ...staticSlice],
+          total: dbRes.total + staticOnlySummaries.length,
+          page,
+          pageSize,
+        });
+      }
+
       if (action === "adminQuestion") {
         const options = Array.isArray(body.options) ? body.options.map((s: unknown) => String(s ?? "").trim()).filter(Boolean).slice(0, 6) : [];
         const optionsHi = Array.isArray(body.optionsHi) ? body.optionsHi.map((s: unknown) => String(s ?? "").trim()).filter(Boolean).slice(0, 6) : [];
@@ -1616,7 +1731,7 @@ export async function POST(request: NextRequest) {
         const [staticAll, resolvedMap, qMappings, { mergedExams }, existingDbRow] = await Promise.all([
           getStaticAllQuestions(),
           resolveQuestionsByIds([rawId]),
-          db.select().from(examQuestions).where(eq(examQuestions.questionId, rawId)),
+          db.select().from(examQuestions).where(eq(examQuestions.questionId, rawId)).limit(100),
           getJsonCatalog(),
           db.select({ id: questions.id }).from(questions).where(eq(questions.id, rawId)).limit(1),
         ]);
@@ -2189,7 +2304,20 @@ export async function POST(request: NextRequest) {
 
         const [staticAll, dbRows] = await Promise.all([
           getStaticAllQuestions(),
-          db.select().from(questions).where(dbWhere),
+          db
+            .select({
+              id: questions.id,
+              examId: questions.examId,
+              subjectId: questions.subjectId,
+              topicId: questions.topicId,
+              source: questions.source,
+              importSheet: questions.importSheet,
+              active: questions.active,
+              deleted: questions.deleted,
+            })
+            .from(questions)
+            .where(dbWhere)
+            .limit(500),
         ]);
 
         const staticMap = new Map(staticAll.map((sq) => [sq.id, sq]));
@@ -2205,10 +2333,21 @@ export async function POST(request: NextRequest) {
           ? await getDbQuestionOverridesByIds(staticCandidates.map((q) => q.id))
           : new Map<string, QuestionLike>();
 
-        const matchedById = new Map<string, QuestionLike>();
+        const matchedById = new Map<
+          string,
+          {
+            id: string;
+            examId: string | null;
+            subjectId: string;
+            topicId: string | null;
+            source: string | null;
+            importSheet: string | null;
+            active: boolean;
+            deleted: boolean;
+          }
+        >();
         for (const row of dbRows) {
-          const q = rowToQuestionLike(row);
-          if (q.active !== false && !q.deleted) matchedById.set(q.id, q);
+          if (row.active !== false && !row.deleted) matchedById.set(row.id, row);
         }
         for (const sq of staticCandidates) {
           const ov = staticOverrides.get(sq.id);
@@ -2222,7 +2361,18 @@ export async function POST(request: NextRequest) {
               : matchType === "source"
                 ? sourceVal === target
                 : sheetVal === target || sourceVal === target;
-          if (isMatch) matchedById.set(eff.id, eff);
+          if (isMatch) {
+            matchedById.set(eff.id, {
+              id: eff.id,
+              examId: eff.examId,
+              subjectId: eff.subjectId,
+              topicId: eff.topicId,
+              source: eff.source ?? null,
+              importSheet: eff.importSheet ?? null,
+              active: true,
+              deleted: false,
+            });
+          }
         }
 
         const matching = Array.from(matchedById.values());

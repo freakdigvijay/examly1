@@ -117,18 +117,26 @@ export function getDefaultPaymentSettings(): UpiSettings {
   return { upiVpa: fallbackVpa, payeeName: fallbackPayee, customQrDataUrl: null };
 }
 
-export async function getPaymentSettings(): Promise<UpiSettings> {
+const SETTINGS_CACHE_TTL_MS = 60_000;
+let paymentSettingsCache: { value: UpiSettings; expiresAt: number } | null = null;
+let systemSettingsCache: { value: SystemSettings; expiresAt: number } | null = null;
+
+export async function getPaymentSettings(options?: { allowCache?: boolean }): Promise<UpiSettings> {
+  if (options?.allowCache && paymentSettingsCache && Date.now() < paymentSettingsCache.expiresAt) {
+    return paymentSettingsCache.value;
+  }
   const defaults = getDefaultPaymentSettings();
   try {
     const [row] = await db.select().from(paymentSettings).where(eq(paymentSettings.key, "default")).limit(1);
-    if (!row) {
-      return defaults;
-    }
-    return {
-      upiVpa: row.upiVpa || defaults.upiVpa,
-      payeeName: row.payeeName || defaults.payeeName,
-      customQrDataUrl: row.customQrDataUrl ?? null,
-    };
+    const resolved = !row
+      ? defaults
+      : {
+          upiVpa: row.upiVpa || defaults.upiVpa,
+          payeeName: row.payeeName || defaults.payeeName,
+          customQrDataUrl: row.customQrDataUrl ?? null,
+        };
+    paymentSettingsCache = { value: resolved, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
+    return resolved;
   } catch {
     return defaults;
   }
@@ -140,7 +148,8 @@ export async function savePaymentSettings(input: {
   customQrDataUrl: string | null;
 }): Promise<UpiSettings> {
   const now = new Date();
-  const [existing] = await db.select().from(paymentSettings).where(eq(paymentSettings.key, "default")).limit(1);
+  const [existing] = await db.select({ id: paymentSettings.id }).from(paymentSettings).where(eq(paymentSettings.key, "default")).limit(1);
+  let saved: UpiSettings;
   if (existing) {
     const [updated] = await db
       .update(paymentSettings)
@@ -152,27 +161,30 @@ export async function savePaymentSettings(input: {
       })
       .where(eq(paymentSettings.id, existing.id))
       .returning();
-    return {
+    saved = {
       upiVpa: updated.upiVpa,
       payeeName: updated.payeeName,
       customQrDataUrl: updated.customQrDataUrl ?? null,
     };
+  } else {
+    const [created] = await db
+      .insert(paymentSettings)
+      .values({
+        key: "default",
+        upiVpa: input.upiVpa,
+        payeeName: input.payeeName,
+        customQrDataUrl: input.customQrDataUrl,
+        updatedAt: now,
+      })
+      .returning();
+    saved = {
+      upiVpa: created.upiVpa,
+      payeeName: created.payeeName,
+      customQrDataUrl: created.customQrDataUrl ?? null,
+    };
   }
-  const [created] = await db
-    .insert(paymentSettings)
-    .values({
-      key: "default",
-      upiVpa: input.upiVpa,
-      payeeName: input.payeeName,
-      customQrDataUrl: input.customQrDataUrl,
-      updatedAt: now,
-    })
-    .returning();
-  return {
-    upiVpa: created.upiVpa,
-    payeeName: created.payeeName,
-    customQrDataUrl: created.customQrDataUrl ?? null,
-  };
+  paymentSettingsCache = { value: saved, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
+  return saved;
 }
 
 export function buildPaymentNote(orderCode: string, userEmail?: string | null): string {
@@ -223,7 +235,10 @@ export type SystemSettings = {
   defaultDifficulty: string;
 };
 
-export async function getSystemSettings(): Promise<SystemSettings> {
+export async function getSystemSettings(options?: { allowCache?: boolean }): Promise<SystemSettings> {
+  if (options?.allowCache && systemSettingsCache && Date.now() < systemSettingsCache.expiresAt) {
+    return systemSettingsCache.value;
+  }
   const defaults: SystemSettings = {
     defaultTestDuration: 30,
     defaultQuestionCount: 25,
@@ -232,13 +247,16 @@ export async function getSystemSettings(): Promise<SystemSettings> {
   };
   try {
     const [row] = await db.select().from(systemSettings).where(eq(systemSettings.key, "default")).limit(1);
-    if (!row) return defaults;
-    return {
-      defaultTestDuration: row.defaultTestDuration ?? defaults.defaultTestDuration,
-      defaultQuestionCount: row.defaultQuestionCount ?? defaults.defaultQuestionCount,
-      defaultNegativeMarking: row.defaultNegativeMarking ?? defaults.defaultNegativeMarking,
-      defaultDifficulty: row.defaultDifficulty ?? defaults.defaultDifficulty,
-    };
+    const resolved = !row
+      ? defaults
+      : {
+          defaultTestDuration: row.defaultTestDuration ?? defaults.defaultTestDuration,
+          defaultQuestionCount: row.defaultQuestionCount ?? defaults.defaultQuestionCount,
+          defaultNegativeMarking: row.defaultNegativeMarking ?? defaults.defaultNegativeMarking,
+          defaultDifficulty: row.defaultDifficulty ?? defaults.defaultDifficulty,
+        };
+    systemSettingsCache = { value: resolved, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
+    return resolved;
   } catch {
     return defaults;
   }
@@ -246,7 +264,8 @@ export async function getSystemSettings(): Promise<SystemSettings> {
 
 export async function saveSystemSettings(input: SystemSettings): Promise<SystemSettings> {
   const now = new Date();
-  const [existing] = await db.select().from(systemSettings).where(eq(systemSettings.key, "default")).limit(1);
+  const [existing] = await db.select({ id: systemSettings.id }).from(systemSettings).where(eq(systemSettings.key, "default")).limit(1);
+  let saved: SystemSettings;
   if (existing) {
     const [updated] = await db
       .update(systemSettings)
@@ -259,30 +278,33 @@ export async function saveSystemSettings(input: SystemSettings): Promise<SystemS
       })
       .where(eq(systemSettings.id, existing.id))
       .returning();
-    return {
+    saved = {
       defaultTestDuration: updated.defaultTestDuration,
       defaultQuestionCount: updated.defaultQuestionCount,
       defaultNegativeMarking: updated.defaultNegativeMarking,
       defaultDifficulty: updated.defaultDifficulty,
     };
+  } else {
+    const [created] = await db
+      .insert(systemSettings)
+      .values({
+        key: "default",
+        defaultTestDuration: input.defaultTestDuration,
+        defaultQuestionCount: input.defaultQuestionCount,
+        defaultNegativeMarking: input.defaultNegativeMarking,
+        defaultDifficulty: input.defaultDifficulty,
+        updatedAt: now,
+      })
+      .returning();
+    saved = {
+      defaultTestDuration: created.defaultTestDuration,
+      defaultQuestionCount: created.defaultQuestionCount,
+      defaultNegativeMarking: created.defaultNegativeMarking,
+      defaultDifficulty: created.defaultDifficulty,
+    };
   }
-  const [created] = await db
-    .insert(systemSettings)
-    .values({
-      key: "default",
-      defaultTestDuration: input.defaultTestDuration,
-      defaultQuestionCount: input.defaultQuestionCount,
-      defaultNegativeMarking: input.defaultNegativeMarking,
-      defaultDifficulty: input.defaultDifficulty,
-      updatedAt: now,
-    })
-    .returning();
-  return {
-    defaultTestDuration: created.defaultTestDuration,
-    defaultQuestionCount: created.defaultQuestionCount,
-    defaultNegativeMarking: created.defaultNegativeMarking,
-    defaultDifficulty: created.defaultDifficulty,
-  };
+  systemSettingsCache = { value: saved, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
+  return saved;
 }
 
 export function buildUpiIntentUrl({

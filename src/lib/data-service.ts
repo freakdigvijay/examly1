@@ -195,7 +195,10 @@ export function questionInputToJsonbColumns(input: {
  * Fetches the authenticated user's pre-aggregated dashboard record (stats JSON + bookmark_ids/mistake_ids)
  * and recent test_attempts in a single Cloudflare D1 `db.batch` roundtrip.
  */
-export async function fetchUserDashboard(userId: string): Promise<{
+export async function fetchUserDashboard(
+  userId: string,
+  preloadedUser?: Pick<typeof users.$inferSelect, "stats" | "bookmarkIds" | "mistakeIds" | "bookmarkNotes"> | null
+): Promise<{
   stats: UserStats;
   summary: DashboardSummary;
   bookmarkIds: number[];
@@ -203,26 +206,47 @@ export async function fetchUserDashboard(userId: string): Promise<{
   bookmarkNotes: Record<string, BookmarkNoteEntry>;
   recentAttempts: DashboardAttemptRow[];
 }> {
-  const [userRows, recentRows] = await db.batch([
-    db
-      .select({
-        stats: users.stats,
-        bookmarkIds: users.bookmarkIds,
-        mistakeIds: users.mistakeIds,
-        bookmarkNotes: users.bookmarkNotes,
-      })
-      .from(users)
-      .where(eq(users.id, userId))
-      .limit(1),
-    db
+  let u:
+    | {
+        stats: UserStats;
+        bookmarkIds: number[];
+        mistakeIds: number[];
+        bookmarkNotes: Record<string, BookmarkNoteEntry>;
+      }
+    | undefined;
+  let recentRows: DashboardAttemptRow[];
+
+  if (preloadedUser) {
+    u = preloadedUser;
+    recentRows = await db
       .select()
       .from(testAttempts)
       .where(eq(testAttempts.userId, userId))
       .orderBy(desc(testAttempts.completedAt))
-      .limit(20),
-  ]);
+      .limit(20);
+  } else {
+    const [userRows, attemptRows] = await db.batch([
+      db
+        .select({
+          stats: users.stats,
+          bookmarkIds: users.bookmarkIds,
+          mistakeIds: users.mistakeIds,
+          bookmarkNotes: users.bookmarkNotes,
+        })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1),
+      db
+        .select()
+        .from(testAttempts)
+        .where(eq(testAttempts.userId, userId))
+        .orderBy(desc(testAttempts.completedAt))
+        .limit(20),
+    ]);
+    u = userRows[0];
+    recentRows = attemptRows;
+  }
 
-  const u = userRows[0];
   const stats = normalizeUserStats(u?.stats);
   const bookmarkIds = Array.isArray(u?.bookmarkIds)
     ? u.bookmarkIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)
@@ -744,17 +768,24 @@ export async function resolveQuestionsByIntIds(
 
   const stillMissing = cleanInts.filter((n) => !resolved.has(n));
   if (stillMissing.length > 0) {
-    const legacyNullRows = await db
-      .select()
+    const legacyNullIds = await db
+      .select({ id: questions.id })
       .from(questions)
       .where(and(isNull(questions.numericId), eq(questions.deleted, false), eq(questions.active, true)))
-      .limit(400);
+      .limit(200);
     const missingSet = new Set(stillMissing);
-    for (const row of legacyNullRows) {
-      const qLike = rowToQuestionLike(row);
-      const hashed = questionIdToIntId(qLike.id, null);
-      if (missingSet.has(hashed) && !resolved.has(hashed)) {
-        resolved.set(hashed, qLike);
+    const matchedIds: string[] = [];
+    for (const row of legacyNullIds) {
+      const hashed = questionIdToIntId(row.id, null);
+      if (missingSet.has(hashed)) {
+        matchedIds.push(row.id);
+      }
+    }
+    if (matchedIds.length > 0) {
+      const fetched = await getDbQuestionOverridesByIds(matchedIds);
+      for (const qLike of fetched.values()) {
+        const hashed = questionIdToIntId(qLike.id, null);
+        if (!resolved.has(hashed)) resolved.set(hashed, qLike);
       }
     }
   }
@@ -937,4 +968,192 @@ export async function getQuestionBankStats(
     // Cache miss or table not created yet; rebuild once below
   }
   return rebuildQuestionBankStats(staticAllInput);
+}
+
+export type AdminQuestionSummaryRow = {
+  id: string;
+  numericId: number | null;
+  examId: string | null;
+  questionCode: string | null;
+  subjectId: string;
+  topicId: string | null;
+  subtopic: string | null;
+  text: string;
+  textHi: string | null;
+  image: string | null;
+  solutionImage: string | null;
+  hasImage: boolean;
+  hasTextHi: boolean;
+  isSummary: boolean;
+  type: string;
+  options: string[];
+  optionsHi: string[] | null;
+  correctAnswers: number[];
+  explanation: string;
+  explanationHi: string | null;
+  difficulty: string;
+  marks: number;
+  negativeMarks: number;
+  language: string;
+  source: string | null;
+  importSheet: string | null;
+  year: number | null;
+  tags: string[];
+  active: boolean;
+  deleted: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export function toQuestionSummaryDto(q: QuestionLike): AdminQuestionSummaryRow {
+  return {
+    id: q.id,
+    numericId: q.numericId ?? questionIdToIntId(q.id),
+    examId: q.examId ?? null,
+    questionCode: q.questionCode || `QB-${q.id.slice(0, 6).toUpperCase()}`,
+    subjectId: q.subjectId,
+    topicId: q.topicId ?? null,
+    subtopic: q.subtopic ?? null,
+    text: String(q.text ?? "").slice(0, 180),
+    textHi: null,
+    image: null,
+    solutionImage: null,
+    hasImage: Boolean(q.image),
+    hasTextHi: Boolean(q.textHi),
+    isSummary: true,
+    type: q.type || "single",
+    options: [],
+    optionsHi: null,
+    correctAnswers: [],
+    explanation: "",
+    explanationHi: null,
+    difficulty: q.difficulty || "Medium",
+    marks: q.marks ?? 1,
+    negativeMarks: q.negativeMarks ?? 0,
+    language: q.language || "English",
+    source: q.source ?? null,
+    importSheet: q.importSheet ?? null,
+    year: q.year ?? null,
+    tags: Array.isArray(q.tags) ? q.tags : [],
+    active: q.active !== false,
+    deleted: Boolean(q.deleted),
+    createdAt: q.createdAt ? new Date(q.createdAt).toISOString() : "2026-10-01T00:00:00.000Z",
+    updatedAt: q.updatedAt ? new Date(q.updatedAt).toISOString() : "2026-10-01T00:00:00.000Z",
+  };
+}
+
+/**
+ * Lightweight indexed query for admin Question Bank list/pagination.
+ * Never selects heavy base64 `image`, `solution_image`, `explanation`, or full `content` JSON blobs.
+ */
+export async function queryAdminDbQuestionSummaries(options: {
+  subjectId?: string;
+  topicId?: string;
+  difficulty?: string;
+  importSheet?: string;
+  source?: string;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{ rows: AdminQuestionSummaryRow[]; total: number }> {
+  const limit = Math.min(200, Math.max(1, options.limit ?? 50));
+  const offset = Math.max(0, options.offset ?? 0);
+  const conditions: SQL[] = [eq(questions.deleted, false)];
+
+  if (options.subjectId) conditions.push(eq(questions.subjectId, options.subjectId));
+  if (options.topicId) conditions.push(eq(questions.topicId, options.topicId));
+  if (options.difficulty) conditions.push(eq(questions.difficulty, options.difficulty));
+  if (options.importSheet) conditions.push(eq(questions.importSheet, options.importSheet));
+  if (options.source) conditions.push(eq(questions.source, options.source));
+  if (options.search) {
+    const clean = `%${options.search.trim().slice(0, 80)}%`;
+    const searchCond = or(
+      sql`${questions.questionCode} LIKE ${clean}`,
+      sql`${questions.subtopic} LIKE ${clean}`,
+      sql`${questions.source} LIKE ${clean}`,
+      sql`${questions.importSheet} LIKE ${clean}`,
+      sql`json_extract(${questions.content}, '$.en.text') LIKE ${clean}`
+    );
+    if (searchCond) conditions.push(searchCond);
+  }
+
+  const whereClause = and(...conditions);
+
+  const [countRows, summaryRows] = await db.batch([
+    db
+      .select({ count: sql<number>`COUNT(*)` })
+      .from(questions)
+      .where(whereClause),
+    db
+      .select({
+        id: questions.id,
+        numericId: questions.numericId,
+        examId: questions.examId,
+        questionCode: questions.questionCode,
+        subjectId: questions.subjectId,
+        topicId: questions.topicId,
+        subtopic: questions.subtopic,
+        type: questions.type,
+        difficulty: questions.difficulty,
+        marks: questions.marks,
+        negativeMarks: questions.negativeMarks,
+        language: questions.language,
+        source: questions.source,
+        importSheet: questions.importSheet,
+        year: questions.year,
+        tags: questions.tags,
+        active: questions.active,
+        deleted: questions.deleted,
+        createdAt: questions.createdAt,
+        updatedAt: questions.updatedAt,
+        previewText: sql<string>`substr(coalesce(json_extract(${questions.content}, '$.en.text'), ''), 1, 180)`,
+        hasHi: sql<number>`CASE WHEN json_extract(${questions.content}, '$.hi.text') IS NOT NULL AND json_extract(${questions.content}, '$.hi.text') != '' THEN 1 ELSE 0 END`,
+        hasImage: sql<number>`CASE WHEN ${questions.image} IS NOT NULL AND ${questions.image} != '' THEN 1 ELSE 0 END`,
+      })
+      .from(questions)
+      .where(whereClause)
+      .orderBy(desc(questions.updatedAt))
+      .limit(limit)
+      .offset(offset),
+  ]);
+
+  const rows: AdminQuestionSummaryRow[] = summaryRows.map((r) => ({
+    id: r.id,
+    numericId: r.numericId ?? questionIdToIntId(r.id),
+    examId: r.examId ?? null,
+    questionCode: r.questionCode || `QB-${r.id.slice(0, 6).toUpperCase()}`,
+    subjectId: r.subjectId,
+    topicId: r.topicId ?? null,
+    subtopic: r.subtopic ?? null,
+    text: String(r.previewText ?? ""),
+    textHi: null,
+    image: null,
+    solutionImage: null,
+    hasImage: Number(r.hasImage) > 0,
+    hasTextHi: Number(r.hasHi) > 0,
+    isSummary: true,
+    type: r.type || "single",
+    options: [],
+    optionsHi: null,
+    correctAnswers: [],
+    explanation: "",
+    explanationHi: null,
+    difficulty: r.difficulty || "Medium",
+    marks: r.marks ?? 1,
+    negativeMarks: r.negativeMarks ?? 0,
+    language: r.language || "English",
+    source: r.source ?? null,
+    importSheet: r.importSheet ?? null,
+    year: r.year ?? null,
+    tags: Array.isArray(r.tags) ? r.tags : [],
+    active: r.active !== false,
+    deleted: Boolean(r.deleted),
+    createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : "2026-10-01T00:00:00.000Z",
+    updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : "2026-10-01T00:00:00.000Z",
+  }));
+
+  return {
+    rows,
+    total: Number(countRows[0]?.count ?? rows.length),
+  };
 }

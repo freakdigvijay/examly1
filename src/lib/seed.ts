@@ -51,6 +51,8 @@ async function seed() {
         "created_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
     `);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "users_role_idx" ON "users" ("role")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "users_created_at_idx" ON "users" ("created_at" DESC)`);
     await db.run(sql`
       CREATE TABLE IF NOT EXISTS "sessions" (
         "id" TEXT PRIMARY KEY NOT NULL,
@@ -72,6 +74,7 @@ async function seed() {
         "created_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
     `);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "password_resets_user_idx" ON "password_resets" ("user_id")`);
 
     await db.run(sql`
       CREATE TABLE IF NOT EXISTS "questions" (
@@ -108,7 +111,14 @@ async function seed() {
     await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_subject_seq_idx" ON "questions" ("subject_id", "deleted", "active", "topic_seq")`);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_seq_idx" ON "questions" ("topic_seq")`);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_exam_idx" ON "questions" ("exam_id", "deleted", "active")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_subject_idx" ON "questions" ("subject_id")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_topic_idx" ON "questions" ("topic_id")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_active_deleted_idx" ON "questions" ("active", "deleted")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_active_deleted_seq_idx" ON "questions" ("deleted", "active", "topic_seq")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_updated_at_idx" ON "questions" ("updated_at" DESC)`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_deleted_active_updated_idx" ON "questions" ("deleted", "active", "updated_at" DESC)`);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_import_sheet_idx" ON "questions" ("import_sheet")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_source_idx" ON "questions" ("source")`);
 
     await db.run(sql`
       CREATE TABLE IF NOT EXISTS "exam_questions" (
@@ -123,6 +133,8 @@ async function seed() {
       )
     `);
     await db.run(sql`CREATE UNIQUE INDEX IF NOT EXISTS "exam_question_unique_idx" ON "exam_questions" ("exam_id", "question_id")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "exam_questions_question_idx" ON "exam_questions" ("question_id")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "exam_questions_exam_deleted_order_idx" ON "exam_questions" ("exam_id", "deleted", "question_order")`);
 
     await db.run(sql`
       CREATE TABLE IF NOT EXISTS "test_attempts" (
@@ -177,6 +189,7 @@ async function seed() {
     `);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "payment_orders_user_created_idx" ON "payment_orders" ("user_id", "created_at" DESC)`);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "payment_orders_utr_idx" ON "payment_orders" ("utr_number")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "payment_orders_status_created_idx" ON "payment_orders" ("status", "created_at" DESC)`);
 
     await db.run(sql`
       CREATE TABLE IF NOT EXISTS "payment_settings" (
@@ -218,6 +231,8 @@ async function seed() {
         "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
     `);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "mock_tests_active_created_idx" ON "mock_tests" ("active", "created_at" DESC)`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "mock_tests_created_at_idx" ON "mock_tests" ("created_at" DESC)`);
     await db.run(sql`
       CREATE TABLE IF NOT EXISTS "ai_usage_logs" (
         "id" TEXT PRIMARY KEY NOT NULL,
@@ -237,6 +252,8 @@ async function seed() {
         "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
     `);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "support_threads_status_updated_idx" ON "support_threads" ("status", "updated_at" DESC)`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "support_threads_updated_idx" ON "support_threads" ("updated_at" DESC)`);
     await db.run(sql`
       CREATE TABLE IF NOT EXISTS "support_messages" (
         "id" TEXT PRIMARY KEY NOT NULL,
@@ -251,6 +268,7 @@ async function seed() {
       )
     `);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "support_messages_user_created_idx" ON "support_messages" ("user_id", "created_at")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "support_messages_unread_admin_idx" ON "support_messages" ("sender_role", "read_by_admin", "created_at" DESC)`);
   }
 
   const existingUsers = await db.select({ id: users.id }).from(users).limit(1);

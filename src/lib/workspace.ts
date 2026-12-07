@@ -7,7 +7,7 @@ import {
   paymentOrders,
   mockTests,
 } from "@/db/schema";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, sql } from "drizzle-orm";
 import { ensureSeed } from "@/lib/seed";
 import { getUser } from "@/lib/auth";
 import { isGoogleConfigured, isGoogleConfiguredAsync } from "@/lib/google";
@@ -33,11 +33,13 @@ import {
   fetchUserDashboard,
   getQuestionBankStats,
   normalizeUserStats,
+  queryAdminDbQuestionSummaries,
   resolveQuestionsByIntIds,
-  rowToQuestionLike,
+  toQuestionSummaryDto,
+  type AdminQuestionSummaryRow,
   type QuestionLike,
 } from "@/lib/data-service";
-import { buildQuestionIntMaps, questionIdToIntId } from "@/lib/question-ids";
+import { questionIdToIntId } from "@/lib/question-ids";
 
 export { slugify };
 export type { QuestionLike };
@@ -185,17 +187,14 @@ export async function getGuestWorkspaceData() {
 }
 
 export async function getWorkspaceData() {
-  const [staticCategories, staticCatalog, staticAllQuestions, staticDailyCa, googleConfigured] = await Promise.all([
-    getStaticCategories(),
-    getStaticCatalog(),
+  // Check session first so anonymous guests never trigger D1 catalog_documents queries
+  const [actual, staticAllQuestions, staticDailyCa, googleConfigured] = await Promise.all([
+    getUser(),
     getStaticAllQuestions(),
     getStaticDailyCa(),
     isGoogleConfiguredAsync(),
   ]);
 
-  const actual = await getUser();
-
-  // Keep Neon asleep when anonymous users browse static categories, exams, subjects, topics, practice cards, or job updates
   if (!actual) {
     return buildGuestWorkspaceData(staticAllQuestions.length, staticDailyCa.length, googleConfigured);
   }
@@ -205,7 +204,11 @@ export async function getWorkspaceData() {
 
     const isAdmin = actual.role === "admin";
     const canSeeProLists = isUserAdFree(actual) || isAdmin;
+    const needsCatalogDoc = isAdmin || canSeeProLists;
+
     const [
+      staticCategories,
+      staticCatalog,
       dashboard,
       userOrders,
       upiSettings,
@@ -213,27 +216,52 @@ export async function getWorkspaceData() {
       aiQuota,
       userSub,
       dbMockTests,
-      allUsers,
-      dbCustomQuestionsRaw,
+      userCountRows,
+      dbSummaryResult,
+      dbDeletedStaticRows,
       dbExamQuestions,
       cachedStatsDoc,
+      adminPosts,
     ] = await Promise.all([
-      fetchUserDashboard(actual.id),
+      isAdmin ? getStaticCategories() : Promise.resolve([]),
+      needsCatalogDoc ? getStaticCatalog() : Promise.resolve({ exams: [], subjects: [], topics: [] }),
+      fetchUserDashboard(actual.id, actual),
       db.select().from(paymentOrders).where(eq(paymentOrders.userId, actual.id)).orderBy(desc(paymentOrders.createdAt)).limit(20),
-      getPaymentSettings(),
-      getSystemSettings(),
+      getPaymentSettings({ allowCache: true }),
+      getSystemSettings({ allowCache: true }),
       getAiQuotaStatus(actual.id),
       db.select({ id: newsletterSubscribers.id }).from(newsletterSubscribers).where(eq(newsletterSubscribers.email, actual.email)).limit(1),
-      db.select().from(mockTests).orderBy(desc(mockTests.createdAt)),
-      isAdmin ? db.select({ id: users.id }).from(users) : Promise.resolve([]),
-      isAdmin ? db.select().from(questions).orderBy(desc(questions.updatedAt)).limit(2000) : Promise.resolve([]),
-      isAdmin ? db.select().from(examQuestions).orderBy(examQuestions.questionOrder) : Promise.resolve([]),
-      isAdmin ? Promise.resolve(null) : getQuestionBankStats(staticAllQuestions),
+      isAdmin
+        ? db.select().from(mockTests).orderBy(desc(mockTests.createdAt)).limit(100)
+        : db.select().from(mockTests).where(eq(mockTests.active, true)).orderBy(desc(mockTests.createdAt)).limit(100),
+      isAdmin ? db.select({ count: sql<number>`COUNT(*)` }).from(users) : Promise.resolve([{ count: 0 }]),
+      isAdmin ? queryAdminDbQuestionSummaries({ limit: 100, offset: 0 }) : Promise.resolve({ rows: [], total: 0 }),
+      isAdmin
+        ? db.select({ id: questions.id }).from(questions).where(eq(questions.deleted, true)).limit(300)
+        : Promise.resolve([]),
+      isAdmin
+        ? db
+            .select({
+              id: examQuestions.id,
+              examId: examQuestions.examId,
+              questionId: examQuestions.questionId,
+              questionOrder: examQuestions.questionOrder,
+              marksOverride: examQuestions.marksOverride,
+              negativeMarksOverride: examQuestions.negativeMarksOverride,
+              deleted: examQuestions.deleted,
+            })
+            .from(examQuestions)
+            .orderBy(examQuestions.questionOrder)
+            .limit(500)
+        : Promise.resolve([]),
+      getQuestionBankStats(staticAllQuestions),
+      isAdmin ? getStaticUpdates() : Promise.resolve([]),
     ]);
 
     const recent = dashboard.recentAttempts;
     const completed = recent.filter((a) => a.status === "completed");
     const safeActual = safeUser({ ...actual, stats: dashboard.stats });
+    const allUsersCount = Number(userCountRows[0]?.count ?? 0);
 
     const staticExams = staticCatalog.exams.filter((e) => !e.deleted);
     const staticSubjects = staticCatalog.subjects.filter((s) => !s.deleted);
@@ -242,8 +270,12 @@ export async function getWorkspaceData() {
     const topicById = new Map(staticTopics.map((tp) => [tp.id, tp]));
     const examById = new Map(staticExams.map((ex) => [ex.id, ex]));
 
-    let mergedQuestions: QuestionLike[] = [];
-    let resolvedExamQuestions: Array<{
+    const examQuestionCounts: Record<string, number> = cachedStatsDoc?.examQuestionCounts ?? {};
+    const subjectQuestionCounts: Record<string, number> = cachedStatsDoc?.subjectQuestionCounts ?? {};
+    const totalActiveQuestionCount = cachedStatsDoc?.totalActive ?? staticAllQuestions.length;
+
+    let adminSummaryQuestions: AdminQuestionSummaryRow[] = [];
+    const resolvedExamQuestions: Array<{
       id: string;
       examId: string;
       questionId: string;
@@ -251,25 +283,24 @@ export async function getWorkspaceData() {
       marksOverride: number | null;
       negativeMarksOverride: number | null;
     }> = [];
-    let examQuestionCounts: Record<string, number> = {};
-    let subjectQuestionCounts: Record<string, number> = {};
-    let totalActiveQuestionCount = 0;
-
-    let qByIntId = new Map<number, QuestionLike>();
-    let qById = new Map<string, QuestionLike>();
 
     if (isAdmin) {
-      const questionOverlay = new Map<string, QuestionLike>();
+      const deletedIds = new Set(dbDeletedStaticRows.map((r) => r.id));
+      const summaryOverlay = new Map<string, AdminQuestionSummaryRow>();
       for (const q of staticAllQuestions) {
-        questionOverlay.set(q.id, { ...q, numericId: questionIdToIntId(q.id) });
+        if (!deletedIds.has(q.id)) {
+          summaryOverlay.set(q.id, toQuestionSummaryDto({ ...q, numericId: questionIdToIntId(q.id) }));
+        }
       }
-      for (const row of dbCustomQuestionsRaw) {
-        const qLike = rowToQuestionLike(row);
-        questionOverlay.set(qLike.id, qLike);
+      for (const row of dbSummaryResult.rows) {
+        summaryOverlay.set(row.id, row);
       }
-      mergedQuestions = Array.from(questionOverlay.values()).filter((q) => !q.deleted);
-      qById = new Map(mergedQuestions.map((q) => [q.id, q]));
 
+      adminSummaryQuestions = Array.from(summaryOverlay.values())
+        .filter((q) => !q.deleted)
+        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+
+      const knownSummaryIds = new Set(adminSummaryQuestions.map((q) => q.id));
       const seenExamQuestionKeys = new Set<string>();
       const maxOrderByExam = new Map<string, number>();
 
@@ -277,7 +308,7 @@ export async function getWorkspaceData() {
         const key = `${eqRow.examId}:${eqRow.questionId}`;
         seenExamQuestionKeys.add(key);
         if (eqRow.deleted) continue;
-        if (!examById.has(eqRow.examId) || !qById.has(eqRow.questionId)) continue;
+        if (!examById.has(eqRow.examId) || deletedIds.has(eqRow.questionId)) continue;
         resolvedExamQuestions.push({
           id: eqRow.id,
           examId: eqRow.examId,
@@ -289,8 +320,8 @@ export async function getWorkspaceData() {
         maxOrderByExam.set(eqRow.examId, Math.max(maxOrderByExam.get(eqRow.examId) ?? 0, eqRow.questionOrder));
       }
 
-      for (const q of mergedQuestions) {
-        if (!q.examId || !examById.has(q.examId)) continue;
+      for (const q of adminSummaryQuestions) {
+        if (!q.examId || !examById.has(q.examId) || !knownSummaryIds.has(q.id)) continue;
         const key = `${q.examId}:${q.id}`;
         if (seenExamQuestionKeys.has(key)) continue;
         seenExamQuestionKeys.add(key);
@@ -305,39 +336,21 @@ export async function getWorkspaceData() {
           negativeMarksOverride: null,
         });
       }
+    }
 
-      for (const mapping of resolvedExamQuestions) {
-        examQuestionCounts[mapping.examId] = (examQuestionCounts[mapping.examId] ?? 0) + 1;
-      }
-      for (const q of mergedQuestions) {
-        if (q.subjectId) {
-          subjectQuestionCounts[q.subjectId] = (subjectQuestionCounts[q.subjectId] ?? 0) + 1;
-        }
-      }
-      totalActiveQuestionCount = mergedQuestions.filter((q) => q.active !== false).length;
-
-      const { intToId } = buildQuestionIntMaps(mergedQuestions);
-      for (const [intId, qId] of intToId.entries()) {
-        const found = qById.get(qId);
-        if (found) qByIntId.set(intId, found);
-      }
-    } else {
-      examQuestionCounts = cachedStatsDoc?.examQuestionCounts ?? {};
-      subjectQuestionCounts = cachedStatsDoc?.subjectQuestionCounts ?? {};
-      totalActiveQuestionCount = cachedStatsDoc?.totalActive ?? staticAllQuestions.length;
-
-      if (canSeeProLists && (dashboard.bookmarkIds.length > 0 || dashboard.mistakeIds.length > 0)) {
-        qByIntId = await resolveQuestionsByIntIds(
-          [...dashboard.bookmarkIds, ...dashboard.mistakeIds],
-          staticAllQuestions
-        );
-        for (const q of qByIntId.values()) {
-          qById.set(q.id, q);
-        }
+    let qByIntId = new Map<number, QuestionLike>();
+    const qById = new Map<string, QuestionLike>();
+    if (canSeeProLists && (dashboard.bookmarkIds.length > 0 || dashboard.mistakeIds.length > 0)) {
+      qByIntId = await resolveQuestionsByIntIds(
+        [...dashboard.bookmarkIds, ...dashboard.mistakeIds],
+        staticAllQuestions
+      );
+      for (const q of qByIntId.values()) {
+        qById.set(q.id, q);
       }
     }
 
-    // Resolve saved bookmarks directly from users.bookmark_ids INT[] + users.bookmark_notes JSONB
+    // Resolve saved bookmarks directly from users.bookmark_ids + users.bookmark_notes
     const resolvedBookmarkQuestions: QuestionLike[] = [];
     const bookmarkItems: Array<{ id: string; questionId: string; note: string | null; collection: string }> = [];
     if (canSeeProLists) {
@@ -455,8 +468,6 @@ export async function getWorkspaceData() {
       user: safeActual,
       previewUser: null,
       catalogAuthoritative: isAdmin,
-      // Categories, exams, subjects, topics, and job updates are served via edge-cached /api/catalog/*.json for visitors;
-      // admin sessions receive authoritative D1 data directly so edits/deletions reflect immediately on reload.
       categories: staticCategories,
       exams: isAdmin ? staticExams : ([] as typeof staticExams),
       subjects: isAdmin ? staticSubjects : ([] as typeof staticSubjects),
@@ -464,7 +475,7 @@ export async function getWorkspaceData() {
       examQuestions: resolvedExamQuestions,
       examQuestionCounts,
       subjectQuestionCounts,
-      posts: isAdmin ? await getStaticUpdates() : ([] as Awaited<ReturnType<typeof getStaticUpdates>>),
+      posts: isAdmin ? adminPosts : ([] as typeof adminPosts),
       newsletter: { subscribers: 0, subscribed: userSub.length > 0 },
       paymentOrders: userOrders.map((o) => ({
         ...o,
@@ -476,40 +487,31 @@ export async function getWorkspaceData() {
         startedAt: new Date(a.startedAt).toISOString(),
         completedAt: a.completedAt ? new Date(a.completedAt).toISOString() : null,
       })),
-      bookmarks: isUserAdFree(actual) || isAdmin ? bookmarkItems : [],
-      bookmarkQuestions:
-        isUserAdFree(actual) || isAdmin
-          ? resolvedBookmarkQuestions.map((q) => ({
-              ...safeQuestion(q),
-              correctAnswers: q.correctAnswers,
-              explanation: q.explanation,
-              explanationHi: q.explanationHi,
-            }))
-          : [],
-      mistakeQuestions: isUserAdFree(actual) || isAdmin ? mistakeList : [],
+      bookmarks: canSeeProLists ? bookmarkItems : [],
+      bookmarkQuestions: canSeeProLists
+        ? resolvedBookmarkQuestions.map((q) => ({
+            ...safeQuestion(q),
+            correctAnswers: q.correctAnswers,
+            explanation: q.explanation,
+            explanationHi: q.explanationHi,
+          }))
+        : [],
+      mistakeQuestions: canSeeProLists ? mistakeList : [],
       summary: dashboard.summary,
       admin: isAdmin
         ? {
-            users: allUsers.length,
-            questions: mergedQuestions.map((q) => ({
-              ...q,
-              questionCode: q.questionCode || `QB-${q.id.slice(0, 6).toUpperCase()}`,
-              subtopic: q.subtopic ?? null,
-              solutionImage: q.solutionImage ?? null,
-              tags: q.tags ?? [],
-              source: q.source ?? null,
-              importSheet: q.importSheet ?? null,
-              createdAt: q.createdAt ? new Date(q.createdAt).toISOString() : "2026-10-01T00:00:00.000Z",
-              updatedAt: q.updatedAt ? new Date(q.updatedAt).toISOString() : "2026-10-01T00:00:00.000Z",
-            })),
+            users: allUsersCount,
+            questions: adminSummaryQuestions,
+            totalQuestions: totalActiveQuestionCount,
+            hasMore: dbSummaryResult.total > dbSummaryResult.rows.length,
             activeUsers: new Set(recent.map((a) => a.userId)).size,
           }
         : null,
-      counts: { questions: totalActiveQuestionCount, users: allUsers.length },
+      counts: { questions: totalActiveQuestionCount, users: allUsersCount },
     };
   } catch (err) {
     console.warn("[workspace] Database unreachable or uninitialized; falling back to static JSON data:", err instanceof Error ? err.message : err);
-    return buildGuestWorkspaceData(staticAllQuestions.length, staticDailyCa.length);
+    return buildGuestWorkspaceData(staticAllQuestions.length, staticDailyCa.length, googleConfigured);
   }
 }
 

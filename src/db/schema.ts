@@ -60,24 +60,31 @@ export type SyllabusSection = {
   subjects: Array<{ nameEn: string; nameHi: string; marks: string; topicsEn: string[]; topicsHi: string[] }>;
 };
 
-export const users = sqliteTable("users", {
-  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
-  name: text("name").notNull(),
-  email: text("email").notNull().unique(),
-  mobile: text("mobile").unique(),
-  passwordHash: text("password_hash").notNull(),
-  role: text("role").notNull().default("student"),
-  theme: text("theme").notNull().default("light"),
-  membershipTier: text("membership_tier").notNull().default("free"),
-  membershipExpiresAt: integer("membership_expires_at", { mode: "timestamp_ms" }),
-  googleId: text("google_id").unique(),
-  avatar: text("avatar"),
-  stats: text("stats", { mode: "json" }).$type<UserStats>().notNull().$defaultFn(() => ({ ...DEFAULT_USER_STATS })),
-  bookmarkIds: text("bookmark_ids", { mode: "json" }).$type<number[]>().notNull().$defaultFn(() => []),
-  mistakeIds: text("mistake_ids", { mode: "json" }).$type<number[]>().notNull().$defaultFn(() => []),
-  bookmarkNotes: text("bookmark_notes", { mode: "json" }).$type<Record<string, BookmarkNoteEntry>>().notNull().$defaultFn(() => ({})),
-  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
-});
+export const users = sqliteTable(
+  "users",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    name: text("name").notNull(),
+    email: text("email").notNull().unique(),
+    mobile: text("mobile").unique(),
+    passwordHash: text("password_hash").notNull(),
+    role: text("role").notNull().default("student"),
+    theme: text("theme").notNull().default("light"),
+    membershipTier: text("membership_tier").notNull().default("free"),
+    membershipExpiresAt: integer("membership_expires_at", { mode: "timestamp_ms" }),
+    googleId: text("google_id").unique(),
+    avatar: text("avatar"),
+    stats: text("stats", { mode: "json" }).$type<UserStats>().notNull().$defaultFn(() => ({ ...DEFAULT_USER_STATS })),
+    bookmarkIds: text("bookmark_ids", { mode: "json" }).$type<number[]>().notNull().$defaultFn(() => []),
+    mistakeIds: text("mistake_ids", { mode: "json" }).$type<number[]>().notNull().$defaultFn(() => []),
+    bookmarkNotes: text("bookmark_notes", { mode: "json" }).$type<Record<string, BookmarkNoteEntry>>().notNull().$defaultFn(() => ({})),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  },
+  (table) => [
+    index("users_role_idx").on(table.role),
+    index("users_created_at_idx").on(table.createdAt),
+  ]
+);
 
 export const sessions = sqliteTable(
   "sessions",
@@ -93,14 +100,18 @@ export const sessions = sqliteTable(
   ]
 );
 
-export const passwordResets = sqliteTable("password_resets", {
-  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
-  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  tokenHash: text("token_hash").notNull().unique(),
-  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
-  usedAt: integer("used_at", { mode: "timestamp_ms" }),
-  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
-});
+export const passwordResets = sqliteTable(
+  "password_resets",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    usedAt: integer("used_at", { mode: "timestamp_ms" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  },
+  (table) => [index("password_resets_user_idx").on(table.userId)]
+);
 
 export const questions = sqliteTable(
   "questions",
@@ -138,7 +149,14 @@ export const questions = sqliteTable(
     index("questions_subject_seq_idx").on(table.subjectId, table.deleted, table.active, table.topicSeq),
     index("questions_seq_idx").on(table.topicSeq),
     index("questions_exam_idx").on(table.examId, table.deleted, table.active),
+    index("questions_subject_idx").on(table.subjectId),
+    index("questions_topic_idx").on(table.topicId),
+    index("questions_active_deleted_idx").on(table.active, table.deleted),
+    index("questions_active_deleted_seq_idx").on(table.deleted, table.active, table.topicSeq),
+    index("questions_updated_at_idx").on(table.updatedAt),
+    index("questions_deleted_active_updated_idx").on(table.deleted, table.active, table.updatedAt),
     index("questions_import_sheet_idx").on(table.importSheet),
+    index("questions_source_idx").on(table.source),
   ]
 );
 
@@ -154,7 +172,11 @@ export const examQuestions = sqliteTable(
     deleted: integer("deleted", { mode: "boolean" }).notNull().default(false),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   },
-  (table) => [uniqueIndex("exam_question_unique_idx").on(table.examId, table.questionId)]
+  (table) => [
+    uniqueIndex("exam_question_unique_idx").on(table.examId, table.questionId),
+    index("exam_questions_question_idx").on(table.questionId),
+    index("exam_questions_exam_deleted_order_idx").on(table.examId, table.deleted, table.questionOrder),
+  ]
 );
 
 export const testAttempts = sqliteTable(
@@ -211,6 +233,7 @@ export const paymentOrders = sqliteTable(
   (table) => [
     index("payment_orders_user_created_idx").on(table.userId, table.createdAt),
     index("payment_orders_utr_idx").on(table.utrNumber),
+    index("payment_orders_status_created_idx").on(table.status, table.createdAt),
   ]
 );
 
@@ -233,23 +256,30 @@ export const systemSettings = sqliteTable("system_settings", {
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
-export const mockTests = sqliteTable("mock_tests", {
-  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
-  title: text("title").notNull(),
-  description: text("description"),
-  examId: text("exam_id"),
-  subjectIds: text("subject_ids", { mode: "json" }).$type<string[]>().notNull().$defaultFn(() => []),
-  topicIds: text("topic_ids", { mode: "json" }).$type<string[]>().notNull().$defaultFn(() => []),
-  defaultDuration: integer("default_duration").notNull().default(30),
-  questionCount: integer("question_count").notNull().default(25),
-  easyCount: integer("easy_count").notNull().default(8),
-  mediumCount: integer("medium_count").notNull().default(12),
-  hardCount: integer("hard_count").notNull().default(5),
-  negativeMarking: integer("negative_marking", { mode: "boolean" }).notNull().default(true),
-  active: integer("active", { mode: "boolean" }).notNull().default(true),
-  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
-});
+export const mockTests = sqliteTable(
+  "mock_tests",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    title: text("title").notNull(),
+    description: text("description"),
+    examId: text("exam_id"),
+    subjectIds: text("subject_ids", { mode: "json" }).$type<string[]>().notNull().$defaultFn(() => []),
+    topicIds: text("topic_ids", { mode: "json" }).$type<string[]>().notNull().$defaultFn(() => []),
+    defaultDuration: integer("default_duration").notNull().default(30),
+    questionCount: integer("question_count").notNull().default(25),
+    easyCount: integer("easy_count").notNull().default(8),
+    mediumCount: integer("medium_count").notNull().default(12),
+    hardCount: integer("hard_count").notNull().default(5),
+    negativeMarking: integer("negative_marking", { mode: "boolean" }).notNull().default(true),
+    active: integer("active", { mode: "boolean" }).notNull().default(true),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  },
+  (table) => [
+    index("mock_tests_active_created_idx").on(table.active, table.createdAt),
+    index("mock_tests_created_at_idx").on(table.createdAt),
+  ]
+);
 
 export const aiUsageLogs = sqliteTable(
   "ai_usage_logs",
@@ -263,12 +293,19 @@ export const aiUsageLogs = sqliteTable(
   (table) => [uniqueIndex("ai_usage_user_date_idx").on(table.userId, table.usageDate)]
 );
 
-export const supportThreads = sqliteTable("support_threads", {
-  id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
-  userId: text("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
-  status: text("status").notNull().default("open"),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
-});
+export const supportThreads = sqliteTable(
+  "support_threads",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    userId: text("user_id").notNull().unique().references(() => users.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("open"),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  },
+  (table) => [
+    index("support_threads_status_updated_idx").on(table.status, table.updatedAt),
+    index("support_threads_updated_idx").on(table.updatedAt),
+  ]
+);
 
 export const supportMessages = sqliteTable(
   "support_messages",
@@ -283,12 +320,19 @@ export const supportMessages = sqliteTable(
     readByStudent: integer("read_by_student", { mode: "boolean" }).notNull().default(false),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   },
-  (table) => [index("support_messages_user_created_idx").on(table.userId, table.createdAt)]
+  (table) => [
+    index("support_messages_user_created_idx").on(table.userId, table.createdAt),
+    index("support_messages_unread_admin_idx").on(table.senderRole, table.readByAdmin, table.createdAt),
+  ]
 );
 
-export const catalogDocuments = sqliteTable("catalog_documents", {
-  key: text("key").primaryKey(),
-  data: text("data", { mode: "json" }).$type<unknown>().notNull(),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
-});
+export const catalogDocuments = sqliteTable(
+  "catalog_documents",
+  {
+    key: text("key").primaryKey(),
+    data: text("data", { mode: "json" }).$type<unknown>().notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  },
+  (table) => [index("catalog_documents_updated_idx").on(table.updatedAt)]
+);
 

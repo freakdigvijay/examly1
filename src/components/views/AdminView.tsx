@@ -713,6 +713,9 @@ export default function AdminView({
   const [qbSelectedIds, setQbSelectedIds] = useState<string[]>([]);
   const [qbTargetExamId, setQbTargetExamId] = useState("");
   const [viewingQuestion, setViewingQuestion] = useState<Question | null>(null);
+  const [serverPagedQuestions, setServerPagedQuestions] = useState<Question[] | null>(null);
+  const [serverPagedTotal, setServerPagedTotal] = useState<number | null>(null);
+  const [qbLoadingPage, setQbLoadingPage] = useState(false);
   const [forceDeletePrompt, setForceDeletePrompt] = useState<{
     mode: "single" | "bulk";
     ids: string[];
@@ -755,7 +758,7 @@ export default function AdminView({
 
   useEffect(() => {
     let cancelled = false;
-    void fetch("/api/support?scope=admin", { cache: "no-store" })
+    void fetch("/api/support?scope=admin&unreadOnly=1", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((json: { totalUnread?: number } | null) => {
         if (!cancelled && json && typeof json.totalUnread === "number") {
@@ -789,6 +792,8 @@ export default function AdminView({
     s.examId ? `${s.name} (${examNameMap.get(s.examId) || "Exam"})` : `${s.name} (Reusable)`;
 
   const allQuestions = useMemo(() => data.admin?.questions ?? [], [data.admin?.questions]);
+  const hasMoreQuestions = Boolean(data.admin?.hasMore);
+  const totalBankQuestions = data.admin?.totalQuestions ?? allQuestions.length;
   const questionById = useMemo(() => new Map(allQuestions.map((q) => [q.id, q])), [allQuestions]);
 
   const { importSheetGroups, sourceGroups, sheetFilterOptions } = useMemo(() => {
@@ -875,11 +880,70 @@ export default function AdminView({
   }, [allQuestions, qbSubjectFilter, qbTopicFilter, qbDiffFilter, qbImportSheetFilter, qbSearch, subjectMap, topicMap]);
 
   const QB_PAGE_SIZE = 15;
-  const qbTotalPages = Math.max(1, Math.ceil(filteredQuestions.length / QB_PAGE_SIZE));
+
+  useEffect(() => {
+    if (!hasMoreQuestions || adminTab !== "Question Bank" || qbSubView !== "table") {
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      setQbLoadingPage(true);
+      void fetch("/api/app", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "adminListQuestions",
+          page: qbPage,
+          pageSize: QB_PAGE_SIZE,
+          subjectId: qbSubjectFilter || undefined,
+          topicId: qbTopicFilter || undefined,
+          difficulty: qbDiffFilter || undefined,
+          importSheet: qbImportSheetFilter.startsWith("sheet:") ? qbImportSheetFilter.slice(6) : undefined,
+          source: qbImportSheetFilter.startsWith("source:") ? qbImportSheetFilter.slice(7) : undefined,
+          search: qbSearch.trim() || undefined,
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((res: { questions?: Question[]; total?: number } | null) => {
+          if (cancelled || !res) return;
+          if (Array.isArray(res.questions)) {
+            setServerPagedQuestions(res.questions);
+            setServerPagedTotal(typeof res.total === "number" ? res.total : res.questions.length);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) setQbLoadingPage(false);
+        });
+    }, qbSearch.trim() ? 220 : 0);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    hasMoreQuestions,
+    adminTab,
+    qbSubView,
+    qbPage,
+    qbSubjectFilter,
+    qbTopicFilter,
+    qbDiffFilter,
+    qbImportSheetFilter,
+    qbSearch,
+    allQuestions,
+  ]);
+
+  const effectiveTotalCount =
+    hasMoreQuestions && serverPagedTotal !== null ? serverPagedTotal : filteredQuestions.length;
+  const qbTotalPages = Math.max(1, Math.ceil(effectiveTotalCount / QB_PAGE_SIZE));
   const safeQbPage = Math.min(qbPage, qbTotalPages);
   const pagedQuestions = useMemo(
-    () => filteredQuestions.slice((safeQbPage - 1) * QB_PAGE_SIZE, safeQbPage * QB_PAGE_SIZE),
-    [filteredQuestions, safeQbPage]
+    () =>
+      hasMoreQuestions && serverPagedQuestions
+        ? serverPagedQuestions
+        : filteredQuestions.slice((safeQbPage - 1) * QB_PAGE_SIZE, safeQbPage * QB_PAGE_SIZE),
+    [hasMoreQuestions, serverPagedQuestions, filteredQuestions, safeQbPage]
   );
 
   // Form cascading topic & subtopics
@@ -1030,7 +1094,20 @@ export default function AdminView({
     }
   };
 
+  const hydrateQuestion = async (q: Question): Promise<Question> => {
+    if (!q.isSummary) return q;
+    const res = (await post({ action: "adminGetQuestion", id: q.id })) as { question?: Question };
+    return res.question ?? q;
+  };
+
   const openEditQuestion = (q: Question) => {
+    if (q.isSummary) {
+      void run(async () => {
+        const full = await hydrateQuestion(q);
+        openEditQuestion({ ...full, isSummary: false });
+      });
+      return;
+    }
     const opts = q.options.length >= 2 ? [...q.options] : ["", "", "", ""];
     const optsHi = Array.from({ length: opts.length }, (_, idx) => q.optionsHi?.[idx] || "");
     setQbForm({
@@ -1164,7 +1241,7 @@ export default function AdminView({
         <>
           <div className="stat-grid">
             <StatCard icon={Users} label="Registered users" value={data.admin?.users ?? 0} note="On the platform" color="blue" />
-            <StatCard icon={Database} label="Central Question Bank" value={allQuestions.length} note={`${data.subjects.length} subjects · ${data.topics.length} topics`} color="purple" />
+            <StatCard icon={Database} label="Central Question Bank" value={totalBankQuestions} note={`${data.subjects.length} subjects · ${data.topics.length} topics`} color="purple" />
             <StatCard icon={FolderTree} label="Categories & Exams" value={data.exams.length} note={`${categories.length} categories`} color="green" />
             <StatCard icon={ClipboardList} label="Curated Mock Tests" value={(data.mockTests ?? []).length} note={`${(data.mockTests ?? []).filter((m) => m.active).length} active presets`} color="orange" />
           </div>
@@ -1902,7 +1979,7 @@ export default function AdminView({
         <div className="qb-workspace">
           <div className="card qb-top-bar">
             <div>
-              <h2>Centralized Question Bank <span>({allQuestions.length} Questions)</span></h2>
+              <h2>Centralized Question Bank <span>({totalBankQuestions} Questions)</span></h2>
               <p>Questions live independently here and can be reused across any number of exams.</p>
             </div>
             <div className="qb-subview-tabs">
@@ -1911,7 +1988,7 @@ export default function AdminView({
                 className={qbSubView === "table" ? "active" : ""}
                 onClick={() => setQbSubView("table")}
               >
-                <Database size={14} /> Question Bank ({allQuestions.length})
+                <Database size={14} /> Question Bank ({totalBankQuestions})
               </button>
               <button
                 type="button"
@@ -2035,13 +2112,35 @@ export default function AdminView({
                 <button
                   type="button"
                   className="btn btn-outline btn-sm"
+                  disabled={busy}
                   onClick={() => {
-                    downloadTextFile(
-                      "question-bank-export.json",
-                      JSON.stringify(filteredQuestions, null, 2),
-                      "application/json;charset=utf-8;"
-                    );
-                    setNotice(`Exported ${filteredQuestions.length} filtered question(s) as JSON`);
+                    const exportSource = hasMoreQuestions && serverPagedQuestions ? serverPagedQuestions : filteredQuestions;
+                    if (!exportSource.length) {
+                      setError("No questions available to export.");
+                      return;
+                    }
+                    if (exportSource.some((q) => q.isSummary)) {
+                      void run(async () => {
+                        const res = (await post({
+                          action: "adminExportQuestions",
+                          ids: exportSource.slice(0, 200).map((q) => q.id),
+                        })) as { questions?: Question[] };
+                        const items = res.questions ?? exportSource;
+                        downloadTextFile(
+                          "question-bank-export.json",
+                          JSON.stringify(items, null, 2),
+                          "application/json;charset=utf-8;"
+                        );
+                        setNotice(`Exported ${items.length} question(s) as JSON`);
+                      });
+                    } else {
+                      downloadTextFile(
+                        "question-bank-export.json",
+                        JSON.stringify(exportSource, null, 2),
+                        "application/json;charset=utf-8;"
+                      );
+                      setNotice(`Exported ${exportSource.length} filtered question(s) as JSON`);
+                    }
                   }}
                 >
                   <Download size={13} /> Export JSON
@@ -2174,11 +2273,33 @@ export default function AdminView({
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
+                    disabled={busy}
                     onClick={() => {
                       const selectedSet = new Set(qbSelectedIds);
-                      const items = allQuestions.filter((q) => selectedSet.has(q.id));
-                      downloadTextFile("selected-questions.json", JSON.stringify(items, null, 2), "application/json;charset=utf-8;");
-                      setNotice(`Exported ${items.length} selected question(s)`);
+                      const visiblePool =
+                        hasMoreQuestions && serverPagedQuestions
+                          ? [...serverPagedQuestions, ...allQuestions]
+                          : allQuestions;
+                      const seen = new Set<string>();
+                      const items = visiblePool.filter((q) => {
+                        if (!selectedSet.has(q.id) || seen.has(q.id)) return false;
+                        seen.add(q.id);
+                        return true;
+                      });
+                      if (items.some((q) => q.isSummary) || items.length < qbSelectedIds.length) {
+                        void run(async () => {
+                          const res = (await post({
+                            action: "adminExportQuestions",
+                            ids: qbSelectedIds.slice(0, 200),
+                          })) as { questions?: Question[] };
+                          const fullItems = res.questions ?? items;
+                          downloadTextFile("selected-questions.json", JSON.stringify(fullItems, null, 2), "application/json;charset=utf-8;");
+                          setNotice(`Exported ${fullItems.length} selected question(s)`);
+                        });
+                      } else {
+                        downloadTextFile("selected-questions.json", JSON.stringify(items, null, 2), "application/json;charset=utf-8;");
+                        setNotice(`Exported ${items.length} selected question(s)`);
+                      }
                     }}
                   >
                     <FileJson size={13} /> Export Selected
@@ -2320,8 +2441,8 @@ export default function AdminView({
                               <div className="qb-meta-badges">
                                 {q.importSheet && <span className="tag info"><FileSpreadsheet size={10} /> {q.importSheet}</span>}
                                 {q.subtopic && <span className="tag neutral">{q.subtopic}</span>}
-                                {q.image && <span className="tag info"><ImageIcon size={10} /> Image</span>}
-                                {q.textHi && <span className="tag neutral">हिंदी</span>}
+                                {(q.image || q.hasImage) && <span className="tag info"><ImageIcon size={10} /> Image</span>}
+                                {(q.textHi || q.hasTextHi) && <span className="tag neutral">हिंदी</span>}
                                 {(q.tags ?? []).slice(0, 2).map((tg) => (
                                   <span key={tg} className="tag neutral"><Tag size={10} /> {tg}</span>
                                 ))}
@@ -2339,10 +2460,25 @@ export default function AdminView({
                           <td className="tabular-nums">{formatShortDate(q.createdAt)}</td>
                           <td>
                             <div className="qb-row-actions">
-                              <button type="button" className="icon-button" title="View" onClick={() => setViewingQuestion(q)}>
+                              <button
+                                type="button"
+                                className="icon-button"
+                                title="View"
+                                disabled={busy}
+                                onClick={() => {
+                                  if (q.isSummary) {
+                                    void run(async () => {
+                                      const full = await hydrateQuestion(q);
+                                      setViewingQuestion(full);
+                                    });
+                                  } else {
+                                    setViewingQuestion(q);
+                                  }
+                                }}
+                              >
                                 <Eye size={14} />
                               </button>
-                              <button type="button" className="icon-button" title="Edit" onClick={() => openEditQuestion(q)}>
+                              <button type="button" className="icon-button" title="Edit" disabled={busy} onClick={() => openEditQuestion(q)}>
                                 <Pencil size={14} />
                               </button>
                               <button
@@ -2412,14 +2548,15 @@ export default function AdminView({
 
               <div className="qb-pagination">
                 <span>
-                  Showing {filteredQuestions.length ? (safeQbPage - 1) * QB_PAGE_SIZE + 1 : 0}–
-                  {Math.min(safeQbPage * QB_PAGE_SIZE, filteredQuestions.length)} of {filteredQuestions.length} question(s)
+                  {qbLoadingPage
+                    ? "Loading page..."
+                    : `Showing ${effectiveTotalCount ? (safeQbPage - 1) * QB_PAGE_SIZE + 1 : 0}–${Math.min(safeQbPage * QB_PAGE_SIZE, effectiveTotalCount)} of ${effectiveTotalCount} question(s)`}
                 </span>
                 <div className="qb-page-btns">
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
-                    disabled={safeQbPage <= 1}
+                    disabled={safeQbPage <= 1 || qbLoadingPage}
                     onClick={() => setQbPage((p) => Math.max(1, p - 1))}
                   >
                     Previous
@@ -2428,7 +2565,7 @@ export default function AdminView({
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
-                    disabled={safeQbPage >= qbTotalPages}
+                    disabled={safeQbPage >= qbTotalPages || qbLoadingPage}
                     onClick={() => setQbPage((p) => Math.min(qbTotalPages, p + 1))}
                   >
                     Next

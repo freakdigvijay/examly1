@@ -107,6 +107,9 @@ export type Question = {
   source?: string | null;
   importSheet?: string | null;
   tags?: string[];
+  hasImage?: boolean;
+  hasTextHi?: boolean;
+  isSummary?: boolean;
   createdAt?: string;
   updatedAt?: string;
   active?: boolean;
@@ -281,7 +284,7 @@ export type WorkspaceData = {
   bookmarkQuestions: Question[];
   mistakeQuestions?: MistakeQuestion[];
   summary: { totalTests: number; totalQuestions: number; accuracy: number; averageScore: number; studyMinutes: number; streak: number };
-  admin: { users: number; questions: Question[]; activeUsers: number } | null;
+  admin: { users: number; questions: Question[]; totalQuestions?: number; hasMore?: boolean; activeUsers: number } | null;
   counts: { questions: number; users: number };
 };
 

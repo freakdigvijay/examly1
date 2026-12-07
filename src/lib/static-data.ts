@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { cache as reactCache } from "react";
 import { eq } from "drizzle-orm";
 import { db, getD1Binding } from "@/db";
 import { catalogDocuments, type ExamDateItem, type VacancyRow, type SyllabusSection } from "@/db/schema";
@@ -323,27 +324,27 @@ export function slugify(value: string): string {
   );
 }
 
-export async function getStaticCategories(): Promise<StaticCategory[]> {
+export const getStaticCategories = reactCache(async (): Promise<StaticCategory[]> => {
   const list = await readCatalogDoc<StaticCategory[]>("categories.json", []);
   return Array.isArray(list) ? list.filter((c) => !c.deleted) : [];
-}
+});
 
 export async function saveStaticCategories(categories: StaticCategory[]): Promise<void> {
   await writeCatalogDoc("categories.json", categories.filter((c) => !c.deleted));
 }
 
-export async function getStaticCatalog(): Promise<RawExamsEn> {
+export const getStaticCatalog = reactCache(async (): Promise<RawExamsEn> => {
   const raw = await readCatalogDoc<RawExamsEn>("exams-en.json", { exams: [], subjects: [], topics: [] });
   return {
     exams: (raw.exams ?? []).filter((e) => !e.deleted),
     subjects: (raw.subjects ?? []).filter((s) => !s.deleted),
     topics: (raw.topics ?? []).filter((tp) => !tp.deleted),
   };
-}
+});
 
-export async function getStaticCatalogHi(): Promise<RawExamsHi> {
+export const getStaticCatalogHi = reactCache(async (): Promise<RawExamsHi> => {
   return readCatalogDoc<RawExamsHi>("exams-hi.json", { exams: {}, subjects: {}, topics: {} });
-}
+});
 
 export async function saveStaticCatalog(catalog: RawExamsEn, hiCatalog?: RawExamsHi): Promise<void> {
   await writeCatalogDoc("exams-en.json", catalog);
@@ -386,7 +387,7 @@ export async function getStaticAllQuestions(): Promise<StaticQuestion[]> {
   return [...practice, ...dailyCa];
 }
 
-export async function getStaticUpdatesRaw(): Promise<{ en: RawPostEn[]; hi: RawPostHiMap }> {
+export const getStaticUpdatesRaw = reactCache(async (): Promise<{ en: RawPostEn[]; hi: RawPostHiMap }> => {
   const [en, hi] = await Promise.all([
     readCatalogDoc<RawPostEn[]>("updates-en.json", []),
     readCatalogDoc<RawPostHiMap>("updates-hi.json", {}),
@@ -395,7 +396,7 @@ export async function getStaticUpdatesRaw(): Promise<{ en: RawPostEn[]; hi: RawP
     en: Array.isArray(en) ? en : [],
     hi: hi && typeof hi === "object" ? hi : {},
   };
-}
+});
 
 export async function saveStaticUpdates(enList: RawPostEn[], hiMap: RawPostHiMap): Promise<void> {
   await Promise.all([
@@ -404,7 +405,7 @@ export async function saveStaticUpdates(enList: RawPostEn[], hiMap: RawPostHiMap
   ]);
 }
 
-export async function getStaticUpdates(): Promise<StaticExamPost[]> {
+export const getStaticUpdates = reactCache(async (): Promise<StaticExamPost[]> => {
   const { en: enList, hi: hiMap } = await getStaticUpdatesRaw();
   return enList.map((p) => {
     const hi = hiMap[p.id];
@@ -469,14 +470,14 @@ export async function getStaticUpdates(): Promise<StaticExamPost[]> {
       publishedAt: p.publishedAt,
     };
   });
-}
+});
 
-export async function getStaticExamBySlug(slug: string): Promise<StaticExam | null> {
+export const getStaticExamBySlug = reactCache(async (slug: string): Promise<StaticExam | null> => {
   const { exams } = await getStaticCatalog();
   return exams.find((e) => (e.slug || slugify(e.name)) === slug || e.id === slug) ?? null;
-}
+});
 
-export async function getStaticPostBySlug(slug: string): Promise<StaticExamPost | null> {
+export const getStaticPostBySlug = reactCache(async (slug: string): Promise<StaticExamPost | null> => {
   const posts = await getStaticUpdates();
   return posts.find((p) => (p.slug || slugify(p.titleEn)) === slug || p.id === slug) ?? null;
-}
+});
