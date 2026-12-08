@@ -115,8 +115,11 @@ async function seed() {
     await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_topic_idx" ON "questions" ("topic_id")`);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_active_deleted_idx" ON "questions" ("active", "deleted")`);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_active_deleted_seq_idx" ON "questions" ("deleted", "active", "topic_seq")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_deleted_idx" ON "questions" ("deleted")`);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_updated_at_idx" ON "questions" ("updated_at" DESC)`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_deleted_updated_idx" ON "questions" ("deleted", "updated_at" DESC)`);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_deleted_active_updated_idx" ON "questions" ("deleted", "active", "updated_at" DESC)`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_deleted_exam_subject_active_idx" ON "questions" ("deleted", "exam_id", "subject_id", "active")`);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_import_sheet_idx" ON "questions" ("import_sheet")`);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_source_idx" ON "questions" ("source")`);
 

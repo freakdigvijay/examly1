@@ -153,8 +153,11 @@ export const questions = sqliteTable(
     index("questions_topic_idx").on(table.topicId),
     index("questions_active_deleted_idx").on(table.active, table.deleted),
     index("questions_active_deleted_seq_idx").on(table.deleted, table.active, table.topicSeq),
+    index("questions_deleted_idx").on(table.deleted),
     index("questions_updated_at_idx").on(table.updatedAt),
+    index("questions_deleted_updated_idx").on(table.deleted, table.updatedAt),
     index("questions_deleted_active_updated_idx").on(table.deleted, table.active, table.updatedAt),
+    index("questions_deleted_exam_subject_active_idx").on(table.deleted, table.examId, table.subjectId, table.active),
     index("questions_import_sheet_idx").on(table.importSheet),
     index("questions_source_idx").on(table.source),
   ]

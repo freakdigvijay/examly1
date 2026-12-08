@@ -24,6 +24,7 @@ import {
 import {
   getDbQuestionOverridesByIds,
   getNextTopicSeq,
+  invalidateQuestionStatsCache,
   pickRandomDbQuestionsByTopicSeq,
   queryAdminDbQuestionSummaries,
   queryFilteredDbQuestions,
@@ -2508,6 +2509,7 @@ export async function POST(request: NextRequest) {
             })
             .where(eq(mockTests.id, rawId))
             .returning();
+          invalidateQuestionStatsCache();
           return NextResponse.json({ ok: true, mockTest: updated });
         }
 
@@ -2529,6 +2531,7 @@ export async function POST(request: NextRequest) {
             updatedAt: now,
           })
           .returning();
+        invalidateQuestionStatsCache();
         return NextResponse.json({ ok: true, mockTest: created });
       }
 
@@ -2537,6 +2540,7 @@ export async function POST(request: NextRequest) {
         if (!UUID_RE.test(rawId)) return error("Invalid Mock Test ID.");
         const active = Boolean(body.active);
         await db.update(mockTests).set({ active, updatedAt: new Date() }).where(eq(mockTests.id, rawId));
+        invalidateQuestionStatsCache();
         return NextResponse.json({ ok: true });
       }
 
@@ -2544,6 +2548,7 @@ export async function POST(request: NextRequest) {
         const rawId = String(body.id ?? "").trim();
         if (!UUID_RE.test(rawId)) return error("Invalid Mock Test ID.");
         await db.delete(mockTests).where(eq(mockTests.id, rawId));
+        invalidateQuestionStatsCache();
         return NextResponse.json({ ok: true });
       }
     }

@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { revalidateTag, unstable_cache } from "next/cache";
 import { db } from "@/db";
 import {
   DEFAULT_USER_STATS,
@@ -851,25 +852,33 @@ export type QuestionBankStatsDoc = {
 };
 
 const QUESTION_STATS_DOC_KEY = "question-bank-stats";
+export const QUESTION_CACHE_TAGS = ["questions", "question-counts", "workspace-public"] as const;
 
-/**
- * Computes and caches per-exam & per-subject active question counts in `catalog_documents`
- * so student `GET /api/app` dashboard loads read 1 cached row instead of scanning `questions`.
- */
-export async function rebuildQuestionBankStats(
+export function invalidateQuestionStatsCache(): void {
+  for (const tag of QUESTION_CACHE_TAGS) {
+    try {
+      revalidateTag(tag, { expire: 0 });
+    } catch {
+      // Ignore outside Next.js request lifecycle (e.g. CLI seed scripts)
+    }
+  }
+}
+
+async function computeAndStoreQuestionBankStats(
   staticAllInput?: QuestionLike[]
 ): Promise<QuestionBankStatsDoc> {
-  const [staticAll, dbLightRows, dbMappings] = await Promise.all([
+  const [staticAll, dbAggRows, dbMappings] = await Promise.all([
     staticAllInput ? Promise.resolve(staticAllInput) : getStaticAllQuestions(),
     db
       .select({
-        id: questions.id,
         examId: questions.examId,
         subjectId: questions.subjectId,
         active: questions.active,
-        deleted: questions.deleted,
+        count: sql<number>`COUNT(*)`,
       })
-      .from(questions),
+      .from(questions)
+      .where(eq(questions.deleted, false))
+      .groupBy(questions.examId, questions.subjectId, questions.active),
     db
       .select({
         examId: examQuestions.examId,
@@ -879,49 +888,77 @@ export async function rebuildQuestionBankStats(
       .from(examQuestions),
   ]);
 
-  const activeMap = new Map<string, { examId: string | null; subjectId: string; active: boolean }>();
-  for (const q of staticAll) {
-    if (!q.deleted) {
-      activeMap.set(q.id, { examId: q.examId ?? null, subjectId: q.subjectId, active: q.active !== false });
+  let totalActive = 0;
+  const examQuestionCounts: Record<string, number> = {};
+  const subjectQuestionCounts: Record<string, number> = {};
+
+  for (const row of dbAggRows) {
+    const cnt = Number(row.count) || 0;
+    if (!cnt) continue;
+    if (row.active) totalActive += cnt;
+    if (row.subjectId) {
+      subjectQuestionCounts[row.subjectId] = (subjectQuestionCounts[row.subjectId] ?? 0) + cnt;
+    }
+    if (row.examId) {
+      examQuestionCounts[row.examId] = (examQuestionCounts[row.examId] ?? 0) + cnt;
     }
   }
-  for (const row of dbLightRows) {
-    if (row.deleted) {
-      activeMap.delete(row.id);
-    } else {
-      activeMap.set(row.id, {
-        examId: row.examId ?? null,
-        subjectId: row.subjectId,
-        active: row.active !== false,
+
+  // Only inspect static JSON question IDs + explicit exam_questions mappings via indexed PK lookup (zero full table scan)
+  const staticById = new Map(staticAll.map((q) => [q.id, q]));
+  const idsToCheck = Array.from(
+    new Set([...staticAll.map((q) => q.id), ...dbMappings.map((m) => m.questionId)].filter(Boolean))
+  );
+
+  const dbMetaById = new Map<string, { id: string; examId: string | null; deleted: boolean }>();
+  for (let i = 0; i < idsToCheck.length; i += 40) {
+    const chunk = idsToCheck.slice(i, i + 40);
+    const rows = await db
+      .select({
+        id: questions.id,
+        examId: questions.examId,
+        deleted: questions.deleted,
+      })
+      .from(questions)
+      .where(inArray(questions.id, chunk));
+    for (const r of rows) {
+      dbMetaById.set(r.id, {
+        id: r.id,
+        examId: r.examId ?? null,
+        deleted: Boolean(r.deleted),
       });
     }
   }
 
-  const seenExamQuestionKeys = new Set<string>();
-  const examQuestionCounts: Record<string, number> = {};
-  for (const m of dbMappings) {
-    const key = `${m.examId}:${m.questionId}`;
-    seenExamQuestionKeys.add(key);
-    if (m.deleted) continue;
-    const qMeta = activeMap.get(m.questionId);
-    if (!qMeta) continue;
-    examQuestionCounts[m.examId] = (examQuestionCounts[m.examId] ?? 0) + 1;
+  for (const sq of staticAll) {
+    if (sq.deleted || dbMetaById.has(sq.id)) continue;
+    if (sq.active !== false) totalActive += 1;
+    if (sq.subjectId) {
+      subjectQuestionCounts[sq.subjectId] = (subjectQuestionCounts[sq.subjectId] ?? 0) + 1;
+    }
+    if (sq.examId) {
+      examQuestionCounts[sq.examId] = (examQuestionCounts[sq.examId] ?? 0) + 1;
+    }
   }
 
-  const subjectQuestionCounts: Record<string, number> = {};
-  let totalActive = 0;
+  const seenMappingKeys = new Set<string>();
+  for (const m of dbMappings) {
+    const key = `${m.examId}:${m.questionId}`;
+    if (seenMappingKeys.has(key)) continue;
+    seenMappingKeys.add(key);
 
-  for (const [qId, qMeta] of activeMap.entries()) {
-    if (qMeta.active) totalActive++;
-    if (qMeta.subjectId) {
-      subjectQuestionCounts[qMeta.subjectId] = (subjectQuestionCounts[qMeta.subjectId] ?? 0) + 1;
-    }
-    if (qMeta.examId) {
-      const key = `${qMeta.examId}:${qId}`;
-      if (!seenExamQuestionKeys.has(key)) {
-        seenExamQuestionKeys.add(key);
-        examQuestionCounts[qMeta.examId] = (examQuestionCounts[qMeta.examId] ?? 0) + 1;
+    const dbMeta = dbMetaById.get(m.questionId);
+    const staticQ = staticById.get(m.questionId);
+    const isDeleted = dbMeta ? dbMeta.deleted : !staticQ || Boolean(staticQ.deleted);
+    if (isDeleted) continue;
+
+    const baseExamId = dbMeta ? dbMeta.examId : staticQ?.examId ?? null;
+    if (m.deleted) {
+      if (baseExamId === m.examId && (examQuestionCounts[m.examId] ?? 0) > 0) {
+        examQuestionCounts[m.examId] = examQuestionCounts[m.examId] - 1;
       }
+    } else if (baseExamId !== m.examId) {
+      examQuestionCounts[m.examId] = (examQuestionCounts[m.examId] ?? 0) + 1;
     }
   }
 
@@ -948,26 +985,47 @@ export async function rebuildQuestionBankStats(
   return doc;
 }
 
-export async function getQuestionBankStats(
+/**
+ * Recomputes per-exam & per-subject active question counts using SQL GROUP BY aggregation
+ * in D1, stores the summary in `catalog_documents`, and invalidates Next.js cache tags.
+ */
+export async function rebuildQuestionBankStats(
   staticAllInput?: QuestionLike[]
 ): Promise<QuestionBankStatsDoc> {
-  try {
-    const rows = await db
-      .select({ data: catalogDocuments.data })
-      .from(catalogDocuments)
-      .where(eq(catalogDocuments.key, QUESTION_STATS_DOC_KEY))
-      .limit(1);
-    const raw = rows[0]?.data;
-    if (raw) {
-      const parsed = typeof raw === "string" ? (JSON.parse(raw) as QuestionBankStatsDoc) : (raw as QuestionBankStatsDoc);
-      if (parsed && typeof parsed.totalActive === "number" && parsed.examQuestionCounts && parsed.subjectQuestionCounts) {
-        return parsed;
+  const doc = await computeAndStoreQuestionBankStats(staticAllInput);
+  invalidateQuestionStatsCache();
+  return doc;
+}
+
+const getQuestionBankStatsCached = unstable_cache(
+  async (): Promise<QuestionBankStatsDoc> => {
+    try {
+      const rows = await db
+        .select({ data: catalogDocuments.data })
+        .from(catalogDocuments)
+        .where(eq(catalogDocuments.key, QUESTION_STATS_DOC_KEY))
+        .limit(1);
+      const raw = rows[0]?.data;
+      if (raw) {
+        const parsed = typeof raw === "string" ? (JSON.parse(raw) as QuestionBankStatsDoc) : (raw as QuestionBankStatsDoc);
+        if (parsed && typeof parsed.totalActive === "number" && parsed.examQuestionCounts && parsed.subjectQuestionCounts) {
+          return parsed;
+        }
       }
+    } catch {
+      // Cache miss or table not created yet; compute once below
     }
-  } catch {
-    // Cache miss or table not created yet; rebuild once below
-  }
-  return rebuildQuestionBankStats(staticAllInput);
+    return computeAndStoreQuestionBankStats();
+  },
+  ["question-bank-stats-v1"],
+  { revalidate: 3600, tags: ["question-counts", "questions", "workspace-public"] }
+);
+
+export async function getQuestionBankStats(
+  _staticAllInput?: QuestionLike[]
+): Promise<QuestionBankStatsDoc> {
+  void _staticAllInput;
+  return getQuestionBankStatsCached();
 }
 
 export type AdminQuestionSummaryRow = {
@@ -1042,6 +1100,18 @@ export function toQuestionSummaryDto(q: QuestionLike): AdminQuestionSummaryRow {
   };
 }
 
+const getCachedNonDeletedDbQuestionCount = unstable_cache(
+  async (): Promise<number> => {
+    const countRows = await db
+      .select({ count: sql<number>`COUNT(*)` })
+      .from(questions)
+      .where(eq(questions.deleted, false));
+    return Number(countRows[0]?.count ?? 0);
+  },
+  ["questions-non-deleted-count-v1"],
+  { revalidate: 3600, tags: ["questions", "question-counts"] }
+);
+
 /**
  * Lightweight indexed query for admin Question Bank list/pagination.
  * Never selects heavy base64 `image`, `solution_image`, `explanation`, or full `content` JSON blobs.
@@ -1078,44 +1148,56 @@ export async function queryAdminDbQuestionSummaries(options: {
   }
 
   const whereClause = and(...conditions);
+  const hasFilters = Boolean(
+    options.subjectId ||
+      options.topicId ||
+      options.difficulty ||
+      options.importSheet ||
+      options.source ||
+      options.search
+  );
 
-  const [countRows, summaryRows] = await db.batch([
-    db
-      .select({ count: sql<number>`COUNT(*)` })
-      .from(questions)
-      .where(whereClause),
-    db
-      .select({
-        id: questions.id,
-        numericId: questions.numericId,
-        examId: questions.examId,
-        questionCode: questions.questionCode,
-        subjectId: questions.subjectId,
-        topicId: questions.topicId,
-        subtopic: questions.subtopic,
-        type: questions.type,
-        difficulty: questions.difficulty,
-        marks: questions.marks,
-        negativeMarks: questions.negativeMarks,
-        language: questions.language,
-        source: questions.source,
-        importSheet: questions.importSheet,
-        year: questions.year,
-        tags: questions.tags,
-        active: questions.active,
-        deleted: questions.deleted,
-        createdAt: questions.createdAt,
-        updatedAt: questions.updatedAt,
-        previewText: sql<string>`substr(coalesce(json_extract(${questions.content}, '$.en.text'), ''), 1, 180)`,
-        hasHi: sql<number>`CASE WHEN json_extract(${questions.content}, '$.hi.text') IS NOT NULL AND json_extract(${questions.content}, '$.hi.text') != '' THEN 1 ELSE 0 END`,
-        hasImage: sql<number>`CASE WHEN ${questions.image} IS NOT NULL AND ${questions.image} != '' THEN 1 ELSE 0 END`,
-      })
-      .from(questions)
-      .where(whereClause)
-      .orderBy(desc(questions.updatedAt))
-      .limit(limit)
-      .offset(offset),
-  ]);
+  const summaryQuery = db
+    .select({
+      id: questions.id,
+      numericId: questions.numericId,
+      examId: questions.examId,
+      questionCode: questions.questionCode,
+      subjectId: questions.subjectId,
+      topicId: questions.topicId,
+      subtopic: questions.subtopic,
+      type: questions.type,
+      difficulty: questions.difficulty,
+      marks: questions.marks,
+      negativeMarks: questions.negativeMarks,
+      language: questions.language,
+      source: questions.source,
+      importSheet: questions.importSheet,
+      year: questions.year,
+      tags: questions.tags,
+      active: questions.active,
+      deleted: questions.deleted,
+      createdAt: questions.createdAt,
+      updatedAt: questions.updatedAt,
+      previewText: sql<string>`substr(coalesce(json_extract(${questions.content}, '$.en.text'), ''), 1, 180)`,
+      hasHi: sql<number>`CASE WHEN json_extract(${questions.content}, '$.hi.text') IS NOT NULL AND json_extract(${questions.content}, '$.hi.text') != '' THEN 1 ELSE 0 END`,
+      hasImage: sql<number>`CASE WHEN ${questions.image} IS NOT NULL AND ${questions.image} != '' THEN 1 ELSE 0 END`,
+    })
+    .from(questions)
+    .where(whereClause)
+    .orderBy(desc(questions.updatedAt))
+    .limit(limit)
+    .offset(offset);
+
+  const [totalCount, summaryRows] = hasFilters
+    ? await (async () => {
+        const [countRows, rows] = await db.batch([
+          db.select({ count: sql<number>`COUNT(*)` }).from(questions).where(whereClause),
+          summaryQuery,
+        ]);
+        return [Number(countRows[0]?.count ?? rows.length), rows] as const;
+      })()
+    : await Promise.all([getCachedNonDeletedDbQuestionCount(), summaryQuery]);
 
   const rows: AdminQuestionSummaryRow[] = summaryRows.map((r) => ({
     id: r.id,
@@ -1154,6 +1236,6 @@ export async function queryAdminDbQuestionSummaries(options: {
 
   return {
     rows,
-    total: Number(countRows[0]?.count ?? rows.length),
+    total: totalCount,
   };
 }

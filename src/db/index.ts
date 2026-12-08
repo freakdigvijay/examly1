@@ -301,6 +301,9 @@ function evaluateAggregateSelection(
       } else {
         result[alias] = null;
       }
+    } else if (is(target, Column)) {
+      const meta = resolveColMeta(target);
+      result[alias] = rowMaps[0]?.[meta.tableName]?.[meta.jsKey] ?? null;
     } else {
       result[alias] = null;
     }
@@ -359,8 +362,10 @@ function createMemoryDb(): Database {
       let baseTable: Table | null = null;
       const joins: Array<{ table: Table; on?: SQL }> = [];
       let whereExpr: SQL | undefined;
+      let groupCols: Array<{ tableName: string; jsKey: string }> = [];
       let orderCols: Array<{ tableName: string; jsKey: string; desc: boolean }> = [];
       let limitCount: number | undefined;
+      let offsetCount = 0;
 
       const execSelect = async () => {
         if (!baseTable) return [];
@@ -386,7 +391,31 @@ function createMemoryDb(): Database {
           rowMaps = rowMaps.filter((m) => evaluateCondition(whereExpr, m));
         }
 
-        if (fields && Object.values(fields).some((v) => is(v, SQL))) {
+        const hasAggSql = Boolean(
+          fields &&
+            Object.values(fields).some((v) => {
+              if (!is(v, SQL)) return false;
+              const r = extractSqlRawText(v);
+              return r.includes("count(") || r.includes("min(") || r.includes("max(") || r.includes("sum(") || r.includes("avg(");
+            })
+        );
+
+        if (groupCols.length > 0 && fields) {
+          const buckets = new Map<string, Array<Record<string, Row>>>();
+          for (const m of rowMaps) {
+            const key = JSON.stringify(groupCols.map((gc) => m[gc.tableName]?.[gc.jsKey] ?? null));
+            const list = buckets.get(key) ?? [];
+            list.push(m);
+            buckets.set(key, list);
+          }
+          let grouped = Array.from(buckets.values()).map((bucket) => evaluateAggregateSelection(fields, bucket));
+          if (offsetCount > 0 || limitCount !== undefined) {
+            grouped = grouped.slice(offsetCount, limitCount !== undefined ? offsetCount + limitCount : undefined);
+          }
+          return grouped;
+        }
+
+        if (hasAggSql && fields) {
           return [evaluateAggregateSelection(fields, rowMaps)];
         }
 
@@ -400,8 +429,8 @@ function createMemoryDb(): Database {
           });
         }
 
-        if (limitCount !== undefined) {
-          rowMaps = rowMaps.slice(0, limitCount);
+        if (offsetCount > 0 || limitCount !== undefined) {
+          rowMaps = rowMaps.slice(offsetCount, limitCount !== undefined ? offsetCount + limitCount : undefined);
         }
 
         return rowMaps.map((m) => projectFields(fields, m, baseName));
@@ -418,6 +447,10 @@ function createMemoryDb(): Database {
         },
         where(cond: SQL | undefined) {
           whereExpr = cond;
+          return builder;
+        },
+        groupBy(...args: Column[]) {
+          groupCols = args.filter((a) => is(a, Column)).map((col) => resolveColMeta(col));
           return builder;
         },
         orderBy(...args: Array<Column | SQL>) {
@@ -438,6 +471,10 @@ function createMemoryDb(): Database {
         },
         limit(n: number) {
           limitCount = n;
+          return builder;
+        },
+        offset(n: number) {
+          offsetCount = Math.max(0, n);
           return builder;
         },
         then<TResult1 = Row[], TResult2 = never>(

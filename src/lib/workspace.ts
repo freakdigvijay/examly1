@@ -1,3 +1,4 @@
+import { unstable_cache } from "next/cache";
 import { db } from "@/db";
 import {
   users,
@@ -177,27 +178,51 @@ export function buildGuestWorkspaceData(
   };
 }
 
+const cachedGuestWorkspaceBase = unstable_cache(
+  async () => {
+    const [staticAllQuestions, staticDailyCa, statsDoc] = await Promise.all([
+      getStaticAllQuestions(),
+      getStaticDailyCa(),
+      getQuestionBankStats(),
+    ]);
+    const base = buildGuestWorkspaceData(staticAllQuestions.length, staticDailyCa.length);
+    return {
+      ...base,
+      examQuestionCounts: statsDoc.examQuestionCounts,
+      subjectQuestionCounts: statsDoc.subjectQuestionCounts,
+      counts: {
+        ...base.counts,
+        questions: statsDoc.totalActive,
+      },
+    };
+  },
+  ["guest-workspace-data-v1"],
+  { revalidate: 3600, tags: ["workspace-public", "question-counts", "questions", "catalog"] }
+);
+
 export async function getGuestWorkspaceData() {
+  const [cached, googleConfigured] = await Promise.all([
+    cachedGuestWorkspaceBase(),
+    isGoogleConfiguredAsync(),
+  ]);
+  return {
+    ...cached,
+    authOptions: { google: googleConfigured },
+  };
+}
+
+export async function getWorkspaceData() {
+  // Check session first so anonymous guests reuse unstable_cache and never trigger per-request D1 reads
+  const actual = await getUser();
+  if (!actual) {
+    return getGuestWorkspaceData();
+  }
+
   const [staticAllQuestions, staticDailyCa, googleConfigured] = await Promise.all([
     getStaticAllQuestions(),
     getStaticDailyCa(),
     isGoogleConfiguredAsync(),
   ]);
-  return buildGuestWorkspaceData(staticAllQuestions.length, staticDailyCa.length, googleConfigured);
-}
-
-export async function getWorkspaceData() {
-  // Check session first so anonymous guests never trigger D1 catalog_documents queries
-  const [actual, staticAllQuestions, staticDailyCa, googleConfigured] = await Promise.all([
-    getUser(),
-    getStaticAllQuestions(),
-    getStaticDailyCa(),
-    isGoogleConfiguredAsync(),
-  ]);
-
-  if (!actual) {
-    return buildGuestWorkspaceData(staticAllQuestions.length, staticDailyCa.length, googleConfigured);
-  }
 
   try {
     await ensureSeed();

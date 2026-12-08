@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { cache as reactCache } from "react";
+import { revalidateTag, unstable_cache } from "next/cache";
 import { eq } from "drizzle-orm";
 import { db, getD1Binding } from "@/db";
 import { catalogDocuments, type ExamDateItem, type VacancyRow, type SyllabusSection } from "@/db/schema";
@@ -261,9 +262,8 @@ function readBundleFallback<T>(filename: string, fallback: T, useMemoryCache = t
   return fallback;
 }
 
-async function readCatalogDoc<T>(filename: string, fallback: T): Promise<T> {
-  const docKey = CATALOG_DOC_KEYS[filename];
-  if (docKey) {
+const readCatalogDocCached = unstable_cache(
+  async (filename: string, docKey: string): Promise<{ found: boolean; data: unknown }> => {
     try {
       const rows = await db
         .select({ data: catalogDocuments.data })
@@ -272,11 +272,24 @@ async function readCatalogDoc<T>(filename: string, fallback: T): Promise<T> {
         .limit(1);
       const raw = rows[0]?.data;
       if (raw !== undefined && raw !== null) {
-        const parsed = typeof raw === "string" ? (JSON.parse(raw) as T) : (raw as T);
-        return parsed;
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        return { found: true, data: parsed };
       }
     } catch {
-      // Table may not exist yet or D1 unavailable; fall through to bundled JSON cleanly
+      // Table may not exist yet or D1 unavailable; fall through cleanly
+    }
+    return { found: false, data: null };
+  },
+  ["static-catalog-doc-v1"],
+  { revalidate: 3600, tags: ["catalog", "workspace-public"] }
+);
+
+async function readCatalogDoc<T>(filename: string, fallback: T): Promise<T> {
+  const docKey = CATALOG_DOC_KEYS[filename];
+  if (docKey) {
+    const cached = await readCatalogDocCached(filename, docKey);
+    if (cached.found && cached.data !== null && cached.data !== undefined) {
+      return cached.data as T;
     }
   }
   return readBundleFallback<T>(filename, fallback, false);
@@ -309,6 +322,14 @@ async function writeCatalogDoc<T>(filename: string, payload: T): Promise<void> {
     fs.writeFileSync(resolved, JSON.stringify(payload, null, 2) + "\n", "utf8");
   } catch {
     // Ignore read-only filesystem errors in Cloudflare Workers
+  }
+
+  for (const tag of ["catalog", "workspace-public"]) {
+    try {
+      revalidateTag(tag, { expire: 0 });
+    } catch {
+      // Ignore outside Next.js request lifecycle
+    }
   }
 }
 
