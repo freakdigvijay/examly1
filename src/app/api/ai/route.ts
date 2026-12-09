@@ -8,7 +8,7 @@ import { getUser } from "@/lib/auth";
 import { safeQuestion } from "@/lib/workspace";
 import { isUserAdFree } from "@/lib/youpi";
 import { getStaticAllQuestions, getStaticCatalog } from "@/lib/static-data";
-import { getNextTopicSeq, questionInputToJsonbColumns, rowToQuestionLike } from "@/lib/data-service";
+import { getNextTopicSeq, questionInputToJsonbColumns, rebuildQuestionBankStats, rowToQuestionLike } from "@/lib/data-service";
 import { normalizeNegativeMarkRatio } from "@/lib/negative-marking";
 import {
   consumeAiQuota,
@@ -132,6 +132,8 @@ export async function POST(request: NextRequest) {
           .returning();
         inserted.push(rowToQuestionLike(saved));
       }
+
+      await rebuildQuestionBankStats();
 
       const duration = Math.max(10, inserted.length);
       const attempt = {

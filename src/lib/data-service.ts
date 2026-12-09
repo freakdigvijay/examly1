@@ -15,7 +15,7 @@ import {
   type BookmarkNoteEntry,
   type UserStats,
 } from "@/db/schema";
-import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { intIdToStaticQuestionId, questionIdToIntId } from "@/lib/question-ids";
 import { ensureCatalogDocumentsTable, getStaticAllQuestions } from "@/lib/static-data";
 
@@ -642,88 +642,476 @@ export async function getNextTopicSeq(topicId: string | null): Promise<number> {
   return (Number(rows[0]?.maxSeq) || 0) + 1;
 }
 
+export type RandomQuestionPoolFilter = {
+  examId?: string | null;
+  subjectId?: string;
+  subjectIds?: string[];
+  topicId?: string;
+  topicIds?: string[];
+  difficulty?: string;
+  tags?: string[];
+  language?: string;
+  /**
+   * When true (default whenever `subjectIds` or `topicIds` are supplied),
+   * reusable Question Bank items (`questions.exam_id IS NULL`) matching the
+   * requested filters are included alongside `exam_id` and `exam_questions` links.
+   */
+  includeReusableSubjects?: boolean;
+};
+
+const QUESTION_ID_POOL_VERSION_KEY = "question-id-pool-version";
+const QUESTION_ID_POOL_TTL_SECONDS = 600; // 10 minutes
+const QUESTION_ID_POOL_TTL_MS = QUESTION_ID_POOL_TTL_SECONDS * 1000;
+const LOCAL_ID_POOL_MAX_ENTRIES = 250;
+
+let localPoolVersion = "v1";
+let localPoolVersionUpdatedAt = 0;
+const localIdPoolFallback = new Map<string, { data: unknown; expiresAt: number }>();
+
+function makeNextPoolVersion(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function getCloudflareDefaultCache(): Cache | null {
+  try {
+    const cacheStorage = (globalThis as unknown as { caches?: { default?: Cache } }).caches;
+    return cacheStorage?.default ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function setLocalFallbackCache(key: string, data: unknown): void {
+  if (localIdPoolFallback.size >= LOCAL_ID_POOL_MAX_ENTRIES) {
+    const oldestKey = localIdPoolFallback.keys().next().value;
+    if (oldestKey) localIdPoolFallback.delete(oldestKey);
+  }
+  localIdPoolFallback.set(key, { data, expiresAt: Date.now() + QUESTION_ID_POOL_TTL_MS });
+}
+
+const getQuestionIdPoolVersionCached = unstable_cache(
+  async (): Promise<string> => {
+    try {
+      const rows = await db
+        .select({ data: catalogDocuments.data })
+        .from(catalogDocuments)
+        .where(eq(catalogDocuments.key, QUESTION_ID_POOL_VERSION_KEY))
+        .limit(1);
+      const raw = rows[0]?.data;
+      if (raw) {
+        const parsed = typeof raw === "string" ? (JSON.parse(raw) as { version?: unknown }) : (raw as { version?: unknown });
+        if (parsed && typeof parsed.version === "string" && parsed.version.trim()) {
+          return parsed.version.trim();
+        }
+      }
+    } catch {
+      // Ignore if catalog_documents is not initialized yet
+    }
+    return "v1";
+  },
+  ["question-id-pool-version-v1"],
+  { revalidate: QUESTION_ID_POOL_TTL_SECONDS, tags: ["questions", "question-counts", "workspace-public"] }
+);
+
+async function getActiveQuestionPoolVersion(): Promise<string> {
+  if (localPoolVersionUpdatedAt > 0 && Date.now() - localPoolVersionUpdatedAt < 15_000) {
+    return localPoolVersion;
+  }
+  try {
+    return await getQuestionIdPoolVersionCached();
+  } catch {
+    return localPoolVersion;
+  }
+}
+
 /**
- * Selects up to `limit` random active questions from D1 by indexing `topic_seq` directly
- * (O(log N) range scan from a random pivot + wrap-around) instead of scanning or sorting the whole table.
+ * Pure non-mutating Fisher-Yates shuffle for in-memory random selection.
+ */
+export function fisherYatesShuffle<T>(items: readonly T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = copy[i];
+    copy[i] = copy[j];
+    copy[j] = tmp;
+  }
+  return copy;
+}
+
+type NormalizedPoolFilter = {
+  examId: string;
+  subjectIds: string[];
+  topicIds: string[];
+  difficulty: string;
+  tags: string[];
+  language: string;
+  allowReusableNullExam: boolean;
+};
+
+function normalizeRandomPoolFilter(filter: RandomQuestionPoolFilter): NormalizedPoolFilter {
+  const examId = filter.examId ? String(filter.examId).trim() : "";
+  const subjectIds = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(filter.subjectIds) ? filter.subjectIds : []),
+        ...(filter.subjectId ? [filter.subjectId] : []),
+      ]
+        .map((x) => String(x || "").trim())
+        .filter(Boolean)
+    )
+  )
+    .sort()
+    .slice(0, 30);
+
+  const topicIds = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(filter.topicIds) ? filter.topicIds : []),
+        ...(filter.topicId ? [filter.topicId] : []),
+      ]
+        .map((x) => String(x || "").trim())
+        .filter(Boolean)
+    )
+  )
+    .sort()
+    .slice(0, 30);
+
+  const rawDiff = filter.difficulty ? String(filter.difficulty).trim() : "";
+  const difficulty = ["Easy", "Medium", "Hard"].includes(rawDiff) ? rawDiff : "";
+
+  const tags = Array.from(
+    new Set(
+      (Array.isArray(filter.tags) ? filter.tags : [])
+        .map((tg) => String(tg || "").trim().toLowerCase())
+        .filter(Boolean)
+    )
+  )
+    .sort()
+    .slice(0, 15);
+
+  const rawLang = filter.language ? String(filter.language).trim() : "";
+  const language = rawLang && rawLang !== "All" && rawLang !== "Bilingual" ? rawLang : "";
+
+  const allowReusableNullExam =
+    filter.includeReusableSubjects !== undefined
+      ? Boolean(filter.includeReusableSubjects)
+      : subjectIds.length > 0 || topicIds.length > 0;
+
+  return {
+    examId,
+    subjectIds,
+    topicIds,
+    difficulty,
+    tags,
+    language,
+    allowReusableNullExam,
+  };
+}
+
+function buildQuestionIdPoolWhere(norm: NormalizedPoolFilter): SQL[] {
+  const conditions: SQL[] = [eq(questions.deleted, false), eq(questions.active, true)];
+
+  if (norm.examId) {
+    const activeExamMappingExpr = sql`EXISTS (SELECT 1 FROM exam_questions eq WHERE eq.exam_id = ${norm.examId} AND eq.question_id = ${questions.id} AND eq.deleted = 0)`;
+    const examMatchCond = norm.allowReusableNullExam
+      ? or(eq(questions.examId, norm.examId), isNull(questions.examId), activeExamMappingExpr)
+      : or(eq(questions.examId, norm.examId), activeExamMappingExpr);
+    if (examMatchCond) conditions.push(examMatchCond);
+
+    conditions.push(
+      sql`NOT EXISTS (SELECT 1 FROM exam_questions eqd WHERE eqd.exam_id = ${norm.examId} AND eqd.question_id = ${questions.id} AND eqd.deleted = 1)`
+    );
+  }
+
+  if (norm.subjectIds.length === 1) {
+    conditions.push(eq(questions.subjectId, norm.subjectIds[0]));
+  } else if (norm.subjectIds.length > 1) {
+    conditions.push(inArray(questions.subjectId, norm.subjectIds));
+  }
+
+  if (norm.topicIds.length === 1) {
+    conditions.push(eq(questions.topicId, norm.topicIds[0]));
+  } else if (norm.topicIds.length > 1) {
+    conditions.push(inArray(questions.topicId, norm.topicIds));
+  }
+
+  if (norm.difficulty) {
+    conditions.push(eq(questions.difficulty, norm.difficulty));
+  }
+
+  if (norm.language) {
+    const langCond = or(eq(questions.language, norm.language), eq(questions.language, "Bilingual"));
+    if (langCond) conditions.push(langCond);
+  }
+
+  if (norm.tags.length > 0) {
+    const tagParams = sql.join(
+      norm.tags.map((tg) => sql`${tg}`),
+      sql`, `
+    );
+    conditions.push(
+      sql`EXISTS (SELECT 1 FROM json_each(${questions.tags}) WHERE lower(value) IN (${tagParams}))`
+    );
+  }
+
+  return conditions;
+}
+
+/**
+ * Lightweight ID-only D1 query (`SELECT id FROM questions WHERE ...`) backed by
+ * Cloudflare's `caches.default` (10-minute TTL) and keyed by normalized filter params +
+ * auto-invalidated pool version token.
+ */
+export async function getCachedMatchingQuestionIds(
+  filter: RandomQuestionPoolFilter
+): Promise<string[]> {
+  const norm = normalizeRandomPoolFilter(filter);
+  const version = await getActiveQuestionPoolVersion();
+  const params = new URLSearchParams({
+    v: version,
+    exam: norm.examId,
+    reusable: norm.allowReusableNullExam ? "1" : "0",
+    subjects: norm.subjectIds.join(","),
+    topics: norm.topicIds.join(","),
+    diff: norm.difficulty,
+    tags: norm.tags.join(","),
+    lang: norm.language,
+  });
+  const cacheUrl = `https://cache.internal/d1-question-id-pool?${params.toString()}`;
+
+  const cfCache = getCloudflareDefaultCache();
+  if (cfCache) {
+    try {
+      const hit = await cfCache.match(new Request(cacheUrl));
+      if (hit) {
+        const parsed = (await hit.json()) as { ids?: unknown };
+        if (Array.isArray(parsed?.ids)) {
+          return parsed.ids.map((id) => String(id));
+        }
+      }
+    } catch {
+      // Fall through to query D1 if edge cache read fails
+    }
+  } else {
+    const localHit = localIdPoolFallback.get(cacheUrl);
+    if (localHit && localHit.expiresAt > Date.now() && Array.isArray(localHit.data)) {
+      return [...(localHit.data as string[])];
+    }
+  }
+
+  const conditions = buildQuestionIdPoolWhere(norm);
+  const rows = await db
+    .select({ id: questions.id })
+    .from(questions)
+    .where(and(...conditions));
+
+  const ids = Array.from(new Set(rows.map((r) => r.id).filter(Boolean)));
+
+  if (cfCache) {
+    try {
+      await cfCache.put(
+        new Request(cacheUrl),
+        new Response(JSON.stringify({ ids }), {
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": `public, max-age=${QUESTION_ID_POOL_TTL_SECONDS}`,
+          },
+        })
+      );
+    } catch {
+      // Cache write failure is non-fatal
+    }
+  } else {
+    setLocalFallbackCache(cacheUrl, ids);
+  }
+
+  return ids;
+}
+
+/**
+ * Caches active & tombstoned `exam_questions` IDs for an exam in `caches.default` (10-min TTL)
+ * so static bundle exam filtering does not repeat `exam_questions` scans.
+ */
+export async function getCachedExamLinkMeta(examId: string): Promise<{
+  activeLinkedIds: string[];
+  tombstonedIds: string[];
+}> {
+  const cleanExamId = String(examId || "").trim();
+  if (!cleanExamId) return { activeLinkedIds: [], tombstonedIds: [] };
+
+  const version = await getActiveQuestionPoolVersion();
+  const cacheUrl = `https://cache.internal/d1-exam-link-meta?v=${encodeURIComponent(version)}&exam=${encodeURIComponent(cleanExamId)}`;
+
+  const cfCache = getCloudflareDefaultCache();
+  if (cfCache) {
+    try {
+      const hit = await cfCache.match(new Request(cacheUrl));
+      if (hit) {
+        const parsed = (await hit.json()) as { activeLinkedIds?: unknown; tombstonedIds?: unknown };
+        if (Array.isArray(parsed?.activeLinkedIds) && Array.isArray(parsed?.tombstonedIds)) {
+          return {
+            activeLinkedIds: parsed.activeLinkedIds.map(String),
+            tombstonedIds: parsed.tombstonedIds.map(String),
+          };
+        }
+      }
+    } catch {
+      // Fall through to query D1
+    }
+  } else {
+    const localHit = localIdPoolFallback.get(cacheUrl);
+    if (localHit && localHit.expiresAt > Date.now() && localHit.data && typeof localHit.data === "object") {
+      const d = localHit.data as { activeLinkedIds: string[]; tombstonedIds: string[] };
+      return { activeLinkedIds: [...d.activeLinkedIds], tombstonedIds: [...d.tombstonedIds] };
+    }
+  }
+
+  const rows = await db
+    .select({
+      questionId: examQuestions.questionId,
+      deleted: examQuestions.deleted,
+    })
+    .from(examQuestions)
+    .where(eq(examQuestions.examId, cleanExamId))
+    .limit(2000);
+
+  const activeLinkedIds: string[] = [];
+  const tombstonedIds: string[] = [];
+  for (const r of rows) {
+    if (r.deleted) tombstonedIds.push(r.questionId);
+    else activeLinkedIds.push(r.questionId);
+  }
+  const payload = { activeLinkedIds, tombstonedIds };
+
+  if (cfCache) {
+    try {
+      await cfCache.put(
+        new Request(cacheUrl),
+        new Response(JSON.stringify(payload), {
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": `public, max-age=${QUESTION_ID_POOL_TTL_SECONDS}`,
+          },
+        })
+      );
+    } catch {
+      // Cache write failure is non-fatal
+    }
+  } else {
+    setLocalFallbackCache(cacheUrl, payload);
+  }
+
+  return payload;
+}
+
+/**
+ * Fetches full question rows ONLY for the exact selected primary-key IDs (`WHERE id IN (...)`),
+ * chunked safely below D1's 100 bound-parameter limit and preserving input order.
+ * Applies `exam_questions` marks overrides when `examId` is supplied.
+ */
+export async function fetchQuestionsByIdsExact(
+  ids: string[],
+  examId?: string | null
+): Promise<QuestionLike[]> {
+  const uniqueIds = Array.from(new Set(ids.map((id) => String(id || "").trim()).filter(Boolean)));
+  if (!uniqueIds.length) return [];
+
+  const rowMap = new Map<string, QuestionLike>();
+  for (let i = 0; i < uniqueIds.length; i += 40) {
+    const chunk = uniqueIds.slice(i, i + 40);
+    const rows = await db
+      .select()
+      .from(questions)
+      .where(and(inArray(questions.id, chunk), eq(questions.deleted, false), eq(questions.active, true)));
+    for (const row of rows) {
+      rowMap.set(row.id, rowToQuestionLike(row));
+    }
+  }
+
+  const cleanExamId = examId ? String(examId).trim() : "";
+  if (cleanExamId && rowMap.size > 0) {
+    const fetchedIds = Array.from(rowMap.keys());
+    for (let i = 0; i < fetchedIds.length; i += 35) {
+      const chunk = fetchedIds.slice(i, i + 35);
+      const overrideRows = await db
+        .select({
+          questionId: examQuestions.questionId,
+          marksOverride: examQuestions.marksOverride,
+          negativeMarksOverride: examQuestions.negativeMarksOverride,
+        })
+        .from(examQuestions)
+        .where(
+          and(
+            eq(examQuestions.examId, cleanExamId),
+            inArray(examQuestions.questionId, chunk),
+            eq(examQuestions.deleted, false)
+          )
+        );
+      for (const ov of overrideRows) {
+        const base = rowMap.get(ov.questionId);
+        if (!base) continue;
+        rowMap.set(ov.questionId, {
+          ...base,
+          marks: ov.marksOverride !== null && ov.marksOverride !== undefined ? ov.marksOverride : base.marks,
+          negativeMarks:
+            ov.negativeMarksOverride !== null && ov.negativeMarksOverride !== undefined
+              ? ov.negativeMarksOverride
+              : base.negativeMarks,
+        });
+      }
+    }
+  }
+
+  const ordered: QuestionLike[] = [];
+  for (const id of uniqueIds) {
+    const item = rowMap.get(id);
+    if (item) ordered.push(item);
+  }
+  return ordered;
+}
+
+/**
+ * Implements the "Cached ID Pool + JS Shuffle + Exact PK Fetch" pattern:
+ * 1. Fetches matching IDs from edge cache (`caches.default`) or lightweight `SELECT id` query.
+ * 2. Shuffles IDs in memory with Fisher-Yates and slices `N`.
+ * 3. Fetches ONLY those `N` full rows via `WHERE id IN (...)`.
+ */
+export async function pickRandomDbQuestionsCachedPool(
+  filter: RandomQuestionPoolFilter,
+  count = 10
+): Promise<QuestionLike[]> {
+  const safeCount = Math.min(100, Math.max(1, Math.round(Number(count) || 10)));
+  const matchingIds = await getCachedMatchingQuestionIds(filter);
+  if (!matchingIds.length) return [];
+  const selectedIds = fisherYatesShuffle(matchingIds).slice(0, safeCount);
+  return fetchQuestionsByIdsExact(selectedIds, filter.examId);
+}
+
+/**
+ * Backward-compatible alias routing random selection through the Cached ID Pool + JS Shuffle pattern.
  */
 export async function pickRandomDbQuestionsByTopicSeq(options: {
   examId?: string | null;
   subjectIds?: string[];
   topicIds?: string[];
   difficulty?: string;
+  tags?: string[];
   language?: string;
+  includeReusableSubjects?: boolean;
   limit?: number;
 }): Promise<QuestionLike[]> {
-  const limit = Math.min(100, Math.max(1, options.limit ?? 20));
-  const conditions: SQL[] = [eq(questions.deleted, false), eq(questions.active, true)];
-
-  const cleanTopicIds = (options.topicIds ?? []).filter(Boolean).slice(0, 40);
-  if (cleanTopicIds.length === 1) {
-    conditions.push(eq(questions.topicId, cleanTopicIds[0]));
-  } else if (cleanTopicIds.length > 1) {
-    conditions.push(inArray(questions.topicId, cleanTopicIds));
-  }
-
-  const cleanSubjectIds = (options.subjectIds ?? []).filter(Boolean).slice(0, 40);
-  if (cleanSubjectIds.length === 1) {
-    conditions.push(eq(questions.subjectId, cleanSubjectIds[0]));
-  } else if (cleanSubjectIds.length > 1) {
-    conditions.push(inArray(questions.subjectId, cleanSubjectIds));
-  }
-
-  if (options.examId) {
-    conditions.push(eq(questions.examId, options.examId));
-  }
-  if (options.difficulty && options.difficulty !== "Mixed") {
-    conditions.push(eq(questions.difficulty, options.difficulty));
-  }
-  if (options.language && options.language !== "All" && options.language !== "Bilingual") {
-    const langCond = or(eq(questions.language, options.language), eq(questions.language, "Bilingual"));
-    if (langCond) conditions.push(langCond);
-  }
-
-  const [bounds] = await db
-    .select({
-      minSeq: sql<number | null>`MIN(${questions.topicSeq})`,
-      maxSeq: sql<number | null>`MAX(${questions.topicSeq})`,
-    })
-    .from(questions)
-    .where(and(...conditions));
-
-  if (bounds?.minSeq === null || bounds?.minSeq === undefined || bounds?.maxSeq === null || bounds?.maxSeq === undefined) {
-    return [];
-  }
-
-  const minSeq = Number(bounds.minSeq);
-  const maxSeq = Number(bounds.maxSeq);
-  const pivot = minSeq + Math.floor(Math.random() * Math.max(1, maxSeq - minSeq + 1));
-
-  const firstHalf = await db
-    .select()
-    .from(questions)
-    .where(and(...conditions, gte(questions.topicSeq, pivot)))
-    .orderBy(asc(questions.topicSeq))
-    .limit(limit);
-
-  let combinedRows = firstHalf;
-  if (firstHalf.length < limit && pivot > minSeq) {
-    const secondHalf = await db
-      .select()
-      .from(questions)
-      .where(and(...conditions, lt(questions.topicSeq, pivot)))
-      .orderBy(asc(questions.topicSeq))
-      .limit(limit - firstHalf.length);
-    combinedRows = [...firstHalf, ...secondHalf];
-  }
-
-  const deduped = new Map<string, QuestionLike>();
-  for (const row of combinedRows) {
-    if (!deduped.has(row.id)) {
-      deduped.set(row.id, rowToQuestionLike(row));
-    }
-  }
-
-  return Array.from(deduped.values()).sort(() => Math.random() - 0.5);
+  return pickRandomDbQuestionsCachedPool(
+    {
+      examId: options.examId,
+      subjectIds: options.subjectIds,
+      topicIds: options.topicIds,
+      difficulty: options.difficulty,
+      tags: options.tags,
+      language: options.language,
+      includeReusableSubjects: options.includeReusableSubjects,
+    },
+    options.limit ?? 20
+  );
 }
 
 /**
@@ -926,6 +1314,41 @@ const QUESTION_STATS_DOC_KEY = "question-bank-stats";
 export const QUESTION_CACHE_TAGS = ["questions", "question-counts", "workspace-public"] as const;
 
 export function invalidateQuestionStatsCache(): void {
+  localPoolVersion = makeNextPoolVersion();
+  localPoolVersionUpdatedAt = Date.now();
+  localIdPoolFallback.clear();
+  for (const tag of QUESTION_CACHE_TAGS) {
+    try {
+      revalidateTag(tag, { expire: 0 });
+    } catch {
+      // Ignore outside Next.js request lifecycle (e.g. CLI seed scripts)
+    }
+  }
+}
+
+/**
+ * Invalidates all cached question ID pools across Cloudflare `caches.default` and Next.js
+ * cache tags by rotating the persisted pool version token.
+ */
+export async function invalidateQuestionIdPoolCache(): Promise<void> {
+  const nextVersion = makeNextPoolVersion();
+  localPoolVersion = nextVersion;
+  localPoolVersionUpdatedAt = Date.now();
+  localIdPoolFallback.clear();
+
+  try {
+    await ensureCatalogDocumentsTable();
+    await db
+      .insert(catalogDocuments)
+      .values({ key: QUESTION_ID_POOL_VERSION_KEY, data: { version: nextVersion }, updatedAt: new Date() })
+      .onConflictDoUpdate({
+        target: catalogDocuments.key,
+        set: { data: { version: nextVersion }, updatedAt: new Date() },
+      });
+  } catch (err) {
+    console.warn("[data-service] Unable to rotate question ID pool version:", err instanceof Error ? err.message : err);
+  }
+
   for (const tag of QUESTION_CACHE_TAGS) {
     try {
       revalidateTag(tag, { expire: 0 });
@@ -1064,7 +1487,7 @@ export async function rebuildQuestionBankStats(
   staticAllInput?: QuestionLike[]
 ): Promise<QuestionBankStatsDoc> {
   const doc = await computeAndStoreQuestionBankStats(staticAllInput);
-  invalidateQuestionStatsCache();
+  await invalidateQuestionIdPoolCache();
   return doc;
 }
 
