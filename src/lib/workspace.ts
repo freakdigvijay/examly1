@@ -2,8 +2,6 @@ import { unstable_cache } from "next/cache";
 import { db } from "@/db";
 import {
   users,
-  questions,
-  examQuestions,
   newsletterSubscribers,
   paymentOrders,
   mockTests,
@@ -35,9 +33,7 @@ import {
   getAppStats,
   getQuestionBankStats,
   normalizeUserStats,
-  queryAdminDbQuestionSummaries,
   resolveQuestionsByIntIds,
-  toQuestionSummaryDto,
   type AdminQuestionSummaryRow,
   type QuestionLike,
 } from "@/lib/data-service";
@@ -250,9 +246,6 @@ export async function getWorkspaceData() {
       userSub,
       dbMockTests,
       appStatsRow,
-      dbSummaryResult,
-      dbDeletedStaticRows,
-      dbExamQuestions,
       cachedStatsDoc,
       adminPosts,
     ] = await Promise.all([
@@ -268,25 +261,6 @@ export async function getWorkspaceData() {
         ? db.select().from(mockTests).orderBy(desc(mockTests.createdAt)).limit(100)
         : db.select().from(mockTests).where(eq(mockTests.active, true)).orderBy(desc(mockTests.createdAt)).limit(100),
       isAdmin ? getAppStats() : Promise.resolve({ totalQuestions: 0, totalUsers: 0 }),
-      isAdmin ? queryAdminDbQuestionSummaries({ limit: 100, offset: 0 }) : Promise.resolve({ rows: [], hasMore: false }),
-      isAdmin
-        ? db.select({ id: questions.id }).from(questions).where(eq(questions.deleted, true)).limit(300)
-        : Promise.resolve([]),
-      isAdmin
-        ? db
-            .select({
-              id: examQuestions.id,
-              examId: examQuestions.examId,
-              questionId: examQuestions.questionId,
-              questionOrder: examQuestions.questionOrder,
-              marksOverride: examQuestions.marksOverride,
-              negativeMarksOverride: examQuestions.negativeMarksOverride,
-              deleted: examQuestions.deleted,
-            })
-            .from(examQuestions)
-            .orderBy(examQuestions.questionOrder)
-            .limit(500)
-        : Promise.resolve([]),
       getQuestionBankStats(staticAllQuestions),
       isAdmin ? getStaticUpdates() : Promise.resolve([]),
     ]);
@@ -307,7 +281,9 @@ export async function getWorkspaceData() {
     const subjectQuestionCounts: Record<string, number> = cachedStatsDoc?.subjectQuestionCounts ?? {};
     const totalActiveQuestionCount = cachedStatsDoc?.totalActive ?? staticAllQuestions.length;
 
-    let adminSummaryQuestions: AdminQuestionSummaryRow[] = [];
+    // Question rows & exam_questions mappings are loaded on-demand via filter-first admin queries
+    // to prevent hundreds of automatic D1 row reads on every workspace load.
+    const adminSummaryQuestions: AdminQuestionSummaryRow[] = [];
     const resolvedExamQuestions: Array<{
       id: string;
       examId: string;
@@ -316,60 +292,6 @@ export async function getWorkspaceData() {
       marksOverride: number | null;
       negativeMarksOverride: number | null;
     }> = [];
-
-    if (isAdmin) {
-      const deletedIds = new Set(dbDeletedStaticRows.map((r) => r.id));
-      const summaryOverlay = new Map<string, AdminQuestionSummaryRow>();
-      for (const q of staticAllQuestions) {
-        if (!deletedIds.has(q.id)) {
-          summaryOverlay.set(q.id, toQuestionSummaryDto({ ...q, numericId: questionIdToIntId(q.id) }));
-        }
-      }
-      for (const row of dbSummaryResult.rows) {
-        summaryOverlay.set(row.id, row);
-      }
-
-      adminSummaryQuestions = Array.from(summaryOverlay.values())
-        .filter((q) => !q.deleted)
-        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-
-      const knownSummaryIds = new Set(adminSummaryQuestions.map((q) => q.id));
-      const seenExamQuestionKeys = new Set<string>();
-      const maxOrderByExam = new Map<string, number>();
-
-      for (const eqRow of dbExamQuestions) {
-        const key = `${eqRow.examId}:${eqRow.questionId}`;
-        seenExamQuestionKeys.add(key);
-        if (eqRow.deleted) continue;
-        if (!examById.has(eqRow.examId) || deletedIds.has(eqRow.questionId)) continue;
-        resolvedExamQuestions.push({
-          id: eqRow.id,
-          examId: eqRow.examId,
-          questionId: eqRow.questionId,
-          questionOrder: eqRow.questionOrder,
-          marksOverride: eqRow.marksOverride,
-          negativeMarksOverride: eqRow.negativeMarksOverride,
-        });
-        maxOrderByExam.set(eqRow.examId, Math.max(maxOrderByExam.get(eqRow.examId) ?? 0, eqRow.questionOrder));
-      }
-
-      for (const q of adminSummaryQuestions) {
-        if (!q.examId || !examById.has(q.examId) || !knownSummaryIds.has(q.id)) continue;
-        const key = `${q.examId}:${q.id}`;
-        if (seenExamQuestionKeys.has(key)) continue;
-        seenExamQuestionKeys.add(key);
-        const nextOrder = (maxOrderByExam.get(q.examId) ?? 0) + 1;
-        maxOrderByExam.set(q.examId, nextOrder);
-        resolvedExamQuestions.push({
-          id: `virtual:${q.examId}:${q.id}`,
-          examId: q.examId,
-          questionId: q.id,
-          questionOrder: nextOrder,
-          marksOverride: null,
-          negativeMarksOverride: null,
-        });
-      }
-    }
 
     let qByIntId = new Map<number, QuestionLike>();
     const qById = new Map<string, QuestionLike>();
@@ -537,7 +459,7 @@ export async function getWorkspaceData() {
             users: allUsersCount,
             questions: adminSummaryQuestions,
             totalQuestions: totalActiveQuestionCount,
-            hasMore: dbSummaryResult.hasMore,
+            hasMore: totalActiveQuestionCount > 0,
             activeUsers: new Set(recent.map((a) => a.userId)).size,
           }
         : null,

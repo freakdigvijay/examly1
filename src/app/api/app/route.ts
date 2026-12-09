@@ -1580,7 +1580,8 @@ export async function POST(request: NextRequest) {
       if (action === "adminExamGetAssigned") {
         const examId = String(body.examId ?? "").trim();
         if (!examId) return error("Exam ID is required.");
-        const detail = await getAdminExamAssignedDetail(examId);
+        const idsOnly = Boolean(body.idsOnly);
+        const detail = await getAdminExamAssignedDetail(examId, undefined, idsOnly);
         return NextResponse.json({
           ok: true,
           mappings: detail.mappings,

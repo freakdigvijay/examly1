@@ -648,16 +648,35 @@ export default function AdminView({
   const [pickerSubjectId, setPickerSubjectId] = useState("");
   const [pickerTopicIds, setPickerTopicIds] = useState<string[]>([]);
   const [pickerTags, setPickerTags] = useState<string[]>([]);
+  const [pickerTagText, setPickerTagText] = useState("");
   const [pickerDifficulty, setPickerDifficulty] = useState("");
   const [pickerImportSheet, setPickerImportSheet] = useState("");
   const [pickerSearch, setPickerSearch] = useState("");
   const [pickerPage, setPickerPage] = useState(1);
   const [pickerServerQuestions, setPickerServerQuestions] = useState<Question[] | null>(null);
-  const [pickerServerHasMore, setPickerServerHasMore] = useState(true);
+  const [pickerServerHasMore, setPickerServerHasMore] = useState(false);
+  const [pickerHasFetched, setPickerHasFetched] = useState(false);
+  const [pickerFiltersDirty, setPickerFiltersDirty] = useState(false);
   const [pickerLoadingPage, setPickerLoadingPage] = useState(false);
   const pickerStaticOffsetMapRef = useRef<Record<number, number>>({ 1: 0 });
+  const pickerActiveFiltersRef = useRef<{
+    subjectId: string;
+    topicIds: string[];
+    difficulty: string;
+    tags: string[];
+    importSheet: string;
+    search: string;
+  }>({
+    subjectId: "",
+    topicIds: [],
+    difficulty: "",
+    tags: [],
+    importSheet: "",
+    search: "",
+  });
   const [extraQuestionsById, setExtraQuestionsById] = useState<Record<string, Question>>({});
   const [examAssignedMappings, setExamAssignedMappings] = useState<Record<string, ExamQuestionMapping[]>>({});
+  const [examAssignedLoadedFull, setExamAssignedLoadedFull] = useState<Record<string, boolean>>({});
   const [pickerSelectedIds, setPickerSelectedIds] = useState<string[]>([]);
   const [pickerMarksOverride, setPickerMarksOverride] = useState("");
   const [pickerNegOverride, setPickerNegOverride] = useState("");
@@ -734,8 +753,23 @@ export default function AdminView({
   const [qbTargetExamId, setQbTargetExamId] = useState("");
   const [viewingQuestion, setViewingQuestion] = useState<Question | null>(null);
   const [serverPagedQuestions, setServerPagedQuestions] = useState<Question[] | null>(null);
-  const [serverHasMore, setServerHasMore] = useState(true);
+  const [serverHasMore, setServerHasMore] = useState(false);
+  const [qbHasFetched, setQbHasFetched] = useState(false);
+  const [qbFiltersDirty, setQbFiltersDirty] = useState(false);
   const staticOffsetMapRef = useRef<Record<number, number>>({ 1: 0 });
+  const qbActiveFiltersRef = useRef<{
+    subjectId: string;
+    topicId: string;
+    difficulty: string;
+    importSheetFilter: string;
+    search: string;
+  }>({
+    subjectId: "",
+    topicId: "",
+    difficulty: "",
+    importSheetFilter: "",
+    search: "",
+  });
   const [qbLoadingPage, setQbLoadingPage] = useState(false);
   const [forceDeletePrompt, setForceDeletePrompt] = useState<{
     mode: "single" | "bulk";
@@ -843,10 +877,17 @@ export default function AdminView({
     return map;
   }, [allQuestions, extraQuestionsById]);
 
+  const discoveredQuestions = useMemo(() => {
+    const map = new Map<string, Question>();
+    for (const q of Object.values(extraQuestionsById)) map.set(q.id, q);
+    for (const q of allQuestions) map.set(q.id, q);
+    return Array.from(map.values());
+  }, [allQuestions, extraQuestionsById]);
+
   const { importSheetGroups, sourceGroups, sheetFilterOptions } = useMemo(() => {
     const sheetCounts = new Map<string, number>();
     const sourceCounts = new Map<string, number>();
-    for (const q of allQuestions) {
+    for (const q of discoveredQuestions) {
       const sheet = q.importSheet ? q.importSheet.trim() : "";
       const src = q.source ? q.source.trim() : "";
       if (sheet) sheetCounts.set(sheet, (sheetCounts.get(sheet) ?? 0) + 1);
@@ -863,7 +904,7 @@ export default function AdminView({
       sourceGroups: sources,
       sheetFilterOptions: [...sheets, ...sources],
     };
-  }, [allQuestions]);
+  }, [discoveredQuestions]);
 
   // Map questionId -> active exams using it
   const examsUsingQuestionMap = useMemo(() => {
@@ -928,79 +969,94 @@ export default function AdminView({
 
   const QB_PAGE_SIZE = 15;
 
-  useEffect(() => {
-    staticOffsetMapRef.current = { 1: 0 };
-  }, [qbSubjectFilter, qbTopicFilter, qbDiffFilter, qbImportSheetFilter, qbSearch]);
-
-  useEffect(() => {
-    if (!hasMoreQuestions || adminTab !== "Question Bank" || qbSubView !== "table") {
-      return;
-    }
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      setQbLoadingPage(true);
-      void fetch("/api/app", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "adminListQuestions",
-          page: qbPage,
-          pageSize: QB_PAGE_SIZE,
-          staticOffset: staticOffsetMapRef.current[qbPage],
-          subjectId: qbSubjectFilter || undefined,
-          topicId: qbTopicFilter || undefined,
-          difficulty: qbDiffFilter || undefined,
-          importSheet: qbImportSheetFilter.startsWith("sheet:") ? qbImportSheetFilter.slice(6) : undefined,
-          source: qbImportSheetFilter.startsWith("source:") ? qbImportSheetFilter.slice(7) : undefined,
-          search: qbSearch.trim() || undefined,
-        }),
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((res: { questions?: Question[]; hasMore?: boolean; nextStaticOffset?: number } | null) => {
-          if (cancelled || !res) return;
-          if (Array.isArray(res.questions)) {
-            setServerPagedQuestions(res.questions);
-            setServerHasMore(Boolean(res.hasMore));
-            if (typeof res.nextStaticOffset === "number") {
-              staticOffsetMapRef.current[qbPage + 1] = res.nextStaticOffset;
-            }
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (!cancelled) setQbLoadingPage(false);
-        });
-    }, qbSearch.trim() ? 220 : 0);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [
-    hasMoreQuestions,
-    adminTab,
-    qbSubView,
-    qbPage,
-    qbSubjectFilter,
-    qbTopicFilter,
-    qbDiffFilter,
-    qbImportSheetFilter,
-    qbSearch,
-    allQuestions,
-  ]);
-
   const hasAnyQbFilter = Boolean(
     qbSearch.trim() || qbSubjectFilter || qbTopicFilter || qbDiffFilter || qbImportSheetFilter
   );
-  const isServerPaged = Boolean(hasMoreQuestions && serverPagedQuestions);
+
+  const fetchQbPage = useCallback(
+    async (
+      targetPage: number,
+      overrideFilters?: {
+        subjectId: string;
+        topicId: string;
+        difficulty: string;
+        importSheetFilter: string;
+        search: string;
+      }
+    ) => {
+      const filters = overrideFilters ?? {
+        subjectId: qbSubjectFilter,
+        topicId: qbTopicFilter,
+        difficulty: qbDiffFilter,
+        importSheetFilter: qbImportSheetFilter,
+        search: qbSearch.trim(),
+      };
+      if (overrideFilters || targetPage === 1) {
+        qbActiveFiltersRef.current = filters;
+        if (targetPage === 1) {
+          staticOffsetMapRef.current = { 1: 0 };
+        }
+      }
+      setQbLoadingPage(true);
+      try {
+        const importSheetVal = filters.importSheetFilter.startsWith("sheet:")
+          ? filters.importSheetFilter.slice(6)
+          : !filters.importSheetFilter.startsWith("source:") && filters.importSheetFilter
+            ? filters.importSheetFilter
+            : undefined;
+        const sourceVal = filters.importSheetFilter.startsWith("source:")
+          ? filters.importSheetFilter.slice(7)
+          : undefined;
+        const r = await fetch("/api/app", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "adminListQuestions",
+            page: targetPage,
+            pageSize: QB_PAGE_SIZE,
+            staticOffset: staticOffsetMapRef.current[targetPage],
+            subjectId: filters.subjectId || undefined,
+            topicId: filters.topicId || undefined,
+            difficulty: filters.difficulty || undefined,
+            importSheet: importSheetVal,
+            source: sourceVal,
+            search: filters.search || undefined,
+          }),
+        });
+        const res = r.ok
+          ? ((await r.json()) as { questions?: Question[]; hasMore?: boolean; nextStaticOffset?: number })
+          : null;
+        if (res && Array.isArray(res.questions)) {
+          mergeExtraQuestions(res.questions);
+          setServerPagedQuestions(res.questions);
+          setServerHasMore(Boolean(res.hasMore));
+          setQbPage(targetPage);
+          setQbHasFetched(true);
+          setQbFiltersDirty(false);
+          if (typeof res.nextStaticOffset === "number") {
+            staticOffsetMapRef.current[targetPage + 1] = res.nextStaticOffset;
+          }
+        }
+      } catch {
+        // Keep existing state on network error
+      } finally {
+        setQbLoadingPage(false);
+      }
+    },
+    [qbSubjectFilter, qbTopicFilter, qbDiffFilter, qbImportSheetFilter, qbSearch, mergeExtraQuestions]
+  );
+
+  const isServerPaged = Boolean(hasMoreQuestions && serverPagedQuestions !== null);
   const qbTotalPages = Math.max(1, Math.ceil(filteredQuestions.length / QB_PAGE_SIZE));
   const safeQbPage = isServerPaged ? qbPage : Math.min(qbPage, qbTotalPages);
   const pagedQuestions = useMemo(
     () =>
       isServerPaged && serverPagedQuestions
         ? serverPagedQuestions
-        : filteredQuestions.slice((safeQbPage - 1) * QB_PAGE_SIZE, safeQbPage * QB_PAGE_SIZE),
-    [isServerPaged, serverPagedQuestions, filteredQuestions, safeQbPage]
+        : hasMoreQuestions
+          ? []
+          : filteredQuestions.slice((safeQbPage - 1) * QB_PAGE_SIZE, safeQbPage * QB_PAGE_SIZE),
+    [isServerPaged, serverPagedQuestions, hasMoreQuestions, filteredQuestions, safeQbPage]
   );
 
   // Form cascading topic & subtopics
@@ -1014,20 +1070,20 @@ export default function AdminView({
   );
 
   const refreshExamAssigned = useCallback(
-    async (examId: string) => {
+    async (examId: string, idsOnly = false) => {
       if (!examId) return;
       try {
         const r = await fetch("/api/app", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "adminExamGetAssigned", examId }),
+          body: JSON.stringify({ action: "adminExamGetAssigned", examId, idsOnly }),
         });
         if (!r.ok) return;
         const res = (await r.json()) as {
           mappings?: ExamQuestionMapping[];
           questions?: Question[];
         };
-        if (Array.isArray(res.questions)) {
+        if (Array.isArray(res.questions) && res.questions.length > 0) {
           mergeExtraQuestions(res.questions);
         }
         if (Array.isArray(res.mappings)) {
@@ -1035,6 +1091,9 @@ export default function AdminView({
             ...prev,
             [examId]: res.mappings!,
           }));
+        }
+        if (!idsOnly) {
+          setExamAssignedLoadedFull((prev) => ({ ...prev, [examId]: true }));
         }
       } catch {
         // Silent fallback to workspace data
@@ -1045,16 +1104,26 @@ export default function AdminView({
 
   useEffect(() => {
     if (!builderExamId) return;
+    const needFull = builderTab === "assigned";
+    const alreadyHasMappings = Boolean(examAssignedMappings[builderExamId]);
+    const alreadyLoadedFull = Boolean(examAssignedLoadedFull[builderExamId]);
+    if (needFull && alreadyLoadedFull) return;
+    if (!needFull && alreadyHasMappings) return;
+
     let cancelled = false;
     void fetch("/api/app", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "adminExamGetAssigned", examId: builderExamId }),
+      body: JSON.stringify({
+        action: "adminExamGetAssigned",
+        examId: builderExamId,
+        idsOnly: !needFull,
+      }),
     })
       .then((r) => (r.ok ? r.json() : null))
       .then((res: { mappings?: ExamQuestionMapping[]; questions?: Question[] } | null) => {
         if (cancelled || !res) return;
-        if (Array.isArray(res.questions)) {
+        if (Array.isArray(res.questions) && res.questions.length > 0) {
           mergeExtraQuestions(res.questions);
         }
         if (Array.isArray(res.mappings)) {
@@ -1063,12 +1132,15 @@ export default function AdminView({
             [builderExamId]: res.mappings!,
           }));
         }
+        if (needFull) {
+          setExamAssignedLoadedFull((prev) => ({ ...prev, [builderExamId]: true }));
+        }
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [builderExamId, mergeExtraQuestions]);
+  }, [builderExamId, builderTab, examAssignedMappings, examAssignedLoadedFull, mergeExtraQuestions]);
 
   // Exam Question Builder data
   const builderExam = useMemo(() => data.exams.find((e) => e.id === builderExamId) || null, [data.exams, builderExamId]);
@@ -1105,7 +1177,7 @@ export default function AdminView({
 
   const availablePickerTags = useMemo(() => {
     const counts = new Map<string, { label: string; count: number }>();
-    for (const q of allQuestions) {
+    for (const q of discoveredQuestions) {
       if (pickerSubjectId && q.subjectId !== pickerSubjectId) continue;
       for (const rawTag of q.tags ?? []) {
         const clean = String(rawTag ?? "").trim();
@@ -1117,7 +1189,23 @@ export default function AdminView({
       }
     }
     return Array.from(counts.values()).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
-  }, [allQuestions, pickerSubjectId]);
+  }, [discoveredQuestions, pickerSubjectId]);
+
+  const effectivePickerTags = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          [
+            ...pickerTags,
+            ...pickerTagText
+              .split(",")
+              .map((tg) => tg.trim())
+              .filter(Boolean),
+          ].filter(Boolean)
+        )
+      ),
+    [pickerTags, pickerTagText]
+  );
 
   const pickerMatchingQuestions = useMemo(() => {
     const term = pickerSearch.trim().toLowerCase();
@@ -1125,16 +1213,19 @@ export default function AdminView({
       if (pickerSubjectId && q.subjectId !== pickerSubjectId) return false;
       if (pickerTopicIds.length > 0 && (!q.topicId || !pickerTopicIds.includes(q.topicId))) return false;
       if (pickerDifficulty && q.difficulty !== pickerDifficulty) return false;
-      if (pickerImportSheet) {
-        if (pickerImportSheet.startsWith("sheet:")) {
-          if ((q.importSheet ?? "").trim() !== pickerImportSheet.slice(6)) return false;
-        } else if (pickerImportSheet.startsWith("source:")) {
-          if ((q.source ?? "").trim() !== pickerImportSheet.slice(7)) return false;
+      if (pickerImportSheet.trim()) {
+        const val = pickerImportSheet.trim();
+        if (val.startsWith("sheet:")) {
+          if ((q.importSheet ?? "").trim() !== val.slice(6)) return false;
+        } else if (val.startsWith("source:")) {
+          if ((q.source ?? "").trim() !== val.slice(7)) return false;
+        } else if ((q.importSheet ?? "").trim().toLowerCase() !== val.toLowerCase()) {
+          return false;
         }
       }
-      if (pickerTags.length > 0) {
+      if (effectivePickerTags.length > 0) {
         const qTagKeys = (q.tags ?? []).map((tg) => tg.trim().toLowerCase());
-        const hasMatch = pickerTags.some((pt) => qTagKeys.includes(pt.trim().toLowerCase()));
+        const hasMatch = effectivePickerTags.some((pt) => qTagKeys.includes(pt.trim().toLowerCase()));
         if (!hasMatch) return false;
       }
       if (!term) return true;
@@ -1144,78 +1235,111 @@ export default function AdminView({
         .toLowerCase()
         .includes(term);
     });
-  }, [allQuestions, pickerSubjectId, pickerTopicIds, pickerDifficulty, pickerImportSheet, pickerTags, pickerSearch, subjectMap, topicMap]);
+  }, [allQuestions, pickerSubjectId, pickerTopicIds, pickerDifficulty, pickerImportSheet, effectivePickerTags, pickerSearch, subjectMap, topicMap]);
 
-  const PICKER_PAGE_SIZE = 50;
-
-  useEffect(() => {
-    pickerStaticOffsetMapRef.current = { 1: 0 };
-  }, [pickerSubjectId, pickerTopicIds, pickerDifficulty, pickerImportSheet, pickerTags, pickerSearch, builderExamId]);
-
-  useEffect(() => {
-    if (!hasMoreQuestions || !builderExamId || builderTab !== "pick") {
-      return;
-    }
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      setPickerLoadingPage(true);
-      void fetch("/api/app", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "adminListQuestions",
-          page: pickerPage,
-          pageSize: PICKER_PAGE_SIZE,
-          staticOffset: pickerStaticOffsetMapRef.current[pickerPage],
-          subjectId: pickerSubjectId || undefined,
-          topicIds: pickerTopicIds.length > 0 ? pickerTopicIds : undefined,
-          difficulty: pickerDifficulty || undefined,
-          tags: pickerTags.length > 0 ? pickerTags : undefined,
-          importSheet: pickerImportSheet.startsWith("sheet:") ? pickerImportSheet.slice(6) : undefined,
-          source: pickerImportSheet.startsWith("source:") ? pickerImportSheet.slice(7) : undefined,
-          search: pickerSearch.trim() || undefined,
-        }),
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((res: { questions?: Question[]; hasMore?: boolean; nextStaticOffset?: number } | null) => {
-          if (cancelled || !res) return;
-          if (Array.isArray(res.questions)) {
-            mergeExtraQuestions(res.questions);
-            setPickerServerQuestions(res.questions);
-            setPickerServerHasMore(Boolean(res.hasMore));
-            if (typeof res.nextStaticOffset === "number") {
-              pickerStaticOffsetMapRef.current[pickerPage + 1] = res.nextStaticOffset;
-            }
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (!cancelled) setPickerLoadingPage(false);
-        });
-    }, pickerSearch.trim() ? 220 : 0);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [
-    hasMoreQuestions,
-    builderExamId,
-    builderTab,
-    pickerPage,
-    pickerSubjectId,
-    pickerTopicIds,
-    pickerDifficulty,
-    pickerImportSheet,
-    pickerTags,
-    pickerSearch,
-    allQuestions,
-    mergeExtraQuestions,
-  ]);
+  const PICKER_PAGE_SIZE = 25;
 
   const hasAnyPickerFilter = Boolean(
-    pickerSearch.trim() || pickerSubjectId || pickerTopicIds.length > 0 || pickerDifficulty || pickerImportSheet || pickerTags.length > 0
+    pickerSearch.trim() ||
+      pickerSubjectId ||
+      pickerTopicIds.length > 0 ||
+      pickerDifficulty ||
+      pickerImportSheet.trim() ||
+      effectivePickerTags.length > 0
   );
+
+  const fetchPickerPage = useCallback(
+    async (
+      targetPage: number,
+      overrideFilters?: {
+        subjectId: string;
+        topicIds: string[];
+        difficulty: string;
+        tags: string[];
+        importSheet: string;
+        search: string;
+      }
+    ) => {
+      const filters = overrideFilters ?? {
+        subjectId: pickerSubjectId,
+        topicIds: pickerTopicIds,
+        difficulty: pickerDifficulty,
+        tags: effectivePickerTags,
+        importSheet: pickerImportSheet.trim(),
+        search: pickerSearch.trim(),
+      };
+      if (overrideFilters || targetPage === 1) {
+        pickerActiveFiltersRef.current = filters;
+        if (targetPage === 1) {
+          pickerStaticOffsetMapRef.current = { 1: 0 };
+        }
+      }
+
+      if (!hasMoreQuestions) {
+        setPickerPage(targetPage);
+        setPickerHasFetched(true);
+        setPickerFiltersDirty(false);
+        return;
+      }
+
+      setPickerLoadingPage(true);
+      try {
+        const sheetInput = filters.importSheet;
+        const importSheetVal = sheetInput.startsWith("sheet:")
+          ? sheetInput.slice(6)
+          : !sheetInput.startsWith("source:") && sheetInput
+            ? sheetInput
+            : undefined;
+        const sourceVal = sheetInput.startsWith("source:") ? sheetInput.slice(7) : undefined;
+        const r = await fetch("/api/app", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "adminListQuestions",
+            page: targetPage,
+            pageSize: PICKER_PAGE_SIZE,
+            staticOffset: pickerStaticOffsetMapRef.current[targetPage],
+            subjectId: filters.subjectId || undefined,
+            topicIds: filters.topicIds.length > 0 ? filters.topicIds : undefined,
+            difficulty: filters.difficulty || undefined,
+            tags: filters.tags.length > 0 ? filters.tags : undefined,
+            importSheet: importSheetVal,
+            source: sourceVal,
+            search: filters.search || undefined,
+          }),
+        });
+        const res = r.ok
+          ? ((await r.json()) as { questions?: Question[]; hasMore?: boolean; nextStaticOffset?: number })
+          : null;
+        if (res && Array.isArray(res.questions)) {
+          mergeExtraQuestions(res.questions);
+          setPickerServerQuestions(res.questions);
+          setPickerServerHasMore(Boolean(res.hasMore));
+          setPickerPage(targetPage);
+          setPickerHasFetched(true);
+          setPickerFiltersDirty(false);
+          if (typeof res.nextStaticOffset === "number") {
+            pickerStaticOffsetMapRef.current[targetPage + 1] = res.nextStaticOffset;
+          }
+        }
+      } catch {
+        // Keep current results if request failed
+      } finally {
+        setPickerLoadingPage(false);
+      }
+    },
+    [
+      hasMoreQuestions,
+      pickerSubjectId,
+      pickerTopicIds,
+      pickerDifficulty,
+      effectivePickerTags,
+      pickerImportSheet,
+      pickerSearch,
+      mergeExtraQuestions,
+    ]
+  );
+
   const isPickerServerPaged = Boolean(hasMoreQuestions && pickerServerQuestions !== null);
   const pickerTotalPages = Math.max(1, Math.ceil(pickerMatchingQuestions.length / PICKER_PAGE_SIZE));
   const safePickerPage = isPickerServerPaged ? pickerPage : Math.min(pickerPage, pickerTotalPages);
@@ -1223,8 +1347,10 @@ export default function AdminView({
     () =>
       isPickerServerPaged && pickerServerQuestions
         ? pickerServerQuestions
-        : pickerMatchingQuestions.slice((safePickerPage - 1) * PICKER_PAGE_SIZE, safePickerPage * PICKER_PAGE_SIZE),
-    [isPickerServerPaged, pickerServerQuestions, pickerMatchingQuestions, safePickerPage]
+        : hasMoreQuestions
+          ? []
+          : pickerMatchingQuestions.slice((safePickerPage - 1) * PICKER_PAGE_SIZE, safePickerPage * PICKER_PAGE_SIZE),
+    [isPickerServerPaged, pickerServerQuestions, hasMoreQuestions, pickerMatchingQuestions, safePickerPage]
   );
 
   const pickerSelectedTotalMarks = useMemo(
@@ -1245,26 +1371,53 @@ export default function AdminView({
   }, [data.topics, mockTestForm.subjectIds]);
 
   const mockFormPoolStats = useMemo(() => {
-    const mappedExamQIds = mockTestForm.examId
-      ? new Set(
-          (data.examQuestions ?? [])
-            .filter((m) => m.examId === mockTestForm.examId && !m.deleted)
-            .map((m) => m.questionId)
-        )
-      : null;
-    const pool = allQuestions.filter((q) => {
-      if (mappedExamQIds && !mappedExamQIds.has(q.id) && q.examId !== mockTestForm.examId) return false;
-      if (mockTestForm.subjectIds.length > 0 && !mockTestForm.subjectIds.includes(q.subjectId)) return false;
-      if (mockTestForm.topicIds.length > 0 && (!q.topicId || !mockTestForm.topicIds.includes(q.topicId))) return false;
-      return true;
-    });
+    if (allQuestions.length > 0) {
+      const mappedExamQIds = mockTestForm.examId
+        ? new Set(
+            (data.examQuestions ?? [])
+              .filter((m) => m.examId === mockTestForm.examId && !m.deleted)
+              .map((m) => m.questionId)
+          )
+        : null;
+      const pool = allQuestions.filter((q) => {
+        if (mappedExamQIds && !mappedExamQIds.has(q.id) && q.examId !== mockTestForm.examId) return false;
+        if (mockTestForm.subjectIds.length > 0 && !mockTestForm.subjectIds.includes(q.subjectId)) return false;
+        if (mockTestForm.topicIds.length > 0 && (!q.topicId || !mockTestForm.topicIds.includes(q.topicId))) return false;
+        return true;
+      });
+      return {
+        total: pool.length,
+        easy: pool.filter((q) => q.difficulty === "Easy").length,
+        medium: pool.filter((q) => q.difficulty === "Medium").length,
+        hard: pool.filter((q) => q.difficulty === "Hard").length,
+      };
+    }
+
+    let estimatedTotal = totalBankQuestions;
+    if (mockTestForm.subjectIds.length > 0) {
+      estimatedTotal = mockTestForm.subjectIds.reduce(
+        (sum, sid) => sum + (data.subjectQuestionCounts?.[sid] ?? 0),
+        0
+      );
+    } else if (mockTestForm.examId) {
+      estimatedTotal = data.examQuestionCounts?.[mockTestForm.examId] ?? 0;
+    }
     return {
-      total: pool.length,
-      easy: pool.filter((q) => q.difficulty === "Easy").length,
-      medium: pool.filter((q) => q.difficulty === "Medium").length,
-      hard: pool.filter((q) => q.difficulty === "Hard").length,
+      total: estimatedTotal,
+      easy: null as number | null,
+      medium: null as number | null,
+      hard: null as number | null,
     };
-  }, [allQuestions, data.examQuestions, mockTestForm.examId, mockTestForm.subjectIds, mockTestForm.topicIds]);
+  }, [
+    allQuestions,
+    data.examQuestions,
+    data.subjectQuestionCounts,
+    data.examQuestionCounts,
+    totalBankQuestions,
+    mockTestForm.examId,
+    mockTestForm.subjectIds,
+    mockTestForm.topicIds,
+  ]);
 
   // Bulk Import CSV & JSON preview
   const csvRecords = useMemo(
@@ -1348,13 +1501,16 @@ export default function AdminView({
     setPickerSubjectId("");
     setPickerTopicIds([]);
     setPickerTags([]);
+    setPickerTagText("");
     setPickerDifficulty("");
     setPickerImportSheet("");
     setPickerSearch("");
     setPickerPage(1);
     pickerStaticOffsetMapRef.current = { 1: 0 };
     setPickerServerQuestions(null);
-    setPickerServerHasMore(true);
+    setPickerServerHasMore(false);
+    setPickerHasFetched(false);
+    setPickerFiltersDirty(false);
     setPickerSelectedIds([]);
     setPickerMarksOverride("");
     setPickerNegOverride("");
@@ -1362,6 +1518,10 @@ export default function AdminView({
   };
 
   const selectAllMatchingForPicker = () => {
+    if (hasMoreQuestions && !hasAnyPickerFilter && !pickerHasFetched) {
+      setNotice("Please select at least one filter (or fetch questions) first to minimize D1 database reads.");
+      return;
+    }
     if (!hasMoreQuestions) {
       const availableIds = pickerMatchingQuestions
         .filter((q) => !assignedQuestionIdSet.has(q.id))
@@ -1375,6 +1535,13 @@ export default function AdminView({
       return;
     }
     void run(async () => {
+      const sheetInput = pickerImportSheet.trim();
+      const importSheetVal = sheetInput.startsWith("sheet:")
+        ? sheetInput.slice(6)
+        : !sheetInput.startsWith("source:") && sheetInput
+          ? sheetInput
+          : undefined;
+      const sourceVal = sheetInput.startsWith("source:") ? sheetInput.slice(7) : undefined;
       const res = (await post({
         action: "adminExamMatchIds",
         examId: builderExamId,
@@ -1383,9 +1550,9 @@ export default function AdminView({
         subjectId: pickerSubjectId || undefined,
         topicIds: pickerTopicIds.length > 0 ? pickerTopicIds : undefined,
         difficulty: pickerDifficulty || undefined,
-        tags: pickerTags.length > 0 ? pickerTags : undefined,
-        importSheet: pickerImportSheet.startsWith("sheet:") ? pickerImportSheet.slice(6) : undefined,
-        source: pickerImportSheet.startsWith("source:") ? pickerImportSheet.slice(7) : undefined,
+        tags: effectivePickerTags.length > 0 ? effectivePickerTags : undefined,
+        importSheet: importSheetVal,
+        source: sourceVal,
         search: pickerSearch.trim() || undefined,
       })) as { questionIds?: string[]; questions?: Question[]; totalMatchingCount?: number; hasMoreMatching?: boolean };
       if (Array.isArray(res.questions)) mergeExtraQuestions(res.questions);
@@ -1402,6 +1569,10 @@ export default function AdminView({
   };
 
   const autoPickCombination = () => {
+    if (hasMoreQuestions && !hasAnyPickerFilter && !pickerHasFetched) {
+      setNotice("Please select at least one filter (Subject, Topic, Difficulty, Sheet, or Search) before auto-picking.");
+      return;
+    }
     const wantEasy = Math.max(0, Math.round(Number(comboEasy) || 0));
     const wantMed = Math.max(0, Math.round(Number(comboMedium) || 0));
     const wantHard = Math.max(0, Math.round(Number(comboHard) || 0));
@@ -1433,6 +1604,13 @@ export default function AdminView({
     }
 
     void run(async () => {
+      const sheetInput = pickerImportSheet.trim();
+      const importSheetVal = sheetInput.startsWith("sheet:")
+        ? sheetInput.slice(6)
+        : !sheetInput.startsWith("source:") && sheetInput
+          ? sheetInput
+          : undefined;
+      const sourceVal = sheetInput.startsWith("source:") ? sheetInput.slice(7) : undefined;
       const res = (await post({
         action: "adminExamMatchIds",
         examId: builderExamId,
@@ -1444,9 +1622,9 @@ export default function AdminView({
         subjectId: pickerSubjectId || undefined,
         topicIds: pickerTopicIds.length > 0 ? pickerTopicIds : undefined,
         difficulty: pickerDifficulty || undefined,
-        tags: pickerTags.length > 0 ? pickerTags : undefined,
-        importSheet: pickerImportSheet.startsWith("sheet:") ? pickerImportSheet.slice(6) : undefined,
-        source: pickerImportSheet.startsWith("source:") ? pickerImportSheet.slice(7) : undefined,
+        tags: effectivePickerTags.length > 0 ? effectivePickerTags : undefined,
+        importSheet: importSheetVal,
+        source: sourceVal,
         search: pickerSearch.trim() || undefined,
       })) as { questionIds?: string[]; questions?: Question[] };
       if (Array.isArray(res.questions)) mergeExtraQuestions(res.questions);
@@ -2024,7 +2202,7 @@ export default function AdminView({
                 )}
                 {globalSubjects.map((s) => {
                   const subTopics = data.topics.filter((tp) => tp.subjectId === s.id);
-                  const qCount = allQuestions.filter((q) => q.subjectId === s.id).length;
+                  const qCount = data.subjectQuestionCounts?.[s.id] ?? allQuestions.filter((q) => q.subjectId === s.id).length;
                   return (
                     <div key={s.id} className="directory-item-block">
                       <div className="directory-item">
@@ -2156,7 +2334,7 @@ export default function AdminView({
                   {examSubs.length === 0 && <p className="directory-empty">Uses global Question Bank subjects or add exam-specific subjects on the left.</p>}
                   {examSubs.map((s: Subject) => {
                     const subTopics = data.topics.filter((tp: Topic) => tp.subjectId === s.id);
-                    const qCount = allQuestions.filter((q) => q.subjectId === s.id).length;
+                    const qCount = data.subjectQuestionCounts?.[s.id] ?? allQuestions.filter((q) => q.subjectId === s.id).length;
                     return (
                       <div key={s.id} className="directory-item-block">
                         <div className="directory-item">
@@ -2327,6 +2505,12 @@ export default function AdminView({
                     onChange={(e) => {
                       setQbSearch(e.target.value);
                       setQbPage(1);
+                      if (qbHasFetched) setQbFiltersDirty(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && hasAnyQbFilter && !qbLoadingPage) {
+                        void fetchQbPage(1);
+                      }
                     }}
                   />
                 </div>
@@ -2337,6 +2521,7 @@ export default function AdminView({
                     setQbSubjectFilter(e.target.value);
                     setQbTopicFilter("");
                     setQbPage(1);
+                    if (qbHasFetched) setQbFiltersDirty(true);
                   }}
                 >
                   <option value="">All Subjects</option>
@@ -2350,6 +2535,7 @@ export default function AdminView({
                   onChange={(e) => {
                     setQbTopicFilter(e.target.value);
                     setQbPage(1);
+                    if (qbHasFetched) setQbFiltersDirty(true);
                   }}
                 >
                   <option value="">All Topics</option>
@@ -2363,6 +2549,7 @@ export default function AdminView({
                   onChange={(e) => {
                     setQbDiffFilter(e.target.value);
                     setQbPage(1);
+                    if (qbHasFetched) setQbFiltersDirty(true);
                   }}
                 >
                   <option value="">All Difficulty</option>
@@ -2378,6 +2565,7 @@ export default function AdminView({
                       setQbImportSheetFilter(e.target.value);
                       setConfirmSheetDeleteKey("");
                       setQbPage(1);
+                      if (qbHasFetched) setQbFiltersDirty(true);
                     }}
                   >
                     <option value="">All Import Sheets / Sources</option>
@@ -2401,7 +2589,30 @@ export default function AdminView({
                     )}
                   </select>
                 )}
-                {(qbSearch || qbSubjectFilter || qbTopicFilter || qbDiffFilter || qbImportSheetFilter) && (
+                {hasMoreQuestions && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={qbLoadingPage || !hasAnyQbFilter}
+                      title={!hasAnyQbFilter ? "Select a Subject, Topic, Difficulty, Sheet, or Search filter first" : "Fetch matching questions"}
+                      onClick={() => void fetchQbPage(1)}
+                    >
+                      <Search size={13} /> {qbLoadingPage ? "Fetching..." : qbFiltersDirty ? "Re-Fetch" : "Fetch Questions"}
+                    </button>
+                    {!hasAnyQbFilter && (
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        disabled={qbLoadingPage}
+                        onClick={() => void fetchQbPage(1)}
+                      >
+                        Load Latest {QB_PAGE_SIZE}
+                      </button>
+                    )}
+                  </>
+                )}
+                {(qbSearch || qbSubjectFilter || qbTopicFilter || qbDiffFilter || qbImportSheetFilter || qbHasFetched) && (
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
@@ -2413,6 +2624,11 @@ export default function AdminView({
                       setQbImportSheetFilter("");
                       setConfirmSheetDeleteKey("");
                       setQbPage(1);
+                      setQbHasFetched(false);
+                      setQbFiltersDirty(false);
+                      setServerPagedQuestions(null);
+                      setServerHasMore(false);
+                      staticOffsetMapRef.current = { 1: 0 };
                     }}
                   >
                     <RotateCcw size={13} /> Reset
@@ -2847,7 +3063,9 @@ export default function AdminView({
                     {!pagedQuestions.length && (
                       <tr>
                         <td colSpan={9} className="qb-empty-cell">
-                          No questions match the current filters.
+                          {hasMoreQuestions && !qbHasFetched
+                            ? "Select Subject, Topic, Difficulty, or Search above and click Fetch Questions to load rows from the database (0 rows read until you fetch)."
+                            : "No questions match the current filters."}
                         </td>
                       </tr>
                     )}
@@ -2859,16 +3077,22 @@ export default function AdminView({
                 <span>
                   {qbLoadingPage
                     ? "Loading page..."
-                    : isServerPaged
-                      ? `Showing ${pagedQuestions.length ? (safeQbPage - 1) * QB_PAGE_SIZE + 1 : 0}–${(safeQbPage - 1) * QB_PAGE_SIZE + pagedQuestions.length}${!hasAnyQbFilter && totalBankQuestions > 0 ? ` of ${totalBankQuestions}` : ""} question(s)${serverHasMore ? " · More available" : ""}`
-                      : `Showing ${filteredQuestions.length ? (safeQbPage - 1) * QB_PAGE_SIZE + 1 : 0}–${Math.min(safeQbPage * QB_PAGE_SIZE, filteredQuestions.length)} of ${filteredQuestions.length} question(s)`}
+                    : hasMoreQuestions && !qbHasFetched
+                      ? `Total in Bank: ${totalBankQuestions} · Select filters & click Fetch Questions`
+                      : isServerPaged
+                        ? `Showing ${pagedQuestions.length ? (safeQbPage - 1) * QB_PAGE_SIZE + 1 : 0}–${(safeQbPage - 1) * QB_PAGE_SIZE + pagedQuestions.length}${!hasAnyQbFilter && totalBankQuestions > 0 ? ` of ${totalBankQuestions}` : ""} question(s)${serverHasMore ? " · More available" : ""}`
+                        : `Showing ${filteredQuestions.length ? (safeQbPage - 1) * QB_PAGE_SIZE + 1 : 0}–${Math.min(safeQbPage * QB_PAGE_SIZE, filteredQuestions.length)} of ${filteredQuestions.length} question(s)`}
                 </span>
                 <div className="qb-page-btns">
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
-                    disabled={safeQbPage <= 1 || qbLoadingPage}
-                    onClick={() => setQbPage((p) => Math.max(1, p - 1))}
+                    disabled={safeQbPage <= 1 || qbLoadingPage || (hasMoreQuestions && !qbHasFetched)}
+                    onClick={() => {
+                      const prevPage = Math.max(1, safeQbPage - 1);
+                      if (isServerPaged) void fetchQbPage(prevPage, qbActiveFiltersRef.current);
+                      else setQbPage(prevPage);
+                    }}
                   >
                     Previous
                   </button>
@@ -2878,10 +3102,11 @@ export default function AdminView({
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
-                    disabled={(isServerPaged ? !serverHasMore : safeQbPage >= qbTotalPages) || qbLoadingPage}
-                    onClick={() =>
-                      setQbPage((p) => (isServerPaged ? p + 1 : Math.min(qbTotalPages, p + 1)))
-                    }
+                    disabled={(isServerPaged ? !serverHasMore : hasMoreQuestions || safeQbPage >= qbTotalPages) || qbLoadingPage}
+                    onClick={() => {
+                      if (isServerPaged) void fetchQbPage(safeQbPage + 1, qbActiveFiltersRef.current);
+                      else setQbPage((p) => Math.min(qbTotalPages, p + 1));
+                    }}
                   >
                     Next
                   </button>
@@ -4134,7 +4359,9 @@ export default function AdminView({
                 </label>
               </div>
               <small style={{ color: "var(--muted)", marginTop: "6px", display: "block" }}>
-                Available in Bank for selected scope: {mockFormPoolStats.total} Qs (Easy: {mockFormPoolStats.easy} · Medium: {mockFormPoolStats.medium} · Hard: {mockFormPoolStats.hard})
+                {mockFormPoolStats.easy !== null
+                  ? `Available in Bank for selected scope: ${mockFormPoolStats.total} Qs (Easy: ${mockFormPoolStats.easy} · Medium: ${mockFormPoolStats.medium} · Hard: ${mockFormPoolStats.hard})`
+                  : `Available in Bank for selected scope: ~${mockFormPoolStats.total} Qs`}
               </small>
             </div>
 
@@ -4822,6 +5049,7 @@ export default function AdminView({
                             setPickerSubjectId(e.target.value);
                             setPickerTopicIds([]);
                             setPickerPage(1);
+                            if (pickerHasFetched) setPickerFiltersDirty(true);
                           }}
                         >
                           <option value="">All Subjects</option>
@@ -4837,6 +5065,7 @@ export default function AdminView({
                           onChange={(e) => {
                             setPickerDifficulty(e.target.value);
                             setPickerPage(1);
+                            if (pickerHasFetched) setPickerFiltersDirty(true);
                           }}
                         >
                           <option value="">All Difficulty Levels</option>
@@ -4847,49 +5076,70 @@ export default function AdminView({
                       </label>
                       <label className="field">
                         <span>3. Filter by Tag</span>
-                        <select
-                          value={pickerTags.length === 1 ? pickerTags[0] : ""}
+                        <input
+                          list="qb-picker-tag-options"
+                          placeholder="e.g. SSC CGL, 2024 (comma-separated)"
+                          value={pickerTagText}
                           onChange={(e) => {
-                            const val = e.target.value;
-                            setPickerTags(val ? [val] : []);
+                            setPickerTagText(e.target.value);
                             setPickerPage(1);
+                            if (pickerHasFetched) setPickerFiltersDirty(true);
                           }}
-                        >
-                          <option value="">All Tags ({availablePickerTags.length})</option>
-                          {availablePickerTags.map((tg) => (
-                            <option key={tg.label} value={tg.label}>
-                              {tg.label} ({tg.count})
-                            </option>
-                          ))}
-                        </select>
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && hasAnyPickerFilter && !pickerLoadingPage) {
+                              void fetchPickerPage(1);
+                            }
+                          }}
+                        />
+                        {availablePickerTags.length > 0 && (
+                          <datalist id="qb-picker-tag-options">
+                            {availablePickerTags.map((tg) => (
+                              <option key={tg.label} value={tg.label} />
+                            ))}
+                          </datalist>
+                        )}
                       </label>
-                      {sheetFilterOptions.length > 0 && (
-                        <label className="field">
-                          <span>Import Sheet / Source</span>
-                          <select
-                            value={pickerImportSheet}
-                            onChange={(e) => {
-                              setPickerImportSheet(e.target.value);
-                              setPickerPage(1);
-                            }}
-                          >
-                            <option value="">All Sheets / Sources</option>
+                      <label className="field">
+                        <span>4. Import Sheet / Source</span>
+                        <input
+                          list="qb-picker-sheet-options"
+                          placeholder="Exact sheet or source name..."
+                          value={pickerImportSheet}
+                          onChange={(e) => {
+                            setPickerImportSheet(e.target.value);
+                            setPickerPage(1);
+                            if (pickerHasFetched) setPickerFiltersDirty(true);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && hasAnyPickerFilter && !pickerLoadingPage) {
+                              void fetchPickerPage(1);
+                            }
+                          }}
+                        />
+                        {sheetFilterOptions.length > 0 && (
+                          <datalist id="qb-picker-sheet-options">
                             {sheetFilterOptions.map((opt) => (
                               <option key={opt.key} value={opt.key}>
                                 {opt.matchType === "importSheet" ? `Sheet: ${opt.name}` : `Source: ${opt.name}`} ({opt.count})
                               </option>
                             ))}
-                          </select>
-                        </label>
-                      )}
+                          </datalist>
+                        )}
+                      </label>
                       <label className="field">
-                        <span>4. Search Question Bank</span>
+                        <span>5. Search Question Bank</span>
                         <input
-                          placeholder="Search text, ID, or tag..."
+                          placeholder="Search text, ID, or subtopic..."
                           value={pickerSearch}
                           onChange={(e) => {
                             setPickerSearch(e.target.value);
                             setPickerPage(1);
+                            if (pickerHasFetched) setPickerFiltersDirty(true);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && hasAnyPickerFilter && !pickerLoadingPage) {
+                              void fetchPickerPage(1);
+                            }
                           }}
                         />
                       </label>
@@ -4911,6 +5161,7 @@ export default function AdminView({
                                     prev.includes(tp.id) ? prev.filter((id) => id !== tp.id) : [...prev, tp.id]
                                   );
                                   setPickerPage(1);
+                                  if (pickerHasFetched) setPickerFiltersDirty(true);
                                 }}
                               >
                                 {chosen && <Check size={12} />} {tp.name}
@@ -4924,7 +5175,7 @@ export default function AdminView({
                     {availablePickerTags.length > 0 && (
                       <div className="field">
                         <div className="qb-tag-filter-head">
-                          <span>Question Tags (Select one or multiple tags)</span>
+                          <span>Discovered Tags (Select one or multiple tags)</span>
                           {pickerTags.length > 0 && (
                             <button
                               type="button"
@@ -4932,6 +5183,7 @@ export default function AdminView({
                               onClick={() => {
                                 setPickerTags([]);
                                 setPickerPage(1);
+                                if (pickerHasFetched) setPickerFiltersDirty(true);
                               }}
                             >
                               Clear tags ({pickerTags.length})
@@ -4958,6 +5210,7 @@ export default function AdminView({
                                       : [...prev, tg.label];
                                   });
                                   setPickerPage(1);
+                                  if (pickerHasFetched) setPickerFiltersDirty(true);
                                 }}
                               >
                                 {chosen ? <Check size={12} /> : <Tag size={11} />} {tg.label} ({tg.count})
@@ -4967,6 +5220,61 @@ export default function AdminView({
                         </div>
                       </div>
                     )}
+
+                    <div className="qb-selection-actions" style={{ marginTop: "8px", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={pickerLoadingPage || !hasAnyPickerFilter}
+                          title={!hasAnyPickerFilter ? "Select Subject, Topic, Difficulty, Tag, Sheet, or Search first" : "Fetch matching questions"}
+                          onClick={() => void fetchPickerPage(1)}
+                        >
+                          <Search size={14} /> {pickerLoadingPage ? "Fetching..." : pickerFiltersDirty ? "Re-Fetch Questions" : "Fetch Matching Questions"}
+                        </button>
+                        {!hasAnyPickerFilter && hasMoreQuestions && (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            disabled={pickerLoadingPage}
+                            onClick={() => void fetchPickerPage(1)}
+                          >
+                            Browse Latest {PICKER_PAGE_SIZE} (Unfiltered)
+                          </button>
+                        )}
+                        {(hasAnyPickerFilter || pickerHasFetched) && (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            disabled={pickerLoadingPage}
+                            onClick={() => {
+                              setPickerSubjectId("");
+                              setPickerTopicIds([]);
+                              setPickerTags([]);
+                              setPickerTagText("");
+                              setPickerDifficulty("");
+                              setPickerImportSheet("");
+                              setPickerSearch("");
+                              setPickerPage(1);
+                              pickerStaticOffsetMapRef.current = { 1: 0 };
+                              setPickerServerQuestions(null);
+                              setPickerServerHasMore(false);
+                              setPickerHasFetched(false);
+                              setPickerFiltersDirty(false);
+                            }}
+                          >
+                            <RotateCcw size={13} /> Reset Filters
+                          </button>
+                        )}
+                      </div>
+                      <small style={{ color: pickerFiltersDirty ? "#b45309" : "var(--muted)" }}>
+                        {pickerFiltersDirty
+                          ? "Filters changed — click Re-Fetch Questions to load updated results."
+                          : !pickerHasFetched && hasMoreQuestions
+                            ? "Select filters above first, then click Fetch Matching Questions (0 DB rows read until clicked)."
+                            : `Showing ${PICKER_PAGE_SIZE} per page`}
+                      </small>
+                    </div>
 
                     <div className="qb-combo-bar">
                       <span><Sparkles size={14} /> Difficulty Combination Auto-Pick:</span>
@@ -4982,7 +5290,12 @@ export default function AdminView({
                         Hard
                         <input type="number" min="0" max="100" value={comboHard} onChange={(e) => setComboHard(e.target.value)} />
                       </label>
-                      <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={autoPickCombination}>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        disabled={busy || (hasMoreQuestions && !hasAnyPickerFilter && !pickerHasFetched)}
+                        onClick={autoPickCombination}
+                      >
                         Auto-Pick from Matching Pool
                       </button>
                     </div>
@@ -4992,9 +5305,11 @@ export default function AdminView({
                     <div>
                       <strong>{pickerSelectedIds.length} Selected</strong> · Total{" "}
                       <strong>{pickerSelectedTotalMarks}</strong> Marks (
-                      {isPickerServerPaged
-                        ? `Total Bank: ${totalBankQuestions} · Page ${safePickerPage}${pickerServerHasMore ? "+" : ""}`
-                        : `Matching pool: ${pickerMatchingQuestions.length}`}
+                      {!pickerHasFetched && hasMoreQuestions
+                        ? `Total Bank: ${totalBankQuestions} · Select filters & fetch`
+                        : isPickerServerPaged
+                          ? `Total Bank: ${totalBankQuestions} · Page ${safePickerPage}${pickerServerHasMore ? "+" : ""}`
+                          : `Matching pool: ${pickerMatchingQuestions.length}`}
                       )
                     </div>
                     <div className="qb-selection-actions">
@@ -5032,7 +5347,7 @@ export default function AdminView({
                       <button
                         type="button"
                         className="btn btn-outline btn-sm"
-                        disabled={busy}
+                        disabled={busy || (hasMoreQuestions && !hasAnyPickerFilter && !pickerHasFetched)}
                         onClick={selectAllMatchingForPicker}
                       >
                         Select All Available
@@ -5071,9 +5386,17 @@ export default function AdminView({
                   </div>
 
                   <div className="qb-picker-list">
-                    {pickerLoadingPage && pickerDisplayedQuestions.length === 0 ? (
+                    {hasMoreQuestions && !pickerHasFetched && !pickerLoadingPage ? (
                       <div className="qb-empty-builder">
-                        <p>Loading Question Bank page {safePickerPage}...</p>
+                        <Database size={28} />
+                        <p>
+                          Choose your <strong>Subject, Topics, Difficulty, Tag, Sheet, or Search</strong> filters above,
+                          then click <strong>Fetch Matching Questions</strong> to load results from the database.
+                        </p>
+                      </div>
+                    ) : pickerLoadingPage && pickerDisplayedQuestions.length === 0 ? (
+                      <div className="qb-empty-builder">
+                        <p>Fetching Question Bank page {safePickerPage}...</p>
                       </div>
                     ) : (
                       pickerDisplayedQuestions.map((q) => {
@@ -5124,7 +5447,7 @@ export default function AdminView({
                         );
                       })
                     )}
-                    {!pickerLoadingPage && pickerDisplayedQuestions.length === 0 && (
+                    {!pickerLoadingPage && (pickerHasFetched || !hasMoreQuestions) && pickerDisplayedQuestions.length === 0 && (
                       <div className="qb-empty-builder">
                         <p>No questions found in the Question Bank for these filters.</p>
                       </div>
@@ -5134,17 +5457,23 @@ export default function AdminView({
                   <div className="qb-pagination">
                     <span>
                       {pickerLoadingPage
-                        ? "Loading page..."
-                        : isPickerServerPaged
-                          ? `Showing ${pickerDisplayedQuestions.length ? (safePickerPage - 1) * PICKER_PAGE_SIZE + 1 : 0}–${(safePickerPage - 1) * PICKER_PAGE_SIZE + pickerDisplayedQuestions.length}${!hasAnyPickerFilter && totalBankQuestions > 0 ? ` of ${totalBankQuestions}` : ""} question(s)${pickerServerHasMore ? " · More available" : ""}`
-                          : `Showing ${pickerMatchingQuestions.length ? (safePickerPage - 1) * PICKER_PAGE_SIZE + 1 : 0}–${Math.min(safePickerPage * PICKER_PAGE_SIZE, pickerMatchingQuestions.length)} of ${pickerMatchingQuestions.length} question(s)`}
+                        ? "Fetching page..."
+                        : hasMoreQuestions && !pickerHasFetched
+                          ? `0 DB rows fetched · Total Bank: ${totalBankQuestions}`
+                          : isPickerServerPaged
+                            ? `Showing ${pickerDisplayedQuestions.length ? (safePickerPage - 1) * PICKER_PAGE_SIZE + 1 : 0}–${(safePickerPage - 1) * PICKER_PAGE_SIZE + pickerDisplayedQuestions.length}${!hasAnyPickerFilter && totalBankQuestions > 0 ? ` of ${totalBankQuestions}` : ""} question(s)${pickerServerHasMore ? " · More available" : ""}`
+                            : `Showing ${pickerMatchingQuestions.length ? (safePickerPage - 1) * PICKER_PAGE_SIZE + 1 : 0}–${Math.min(safePickerPage * PICKER_PAGE_SIZE, pickerMatchingQuestions.length)} of ${pickerMatchingQuestions.length} question(s)`}
                     </span>
                     <div className="qb-page-btns">
                       <button
                         type="button"
                         className="btn btn-outline btn-sm"
-                        disabled={safePickerPage <= 1 || pickerLoadingPage}
-                        onClick={() => setPickerPage((p) => Math.max(1, p - 1))}
+                        disabled={safePickerPage <= 1 || pickerLoadingPage || (hasMoreQuestions && !pickerHasFetched)}
+                        onClick={() => {
+                          const prevPage = Math.max(1, safePickerPage - 1);
+                          if (isPickerServerPaged) void fetchPickerPage(prevPage, pickerActiveFiltersRef.current);
+                          else setPickerPage(prevPage);
+                        }}
                       >
                         Previous
                       </button>
@@ -5154,10 +5483,11 @@ export default function AdminView({
                       <button
                         type="button"
                         className="btn btn-outline btn-sm"
-                        disabled={(isPickerServerPaged ? !pickerServerHasMore : safePickerPage >= pickerTotalPages) || pickerLoadingPage}
-                        onClick={() =>
-                          setPickerPage((p) => (isPickerServerPaged ? p + 1 : Math.min(pickerTotalPages, p + 1)))
-                        }
+                        disabled={(isPickerServerPaged ? !pickerServerHasMore : hasMoreQuestions || safePickerPage >= pickerTotalPages) || pickerLoadingPage}
+                        onClick={() => {
+                          if (isPickerServerPaged) void fetchPickerPage(safePickerPage + 1, pickerActiveFiltersRef.current);
+                          else setPickerPage((p) => Math.min(pickerTotalPages, p + 1));
+                        }}
                       >
                         Next
                       </button>

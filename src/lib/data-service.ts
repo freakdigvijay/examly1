@@ -1498,7 +1498,8 @@ export async function queryAdminDbQuestionSummaries(options: {
  */
 export async function getAdminExamAssignedDetail(
   examId: string,
-  staticAllInput?: QuestionLike[]
+  staticAllInput?: QuestionLike[],
+  idsOnly = false
 ): Promise<{
   mappings: Array<{
     id: string;
@@ -1584,6 +1585,13 @@ export async function getAdminExamAssignedDetail(
       marksOverride: null,
       negativeMarksOverride: null,
     });
+  }
+
+  if (idsOnly) {
+    return {
+      mappings,
+      questions: [],
+    };
   }
 
   const targetIds = Array.from(new Set(mappings.map((m) => m.questionId)));
