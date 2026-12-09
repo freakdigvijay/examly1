@@ -1,5 +1,13 @@
 import type { ExamDateItem, VacancyRow, SyllabusSection } from "@/db/schema";
 import type { dict, Lang } from "@/lib/i18n";
+export {
+  GUEST_MAX_QUESTIONS,
+  NEGATIVE_MARK_OPTIONS,
+  computeQuestionPenalty,
+  formatNegativeMarkTag,
+  normalizeNegativeMarkRatio,
+  resolveExamDefaultNegativeMark,
+} from "@/lib/negative-marking";
 
 export type Dict = (typeof dict)[Lang];
 
@@ -75,6 +83,7 @@ export type Exam = {
   description: string | null;
   icon: string;
   color: string;
+  defaultNegativeMark?: number;
   active: boolean;
   deleted?: boolean;
 };
@@ -138,6 +147,7 @@ export type Attempt = {
   responses: Record<string, Response>;
   duration: number;
   negativeMarking?: boolean;
+  negativeMarkRatio?: number;
   score: number | null;
   maxScore: number | null;
   correct: number | null;
@@ -238,6 +248,7 @@ export type MockTestTemplate = {
   mediumCount: number;
   hardCount: number;
   negativeMarking: boolean;
+  negativeMarkRatio?: number;
   active: boolean;
   createdAt: string;
   updatedAt: string;
@@ -256,6 +267,7 @@ export type WorkspaceData = {
     defaultTestDuration: number;
     defaultQuestionCount: number;
     defaultNegativeMarking: boolean;
+    defaultNegativeMarkRatio?: number;
     defaultDifficulty: string;
   };
   mockTests?: MockTestTemplate[];

@@ -22,8 +22,10 @@ import {
   type RawPostHiMap,
 } from "@/lib/static-data";
 import {
+  getAppStats,
   getDbQuestionOverridesByIds,
   getNextTopicSeq,
+  gradeQuestionsInMemory,
   invalidateQuestionStatsCache,
   pickRandomDbQuestionsByTopicSeq,
   queryAdminDbQuestionSummaries,
@@ -40,6 +42,11 @@ import {
   type AdminQuestionSummaryRow,
 } from "@/lib/data-service";
 import { questionIdToIntId } from "@/lib/question-ids";
+import {
+  GUEST_MAX_QUESTIONS,
+  normalizeNegativeMarkRatio,
+  resolveExamDefaultNegativeMark,
+} from "@/lib/negative-marking";
 
 export const dynamic = "force-dynamic";
 const error = (message: string, status = 400) => NextResponse.json({ error: message }, { status });
@@ -223,6 +230,521 @@ function findExamsUsingQuestionFromMappings(
   return Array.from(activeExamIds).map((id) => ({ id, name: examNameById.get(id) ?? id }));
 }
 
+async function resolveQuestionsForSubmission(
+  questionIds: string[],
+  cleanExamId: string | null
+): Promise<QuestionLike[]> {
+  const [staticAll, dbOverrides, examMappings] = await Promise.all([
+    getStaticAllQuestions(),
+    getDbQuestionOverridesByIds(questionIds),
+    cleanExamId ? db.select().from(examQuestions).where(eq(examQuestions.examId, cleanExamId)).limit(500) : Promise.resolve([]),
+  ]);
+
+  const mappingByQ = new Map(examMappings.filter((m) => !m.deleted).map((m) => [m.questionId, m]));
+  const qMap = new Map<string, QuestionLike>();
+  for (const q of staticAll) {
+    if (q.active !== false) {
+      qMap.set(q.id, { ...q, numericId: questionIdToIntId(q.id) });
+    }
+  }
+  for (const [id, q] of dbOverrides.entries()) {
+    if (q.active !== false && !q.deleted) qMap.set(id, q);
+    else qMap.delete(id);
+  }
+  return questionIds
+    .map((id) => {
+      const base = qMap.get(id);
+      if (!base) return null;
+      const m = mappingByQ.get(id);
+      return {
+        ...base,
+        marks: m?.marksOverride !== null && m?.marksOverride !== undefined ? m.marksOverride : base.marks,
+        negativeMarks: m?.negativeMarksOverride !== null && m?.negativeMarksOverride !== undefined ? m.negativeMarksOverride : base.negativeMarks,
+      };
+    })
+    .filter((q): q is QuestionLike => Boolean(q));
+}
+
+async function buildStartedTestSession({
+  body,
+  user,
+  isGuest,
+  sysSettings,
+}: {
+  body: Record<string, unknown>;
+  user: typeof users.$inferSelect | null;
+  isGuest: boolean;
+  sysSettings: Awaited<ReturnType<typeof getSystemSettings>>;
+}): Promise<
+  | { errorMessage: string; status?: number }
+  | { attempt: Record<string, unknown>; picked: QuestionLike[] }
+> {
+  const requestedSource = isGuest ? "all" : String(body.source ?? "all");
+  const isWeeklyMock = body.mode === "weekly_mock";
+  const isSubjectMode = body.mode === "subject";
+  const staticCatalog = await getStaticCatalog();
+  const subjectOverlay = new Map<string, { id: string; examId: string | null; name: string; deleted?: boolean }>(
+    staticCatalog.subjects.map((s) => [s.id, { ...s, deleted: false }])
+  );
+  const allSubjects = Array.from(subjectOverlay.values()).filter((s) => !s.deleted);
+
+  const topicOverlay = new Map<string, { id: string; subjectId: string; name: string; deleted?: boolean }>(
+    staticCatalog.topics.map((tp) => [tp.id, { ...tp, deleted: false }])
+  );
+  const allTopics = Array.from(topicOverlay.values()).filter((tp) => !tp.deleted);
+
+  const rawSubjectIds: unknown[] = Array.isArray(body.subjectIds) ? body.subjectIds : body.subjectId ? [body.subjectId] : [];
+  const subjectIds: string[] = rawSubjectIds.map((x) => String(x ?? "").trim()).filter(Boolean);
+  const selectedSubjectNames = new Set(
+    subjectIds
+      .map((id: string) => subjectOverlay.get(id)?.name.trim().toLowerCase())
+      .filter((name: string | undefined): name is string => Boolean(name))
+  );
+  const expandedSubjectIds = selectedSubjectNames.size
+    ? Array.from(
+        new Set([
+          ...subjectIds,
+          ...allSubjects
+            .filter((s) => selectedSubjectNames.has(s.name.trim().toLowerCase()))
+            .map((s) => s.id),
+        ])
+      )
+    : subjectIds;
+
+  const rawTopicIds: unknown[] = Array.isArray(body.topicIds) ? body.topicIds : body.topicId ? [body.topicId] : [];
+  const topicIds: string[] = rawTopicIds.map((x) => String(x ?? "").trim()).filter(Boolean);
+  const selectedTopicNames = new Set(
+    topicIds
+      .map((id: string) => topicOverlay.get(id)?.name.trim().toLowerCase())
+      .filter((name: string | undefined): name is string => Boolean(name))
+  );
+  const expandedTopicIds = selectedTopicNames.size
+    ? Array.from(
+        new Set([
+          ...topicIds,
+          ...allTopics
+            .filter((tp) => selectedTopicNames.has(tp.name.trim().toLowerCase()))
+            .map((tp) => tp.id),
+        ])
+      )
+    : topicIds;
+
+  const rawMix = body.questionMix && typeof body.questionMix === "object"
+    ? (body.questionMix as { easy?: unknown; medium?: unknown; hard?: unknown })
+    : null;
+  let mixEasy = rawMix ? Math.min(100, Math.max(0, Math.round(Number(rawMix.easy) || 0))) : 0;
+  let mixMedium = rawMix ? Math.min(100, Math.max(0, Math.round(Number(rawMix.medium) || 0))) : 0;
+  let mixHard = rawMix ? Math.min(100, Math.max(0, Math.round(Number(rawMix.hard) || 0))) : 0;
+  let mixTotal = mixEasy + mixMedium + mixHard;
+
+  const maxAllowedCount = isGuest ? GUEST_MAX_QUESTIONS : 100;
+  if (isGuest && mixTotal > GUEST_MAX_QUESTIONS) {
+    const scale = GUEST_MAX_QUESTIONS / mixTotal;
+    mixEasy = Math.floor(mixEasy * scale);
+    mixMedium = Math.floor(mixMedium * scale);
+    mixHard = Math.max(0, GUEST_MAX_QUESTIONS - mixEasy - mixMedium);
+    mixTotal = mixEasy + mixMedium + mixHard;
+  }
+  const hasQuestionMix = mixTotal > 0;
+
+  const requestedCount = hasQuestionMix
+    ? Math.min(maxAllowedCount, Math.max(1, mixTotal))
+    : Math.min(
+        maxAllowedCount,
+        Math.max(1, Number(body.count) || (isWeeklyMock ? 25 : sysSettings.defaultQuestionCount || (isSubjectMode ? 25 : 10)))
+      );
+
+  const matchesBaseFilters = (q: QuestionLike, ignoreDifficulty = false) =>
+    (!topicIds.length || (q.topicId !== null && (topicIds.includes(q.topicId) || expandedTopicIds.includes(q.topicId)))) &&
+    (ignoreDifficulty || !body.difficulty || body.difficulty === "Mixed" || q.difficulty === body.difficulty) &&
+    (!body.language || body.language === "All" || body.language === "Bilingual" || q.language === "Bilingual" || q.language === body.language);
+
+  const canUseIndexedRandomPath =
+    requestedSource === "all" &&
+    !hasQuestionMix &&
+    (!body.includeBookmarked || isGuest) &&
+    body.order !== "sequential" &&
+    !body.examId;
+
+  let picked: QuestionLike[] = [];
+
+  if (canUseIndexedRandomPath) {
+    const diffFilter = body.difficulty ? String(body.difficulty) : undefined;
+    const langFilter = body.language ? String(body.language) : undefined;
+    const [staticAll, dbPicked] = await Promise.all([
+      getStaticAllQuestions(),
+      pickRandomDbQuestionsByTopicSeq({
+        subjectIds: expandedSubjectIds.length ? expandedSubjectIds : undefined,
+        topicIds: expandedTopicIds.length ? expandedTopicIds : undefined,
+        difficulty: diffFilter,
+        language: langFilter,
+        limit: requestedCount,
+      }),
+    ]);
+
+    const staticStrict = staticAll
+      .filter((q) =>
+        (!subjectIds.length || expandedSubjectIds.includes(q.subjectId)) &&
+        matchesBaseFilters(q, false)
+      )
+      .sort(() => Math.random() - 0.5)
+      .slice(0, requestedCount * 2);
+
+    const staticOverrides = await getDbQuestionOverridesByIds(staticStrict.map((q) => q.id));
+    const poolMap = new Map<string, QuestionLike>();
+    for (const q of staticStrict) {
+      const ov = staticOverrides.get(q.id);
+      if (ov) {
+        if (ov.active !== false && !ov.deleted) poolMap.set(ov.id, ov);
+      } else if (q.active !== false) {
+        poolMap.set(q.id, { ...q, numericId: questionIdToIntId(q.id) });
+      }
+    }
+    for (const q of dbPicked) {
+      poolMap.set(q.id, q);
+    }
+
+    if (isSubjectMode && poolMap.size < requestedCount && expandedSubjectIds.length > 0) {
+      const extraDb = await pickRandomDbQuestionsByTopicSeq({
+        subjectIds: expandedSubjectIds,
+        limit: requestedCount,
+      });
+      for (const q of extraDb) {
+        if (!poolMap.has(q.id)) poolMap.set(q.id, q);
+      }
+      if (poolMap.size < requestedCount) {
+        const extraStatic = staticAll
+          .filter((q) => !poolMap.has(q.id) && expandedSubjectIds.includes(q.subjectId))
+          .sort(() => Math.random() - 0.5)
+          .slice(0, requestedCount);
+        const extraOverrides = await getDbQuestionOverridesByIds(extraStatic.map((q) => q.id));
+        for (const q of extraStatic) {
+          const ov = extraOverrides.get(q.id);
+          if (ov) {
+            if (ov.active !== false && !ov.deleted) poolMap.set(ov.id, ov);
+          } else if (q.active !== false) {
+            poolMap.set(q.id, { ...q, numericId: questionIdToIntId(q.id) });
+          }
+        }
+      }
+    }
+
+    picked = Array.from(poolMap.values()).sort(() => Math.random() - 0.5).slice(0, requestedCount);
+  } else {
+    const needsAttemptHistory =
+      !isGuest &&
+      Boolean(user) &&
+      (requestedSource === "attempted" ||
+        requestedSource === "unattempted" ||
+        (requestedSource === "incorrect" && (!user?.mistakeIds || !user.mistakeIds.length)));
+
+    const needBookmarkMap =
+      !isGuest &&
+      Boolean(user) &&
+      (requestedSource === "bookmarked" || Boolean(body.includeBookmarked)) &&
+      Array.isArray(user?.bookmarkIds) &&
+      user.bookmarkIds.length > 0;
+
+    const [staticAll, previous, bookmarkResolvedMap] = await Promise.all([
+      getStaticAllQuestions(),
+      needsAttemptHistory && user
+        ? db
+            .select({ questionIds: testAttempts.questionIds, responses: testAttempts.responses })
+            .from(testAttempts)
+            .where(eq(testAttempts.userId, user.id))
+            .orderBy(desc(testAttempts.completedAt))
+            .limit(30)
+        : Promise.resolve([]),
+      needBookmarkMap && user ? resolveQuestionsByIntIds(user.bookmarkIds) : Promise.resolve(new Map<number, QuestionLike>()),
+    ]);
+
+    const bookmarkedQuestions = Array.from(bookmarkResolvedMap.values());
+    const bookmarkedIdSet = new Set(bookmarkedQuestions.map((q) => q.id));
+    const attemptedIds = new Set(previous.flatMap((a) => a.questionIds || []));
+
+    let wrongQuestionsList: QuestionLike[] = [];
+    const wrongIds = new Set<string>();
+    if (!isGuest && user && requestedSource === "incorrect") {
+      if (Array.isArray(user.mistakeIds) && user.mistakeIds.length > 0) {
+        const mistakeMap = await resolveQuestionsByIntIds(user.mistakeIds, staticAll);
+        wrongQuestionsList = Array.from(mistakeMap.values());
+        for (const q of wrongQuestionsList) wrongIds.add(q.id);
+      } else if (previous.length > 0) {
+        const candidateWrongMap = new Map<string, number[]>();
+        for (const a of previous) {
+          for (const [id, r] of Object.entries(a.responses || {})) {
+            if (r.selected?.length && !candidateWrongMap.has(id)) {
+              candidateWrongMap.set(id, r.selected);
+            }
+          }
+        }
+        const resolvedWrong = await resolveQuestionsByIds(Array.from(candidateWrongMap.keys()).slice(0, 100), staticAll);
+        for (const [id, selected] of candidateWrongMap.entries()) {
+          const q = resolvedWrong.get(id);
+          if (q && JSON.stringify([...selected].sort()) !== JSON.stringify([...q.correctAnswers].sort())) {
+            wrongIds.add(id);
+            wrongQuestionsList.push(q);
+          }
+        }
+      }
+    }
+
+    const overlayStaticBatch = async (candidates: QuestionLike[]): Promise<QuestionLike[]> => {
+      if (!candidates.length) return [];
+      const overrides = await getDbQuestionOverridesByIds(candidates.map((q) => q.id));
+      const merged: QuestionLike[] = [];
+      for (const q of candidates) {
+        const ov = overrides.get(q.id);
+        if (ov) {
+          if (ov.active !== false && !ov.deleted) merged.push(ov);
+        } else if (q.active !== false) {
+          merged.push({ ...q, numericId: questionIdToIntId(q.id) });
+        }
+      }
+      return merged;
+    };
+
+    let basePool: QuestionLike[] = [];
+    const examIdStr = body.examId ? String(body.examId).trim() : "";
+
+    if (requestedSource === "bookmarked") {
+      if (examIdStr) {
+        const examPool = await resolveExamPoolByExamId(examIdStr, staticAll);
+        const examSet = new Set(examPool.map((q) => q.id));
+        basePool = bookmarkedQuestions.filter((q) => examSet.has(q.id) || q.examId === examIdStr);
+      } else {
+        basePool = bookmarkedQuestions;
+      }
+    } else if (requestedSource === "incorrect") {
+      if (examIdStr) {
+        const examPool = await resolveExamPoolByExamId(examIdStr, staticAll);
+        const examSet = new Set(examPool.map((q) => q.id));
+        basePool = wrongQuestionsList.filter((q) => examSet.has(q.id) || q.examId === examIdStr);
+      } else {
+        basePool = wrongQuestionsList;
+      }
+    } else if (examIdStr) {
+      basePool = await resolveExamPoolByExamId(examIdStr, staticAll);
+    } else if (requestedSource === "attempted") {
+      const attemptedMap = await resolveQuestionsByIds(Array.from(attemptedIds).slice(0, 200), staticAll);
+      basePool = Array.from(attemptedMap.values());
+    } else {
+      const dbRows = await queryFilteredDbQuestions({
+        subjectIds: expandedSubjectIds.length ? expandedSubjectIds : undefined,
+        topicIds: expandedTopicIds.length ? expandedTopicIds : undefined,
+        difficulty: hasQuestionMix ? undefined : body.difficulty ? String(body.difficulty) : undefined,
+        language: body.language ? String(body.language) : undefined,
+        limit: isGuest ? 80 : 250,
+      });
+      const staticCandidates = staticAll
+        .filter((q) => (!expandedSubjectIds.length || expandedSubjectIds.includes(q.subjectId)) && matchesBaseFilters(q, hasQuestionMix))
+        .slice(0, isGuest ? 80 : 250);
+      const mergedStatic = await overlayStaticBatch(staticCandidates);
+      const poolMap = new Map<string, QuestionLike>();
+      for (const q of mergedStatic) poolMap.set(q.id, q);
+      for (const q of dbRows) poolMap.set(q.id, q);
+      if (body.includeBookmarked && !isGuest) {
+        for (const q of bookmarkedQuestions) {
+          if (!poolMap.has(q.id)) poolMap.set(q.id, q);
+        }
+      }
+      basePool = Array.from(poolMap.values());
+    }
+
+    const matchesPoolFilter = (q: QuestionLike) => {
+      if (requestedSource === "bookmarked") return bookmarkedIdSet.has(q.id);
+      if (requestedSource === "incorrect") return wrongIds.has(q.id);
+      if (requestedSource === "unattempted") return !attemptedIds.has(q.id);
+      if (requestedSource === "attempted") return attemptedIds.has(q.id);
+      return true;
+    };
+
+    let available = basePool.filter(
+      (q) =>
+        (!subjectIds.length || subjectIds.includes(q.subjectId)) &&
+        matchesBaseFilters(q, hasQuestionMix) &&
+        matchesPoolFilter(q)
+    );
+    if (available.length === 0 && expandedSubjectIds.length > subjectIds.length) {
+      available = basePool.filter(
+        (q) =>
+          expandedSubjectIds.includes(q.subjectId) &&
+          matchesBaseFilters(q, hasQuestionMix) &&
+          matchesPoolFilter(q)
+      );
+    }
+
+    const loadSubjectExtras = async (ignoreDifficultyAndTopic: boolean): Promise<QuestionLike[]> => {
+      if (!expandedSubjectIds.length || requestedSource === "bookmarked" || requestedSource === "incorrect" || requestedSource === "attempted") {
+        return [];
+      }
+      const dbExtras = await queryFilteredDbQuestions({
+        subjectIds: expandedSubjectIds,
+        topicIds: !ignoreDifficultyAndTopic && expandedTopicIds.length ? expandedTopicIds : undefined,
+        difficulty: !ignoreDifficultyAndTopic && !hasQuestionMix && body.difficulty ? String(body.difficulty) : undefined,
+        language: !ignoreDifficultyAndTopic && body.language ? String(body.language) : undefined,
+        limit: isGuest ? 60 : 150,
+      });
+      const staticExtras = await overlayStaticBatch(
+        staticAll
+          .filter(
+            (q) =>
+              expandedSubjectIds.includes(q.subjectId) &&
+              (ignoreDifficultyAndTopic || matchesBaseFilters(q, hasQuestionMix))
+          )
+          .slice(0, isGuest ? 60 : 150)
+      );
+      const deduped = new Map<string, QuestionLike>();
+      for (const q of [...staticExtras, ...dbExtras]) {
+        if (matchesPoolFilter(q)) deduped.set(q.id, q);
+      }
+      return Array.from(deduped.values()).sort(() => Math.random() - 0.5);
+    };
+
+    if ((isSubjectMode || hasQuestionMix || (available.length === 0 && expandedSubjectIds.length > 0)) && available.length < requestedCount && expandedSubjectIds.length > 0) {
+      const usedIds = new Set(available.map((q) => q.id));
+      const extraSameSubject = (await loadSubjectExtras(false)).filter(
+        (q) => !usedIds.has(q.id) && matchesBaseFilters(q, hasQuestionMix)
+      );
+      available = [...available, ...extraSameSubject];
+    }
+    if ((isSubjectMode || hasQuestionMix) && available.length < requestedCount && expandedSubjectIds.length > 0) {
+      const usedIds = new Set(available.map((q) => q.id));
+      const extraRelaxedSubject = (await loadSubjectExtras(true)).filter((q) => !usedIds.has(q.id));
+      available = [...available, ...extraRelaxedSubject];
+    }
+    if (
+      (body.mode === "mock" || isWeeklyMock) &&
+      available.length < requestedCount &&
+      available.length > 0 &&
+      !subjectIds.length &&
+      !topicIds.length &&
+      requestedSource !== "bookmarked" &&
+      requestedSource !== "incorrect" &&
+      requestedSource !== "attempted"
+    ) {
+      const usedIds = new Set(available.map((q) => q.id));
+      const [extraDb, extraStatic] = await Promise.all([
+        pickRandomDbQuestionsByTopicSeq({ limit: requestedCount }),
+        overlayStaticBatch([...staticAll].sort(() => Math.random() - 0.5).slice(0, requestedCount)),
+      ]);
+      const extraPool = [...extraStatic, ...extraDb].filter((q) => !usedIds.has(q.id) && matchesPoolFilter(q));
+      available = [...available, ...extraPool.sort(() => Math.random() - 0.5)];
+    }
+    if (body.includeBookmarked && !isGuest) {
+      available = [...available.filter((q) => bookmarkedIdSet.has(q.id)), ...available.filter((q) => !bookmarkedIdSet.has(q.id))];
+    } else if (body.order !== "sequential") {
+      available = available.sort(() => Math.random() - 0.5);
+    }
+
+    if (hasQuestionMix) {
+      const pickedIds = new Set<string>();
+      const pickTier = (diff: string, want: number) => {
+        let taken = 0;
+        for (const q of available) {
+          if (taken >= want) break;
+          if (q.difficulty === diff && !pickedIds.has(q.id)) {
+            picked.push(q);
+            pickedIds.add(q.id);
+            taken++;
+          }
+        }
+      };
+      pickTier("Easy", mixEasy);
+      pickTier("Medium", mixMedium);
+      pickTier("Hard", mixHard);
+      if (picked.length < requestedCount) {
+        for (const q of available) {
+          if (picked.length >= requestedCount) break;
+          if (!pickedIds.has(q.id)) {
+            picked.push(q);
+            pickedIds.add(q.id);
+          }
+        }
+      }
+    } else {
+      picked = available.slice(0, requestedCount);
+    }
+  }
+
+  if (!picked.length) {
+    return { errorMessage: "No questions match these filters. Try broadening your selection.", status: 400 };
+  }
+
+  const allExams = staticCatalog.exams.filter((e) => !e.deleted);
+  const exam = body.examId
+    ? allExams.find((e) => e.id === String(body.examId))
+    : isSubjectMode
+    ? undefined
+    : allExams.find((e) => e.id === String(picked[0].examId));
+  const primarySubject = subjectIds.length ? (allSubjects.find((s) => subjectIds.includes(s.id)) ?? subjectOverlay.get(subjectIds[0])) : null;
+  const subjectName = primarySubject?.name || "Subject";
+  const hasExplicitDuration = body.duration !== undefined && body.duration !== null && body.duration !== "" && Number.isFinite(Number(body.duration));
+  const duration = hasExplicitDuration
+    ? Math.min(180, Math.max(0, Math.round(Number(body.duration))))
+    : (sysSettings.defaultTestDuration || (isSubjectMode ? 20 : 0));
+
+  let presetTitle = "";
+  let presetRatio: number | undefined;
+  if (body.mockTestId && UUID_RE.test(String(body.mockTestId))) {
+    const [preset] = await db
+      .select({ title: mockTests.title, negativeMarking: mockTests.negativeMarking, negativeMarkRatio: mockTests.negativeMarkRatio })
+      .from(mockTests)
+      .where(eq(mockTests.id, String(body.mockTestId)))
+      .limit(1);
+    if (preset?.title) presetTitle = preset.title;
+    if (preset) {
+      presetRatio = preset.negativeMarkRatio ?? (preset.negativeMarking ? 0.25 : 0);
+    }
+  }
+
+  const fallbackRatio = presetRatio ?? resolveExamDefaultNegativeMark(exam, sysSettings.defaultNegativeMarkRatio ?? (sysSettings.defaultNegativeMarking ? 0.25 : 0));
+  const rawNeg = body.negativeMarkRatio !== undefined ? body.negativeMarkRatio : body.negativeMarking;
+  const negativeMarkRatio = normalizeNegativeMarkRatio(rawNeg, fallbackRatio);
+  const negativeMarking = negativeMarkRatio > 0;
+
+  const testMode = isWeeklyMock
+    ? "weekly_mock"
+    : isSubjectMode
+      ? "subject"
+      : body.mode === "mock"
+        ? "mock"
+        : body.mode === "speed"
+          ? "speed"
+          : "practice";
+  const defaultTitle = isWeeklyMock
+    ? "All-India Live Weekly Mock"
+    : presetTitle ||
+      (isSubjectMode
+        ? `${exam ? exam.name + " — " : ""}${subjectName} Sectional Test`
+        : `${exam?.name ?? "Custom"} ${testMode === "mock" ? "Full Mock Test" : testMode === "speed" ? "Speed Drill" : "Practice"}`);
+  const title = String(body.customTitle || "").trim().slice(0, 140) || defaultTitle;
+
+  const attempt = {
+    id: randomUUID(),
+    userId: user?.id ?? "guest",
+    examId: exam?.id ?? null,
+    title,
+    mode: testMode,
+    status: "in_progress",
+    questionIds: picked.map((q) => q.id),
+    responses: {},
+    duration,
+    negativeMarking,
+    negativeMarkRatio,
+    score: 0,
+    maxScore: picked.reduce((n, q) => n + q.marks, 0),
+    correct: 0,
+    incorrect: 0,
+    timeSpent: 0,
+    startedAt: new Date().toISOString(),
+    completedAt: null,
+    ...(isGuest ? { isLocalOnly: true } : {}),
+  };
+
+  return { attempt, picked };
+}
+
 export async function GET() {
   try {
     const data = await getWorkspaceData();
@@ -295,6 +817,122 @@ export async function POST(request: NextRequest) {
       const ok = await resetPassword(String(body.token ?? ""), String(body.newPassword ?? ""));
       if (!ok) return error("This reset link is invalid, expired, or already used. New passwords need at least 8 characters.");
       return NextResponse.json({ ok: true });
+    }
+
+    if (action === "startGuest") {
+      const requestedSource = String(body.source ?? "all");
+      if (requestedSource === "bookmarked" || requestedSource === "incorrect" || Boolean(body.includeBookmarked)) {
+        return error("Bookmarked and Incorrect question pools are reserved for signed-in Pro Members.", 403);
+      }
+      const sysSettings = await getSystemSettings({ allowCache: true });
+      const started = await buildStartedTestSession({
+        body,
+        user: null,
+        isGuest: true,
+        sysSettings,
+      });
+      if ("errorMessage" in started) {
+        return error(started.errorMessage, started.status ?? 400);
+      }
+      return NextResponse.json({
+        attempt: started.attempt,
+        questions: started.picked.map(safeQuestion),
+      });
+    }
+
+    if (action === "gradeGuest") {
+      // Strictly read-only grading for guest trial: NO DB writes & NO analytics saved
+      const meta = (body.attemptMeta && typeof body.attemptMeta === "object" ? body.attemptMeta : {}) as {
+        examId?: unknown;
+        title?: unknown;
+        mode?: unknown;
+        questionIds?: unknown;
+        duration?: unknown;
+        startedAt?: unknown;
+      };
+      const rawQuestionIds = Array.isArray(meta.questionIds)
+        ? meta.questionIds
+        : Array.isArray(body.questionIds)
+          ? body.questionIds
+          : [];
+      const questionIds: string[] = Array.from(
+        new Set<string>(rawQuestionIds.map((x: unknown) => String(x ?? "").trim()).filter(Boolean))
+      ).slice(0, GUEST_MAX_QUESTIONS);
+      if (!questionIds.length) {
+        return error("Test question list is required to grade this guest attempt.", 400);
+      }
+
+      const rawExamId = meta.examId ? String(meta.examId).trim() : body.examId ? String(body.examId).trim() : null;
+      const cleanExamId = rawExamId && UUID_RE.test(rawExamId) ? rawExamId : null;
+      const selectedQuestions = await resolveQuestionsForSubmission(questionIds, cleanExamId);
+      if (!selectedQuestions.length) {
+        return error("No valid questions found for this guest submission.", 400);
+      }
+
+      const incoming = typeof body.responses === "object" && body.responses !== null
+        ? (body.responses as Record<string, { selected?: unknown; review?: unknown; time?: unknown }>)
+        : {};
+      const negativeMarkRatio = normalizeNegativeMarkRatio(
+        body.negativeMarkRatio !== undefined ? body.negativeMarkRatio : body.negativeMarking,
+        0
+      );
+      const rawMode = String(meta.mode ?? body.mode ?? "practice").trim();
+      const allowedModes = ["practice", "mock", "subject", "speed", "daily_ca", "weekly_mock"];
+      const mode = allowedModes.includes(rawMode) ? rawMode : "practice";
+      const title = String(meta.title ?? body.title ?? "Guest Practice Test").trim().slice(0, 140) || "Guest Practice Test";
+      const duration = Math.min(180, Math.max(0, Math.round(Number(meta.duration ?? body.duration) || 20)));
+      const startedAtIso = typeof meta.startedAt === "string" ? meta.startedAt : typeof body.startedAt === "string" ? body.startedAt : null;
+      const timeSpentSeconds = Number(body.timeSpent) || null;
+
+      const graded = gradeQuestionsInMemory({
+        examId: cleanExamId,
+        title,
+        mode,
+        duration,
+        negativeMarking: negativeMarkRatio > 0,
+        negativeMarkRatio,
+        startedAtIso,
+        timeSpentSeconds,
+        selectedQuestions,
+        incomingResponses: incoming,
+      });
+
+      const attemptId =
+        body.attemptId && typeof body.attemptId === "string" && body.attemptId.trim()
+          ? body.attemptId.trim().slice(0, 64)
+          : `guest-${randomUUID()}`;
+
+      return NextResponse.json({
+        attempt: {
+          id: attemptId,
+          examId: cleanExamId,
+          title,
+          mode,
+          status: "completed",
+          questionIds: graded.questionIds,
+          responses: graded.responses,
+          duration,
+          negativeMarking: graded.negativeMarking,
+          negativeMarkRatio: graded.negativeMarkRatio,
+          score: graded.score,
+          maxScore: graded.maxScore,
+          correct: graded.correct,
+          incorrect: graded.incorrect,
+          timeSpent: graded.timeSpent,
+          startedAt: graded.startedAt.toISOString(),
+          completedAt: graded.completedAt.toISOString(),
+          isLocalOnly: true,
+        },
+        negativePenalty: graded.negativePenalty,
+        questions: selectedQuestions.map((q) => ({
+          ...safeQuestion(q),
+          correctAnswers: q.correctAnswers,
+          explanation: q.explanation,
+          explanationHi: q.explanationHi,
+          subjectName: "",
+          topicName: "",
+        })),
+      });
     }
 
     const user = await getUser();
@@ -393,7 +1031,12 @@ export async function POST(request: NextRequest) {
       if (!isPaid && (await getWeeklyMockUsedCount(user.id)) >= WEEKLY_FREE_MOCK_LIMIT) {
         return error("Free accounts include 1 full mock test per week. Upgrade to Pro for unlimited mock tests and an ad-free experience.", 403);
       }
-      const sysSettings = await getSystemSettings();
+      const sysSettings = await getSystemSettings({ allowCache: true });
+      const rawNeg = body.negativeMarkRatio !== undefined ? body.negativeMarkRatio : body.negativeMarking;
+      const negativeMarkRatio = normalizeNegativeMarkRatio(
+        rawNeg,
+        sysSettings.defaultNegativeMarkRatio ?? (sysSettings.defaultNegativeMarking ? 0.25 : 0)
+      );
       const reqCount = Math.min(100, Math.max(1, Number(body.count) || sysSettings.defaultQuestionCount || 25));
       const [staticAll, dbPicked] = await Promise.all([
         getStaticAllQuestions(),
@@ -425,7 +1068,8 @@ export async function POST(request: NextRequest) {
         questionIds: picked.map((q) => q.id),
         responses: {},
         duration: Number(body.duration) || sysSettings.defaultTestDuration || 30,
-        negativeMarking: body.negativeMarking !== undefined ? Boolean(body.negativeMarking) : sysSettings.defaultNegativeMarking,
+        negativeMarking: negativeMarkRatio > 0,
+        negativeMarkRatio,
         score: 0,
         maxScore: picked.reduce((n, q) => n + q.marks, 0),
         correct: 0,
@@ -478,6 +1122,10 @@ export async function POST(request: NextRequest) {
       }
       if (!picked.length) return error("No wrong questions found yet. Complete a test first!");
       const sliced = picked.slice(0, 25);
+      const negativeMarkRatio = normalizeNegativeMarkRatio(
+        body.negativeMarkRatio !== undefined ? body.negativeMarkRatio : body.negativeMarking,
+        0
+      );
       const attempt = {
         id: randomUUID(),
         userId: user.id,
@@ -488,7 +1136,8 @@ export async function POST(request: NextRequest) {
         questionIds: sliced.map((q) => q.id),
         responses: {},
         duration: Math.max(10, sliced.length),
-        negativeMarking: body.negativeMarking === true,
+        negativeMarking: negativeMarkRatio > 0,
+        negativeMarkRatio,
         score: 0,
         maxScore: sliced.reduce((n, q) => n + q.marks, 0),
         correct: 0,
@@ -501,7 +1150,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (action === "start") {
-      const sysSettings = await getSystemSettings();
+      const sysSettings = await getSystemSettings({ allowCache: true });
       const requestedSource = String(body.source ?? "all");
       if (!isPaid && (requestedSource === "bookmarked" || requestedSource === "incorrect" || Boolean(body.includeBookmarked))) {
         return error("Bookmarked and Incorrect question pools are reserved for Pro Members.", 403);
@@ -509,422 +1158,16 @@ export async function POST(request: NextRequest) {
       if (body.mode === "mock" && !isPaid && (await getWeeklyMockUsedCount(user.id)) >= WEEKLY_FREE_MOCK_LIMIT) {
         return error("Free accounts include 1 full mock test per week. Upgrade to Pro for unlimited mock tests and an ad-free experience.", 403);
       }
-
-      const staticCatalog = await getStaticCatalog();
-      const subjectOverlay = new Map<string, { id: string; examId: string | null; name: string; deleted?: boolean }>(
-        staticCatalog.subjects.map((s) => [s.id, { ...s, deleted: false }])
-      );
-      const allSubjects = Array.from(subjectOverlay.values()).filter((s) => !s.deleted);
-
-      const topicOverlay = new Map<string, { id: string; subjectId: string; name: string; deleted?: boolean }>(
-        staticCatalog.topics.map((tp) => [tp.id, { ...tp, deleted: false }])
-      );
-      const allTopics = Array.from(topicOverlay.values()).filter((tp) => !tp.deleted);
-
-      const rawSubjectIds: unknown[] = Array.isArray(body.subjectIds) ? body.subjectIds : body.subjectId ? [body.subjectId] : [];
-      const subjectIds: string[] = rawSubjectIds.map((x) => String(x ?? "").trim()).filter(Boolean);
-      const selectedSubjectNames = new Set(
-        subjectIds
-          .map((id: string) => subjectOverlay.get(id)?.name.trim().toLowerCase())
-          .filter((name: string | undefined): name is string => Boolean(name))
-      );
-      const expandedSubjectIds = selectedSubjectNames.size
-        ? Array.from(
-            new Set([
-              ...subjectIds,
-              ...allSubjects
-                .filter((s) => selectedSubjectNames.has(s.name.trim().toLowerCase()))
-                .map((s) => s.id),
-            ])
-          )
-        : subjectIds;
-
-      const rawTopicIds: unknown[] = Array.isArray(body.topicIds) ? body.topicIds : body.topicId ? [body.topicId] : [];
-      const topicIds: string[] = rawTopicIds.map((x) => String(x ?? "").trim()).filter(Boolean);
-      const selectedTopicNames = new Set(
-        topicIds
-          .map((id: string) => topicOverlay.get(id)?.name.trim().toLowerCase())
-          .filter((name: string | undefined): name is string => Boolean(name))
-      );
-      const expandedTopicIds = selectedTopicNames.size
-        ? Array.from(
-            new Set([
-              ...topicIds,
-              ...allTopics
-                .filter((tp) => selectedTopicNames.has(tp.name.trim().toLowerCase()))
-                .map((tp) => tp.id),
-            ])
-          )
-        : topicIds;
-
-      const rawMix = body.questionMix && typeof body.questionMix === "object"
-        ? (body.questionMix as { easy?: unknown; medium?: unknown; hard?: unknown })
-        : null;
-      const mixEasy = rawMix ? Math.min(100, Math.max(0, Math.round(Number(rawMix.easy) || 0))) : 0;
-      const mixMedium = rawMix ? Math.min(100, Math.max(0, Math.round(Number(rawMix.medium) || 0))) : 0;
-      const mixHard = rawMix ? Math.min(100, Math.max(0, Math.round(Number(rawMix.hard) || 0))) : 0;
-      const mixTotal = mixEasy + mixMedium + mixHard;
-      const hasQuestionMix = mixTotal > 0;
-
-      const isSubjectMode = body.mode === "subject";
-      const requestedCount = hasQuestionMix
-        ? Math.min(100, Math.max(1, mixTotal))
-        : Math.min(100, Math.max(1, Number(body.count) || sysSettings.defaultQuestionCount || (isSubjectMode ? 25 : 10)));
-
-      const matchesBaseFilters = (q: QuestionLike, ignoreDifficulty = false) =>
-        (!topicIds.length || (q.topicId !== null && (topicIds.includes(q.topicId) || expandedTopicIds.includes(q.topicId)))) &&
-        (ignoreDifficulty || !body.difficulty || body.difficulty === "Mixed" || q.difficulty === body.difficulty) &&
-        (!body.language || body.language === "All" || body.language === "Bilingual" || q.language === "Bilingual" || q.language === body.language);
-
-      const canUseIndexedRandomPath =
-        requestedSource === "all" &&
-        !hasQuestionMix &&
-        !body.includeBookmarked &&
-        body.order !== "sequential" &&
-        !body.examId;
-
-      let picked: QuestionLike[] = [];
-
-      if (canUseIndexedRandomPath) {
-        const diffFilter = body.difficulty ? String(body.difficulty) : undefined;
-        const langFilter = body.language ? String(body.language) : undefined;
-        const [staticAll, dbPicked] = await Promise.all([
-          getStaticAllQuestions(),
-          pickRandomDbQuestionsByTopicSeq({
-            subjectIds: expandedSubjectIds.length ? expandedSubjectIds : undefined,
-            topicIds: expandedTopicIds.length ? expandedTopicIds : undefined,
-            difficulty: diffFilter,
-            language: langFilter,
-            limit: requestedCount,
-          }),
-        ]);
-
-        const staticStrict = staticAll
-          .filter((q) =>
-            (!subjectIds.length || expandedSubjectIds.includes(q.subjectId)) &&
-            matchesBaseFilters(q, false)
-          )
-          .sort(() => Math.random() - 0.5)
-          .slice(0, requestedCount * 2);
-
-        const staticOverrides = await getDbQuestionOverridesByIds(staticStrict.map((q) => q.id));
-        const poolMap = new Map<string, QuestionLike>();
-        for (const q of staticStrict) {
-          const ov = staticOverrides.get(q.id);
-          if (ov) {
-            if (ov.active !== false && !ov.deleted) poolMap.set(ov.id, ov);
-          } else if (q.active !== false) {
-            poolMap.set(q.id, { ...q, numericId: questionIdToIntId(q.id) });
-          }
-        }
-        for (const q of dbPicked) {
-          poolMap.set(q.id, q);
-        }
-
-        if (isSubjectMode && poolMap.size < requestedCount && expandedSubjectIds.length > 0) {
-          const extraDb = await pickRandomDbQuestionsByTopicSeq({
-            subjectIds: expandedSubjectIds,
-            limit: requestedCount,
-          });
-          for (const q of extraDb) {
-            if (!poolMap.has(q.id)) poolMap.set(q.id, q);
-          }
-          if (poolMap.size < requestedCount) {
-            const extraStatic = staticAll
-              .filter((q) => !poolMap.has(q.id) && expandedSubjectIds.includes(q.subjectId))
-              .sort(() => Math.random() - 0.5)
-              .slice(0, requestedCount);
-            const extraOverrides = await getDbQuestionOverridesByIds(extraStatic.map((q) => q.id));
-            for (const q of extraStatic) {
-              const ov = extraOverrides.get(q.id);
-              if (ov) {
-                if (ov.active !== false && !ov.deleted) poolMap.set(ov.id, ov);
-              } else if (q.active !== false) {
-                poolMap.set(q.id, { ...q, numericId: questionIdToIntId(q.id) });
-              }
-            }
-          }
-        }
-
-        picked = Array.from(poolMap.values()).sort(() => Math.random() - 0.5).slice(0, requestedCount);
-      } else {
-        const needsAttemptHistory =
-          requestedSource === "attempted" ||
-          requestedSource === "unattempted" ||
-          (requestedSource === "incorrect" && (!user.mistakeIds || !user.mistakeIds.length));
-
-        const needBookmarkMap =
-          (requestedSource === "bookmarked" || Boolean(body.includeBookmarked)) &&
-          Array.isArray(user.bookmarkIds) &&
-          user.bookmarkIds.length > 0;
-
-        const [staticAll, previous, bookmarkResolvedMap] = await Promise.all([
-          getStaticAllQuestions(),
-          needsAttemptHistory
-            ? db
-                .select({ questionIds: testAttempts.questionIds, responses: testAttempts.responses })
-                .from(testAttempts)
-                .where(eq(testAttempts.userId, user.id))
-                .orderBy(desc(testAttempts.completedAt))
-                .limit(30)
-            : Promise.resolve([]),
-          needBookmarkMap ? resolveQuestionsByIntIds(user.bookmarkIds) : Promise.resolve(new Map<number, QuestionLike>()),
-        ]);
-
-        const bookmarkedQuestions = Array.from(bookmarkResolvedMap.values());
-        const bookmarkedIdSet = new Set(bookmarkedQuestions.map((q) => q.id));
-        const attemptedIds = new Set(previous.flatMap((a) => a.questionIds || []));
-
-        let wrongQuestionsList: QuestionLike[] = [];
-        const wrongIds = new Set<string>();
-        if (requestedSource === "incorrect") {
-          if (Array.isArray(user.mistakeIds) && user.mistakeIds.length > 0) {
-            const mistakeMap = await resolveQuestionsByIntIds(user.mistakeIds, staticAll);
-            wrongQuestionsList = Array.from(mistakeMap.values());
-            for (const q of wrongQuestionsList) wrongIds.add(q.id);
-          } else if (previous.length > 0) {
-            const candidateWrongMap = new Map<string, number[]>();
-            for (const a of previous) {
-              for (const [id, r] of Object.entries(a.responses || {})) {
-                if (r.selected?.length && !candidateWrongMap.has(id)) {
-                  candidateWrongMap.set(id, r.selected);
-                }
-              }
-            }
-            const resolvedWrong = await resolveQuestionsByIds(Array.from(candidateWrongMap.keys()).slice(0, 100), staticAll);
-            for (const [id, selected] of candidateWrongMap.entries()) {
-              const q = resolvedWrong.get(id);
-              if (q && JSON.stringify([...selected].sort()) !== JSON.stringify([...q.correctAnswers].sort())) {
-                wrongIds.add(id);
-                wrongQuestionsList.push(q);
-              }
-            }
-          }
-        }
-
-        const overlayStaticBatch = async (candidates: QuestionLike[]): Promise<QuestionLike[]> => {
-          if (!candidates.length) return [];
-          const overrides = await getDbQuestionOverridesByIds(candidates.map((q) => q.id));
-          const merged: QuestionLike[] = [];
-          for (const q of candidates) {
-            const ov = overrides.get(q.id);
-            if (ov) {
-              if (ov.active !== false && !ov.deleted) merged.push(ov);
-            } else if (q.active !== false) {
-              merged.push({ ...q, numericId: questionIdToIntId(q.id) });
-            }
-          }
-          return merged;
-        };
-
-        let basePool: QuestionLike[] = [];
-        const examIdStr = body.examId ? String(body.examId).trim() : "";
-
-        if (requestedSource === "bookmarked") {
-          if (examIdStr) {
-            const examPool = await resolveExamPoolByExamId(examIdStr, staticAll);
-            const examSet = new Set(examPool.map((q) => q.id));
-            basePool = bookmarkedQuestions.filter((q) => examSet.has(q.id) || q.examId === examIdStr);
-          } else {
-            basePool = bookmarkedQuestions;
-          }
-        } else if (requestedSource === "incorrect") {
-          if (examIdStr) {
-            const examPool = await resolveExamPoolByExamId(examIdStr, staticAll);
-            const examSet = new Set(examPool.map((q) => q.id));
-            basePool = wrongQuestionsList.filter((q) => examSet.has(q.id) || q.examId === examIdStr);
-          } else {
-            basePool = wrongQuestionsList;
-          }
-        } else if (examIdStr) {
-          basePool = await resolveExamPoolByExamId(examIdStr, staticAll);
-        } else if (requestedSource === "attempted") {
-          const attemptedMap = await resolveQuestionsByIds(Array.from(attemptedIds).slice(0, 200), staticAll);
-          basePool = Array.from(attemptedMap.values());
-        } else {
-          const dbRows = await queryFilteredDbQuestions({
-            subjectIds: expandedSubjectIds.length ? expandedSubjectIds : undefined,
-            topicIds: expandedTopicIds.length ? expandedTopicIds : undefined,
-            difficulty: hasQuestionMix ? undefined : body.difficulty ? String(body.difficulty) : undefined,
-            language: body.language ? String(body.language) : undefined,
-            limit: 250,
-          });
-          const staticCandidates = staticAll
-            .filter((q) => (!expandedSubjectIds.length || expandedSubjectIds.includes(q.subjectId)) && matchesBaseFilters(q, hasQuestionMix))
-            .slice(0, 250);
-          const mergedStatic = await overlayStaticBatch(staticCandidates);
-          const poolMap = new Map<string, QuestionLike>();
-          for (const q of mergedStatic) poolMap.set(q.id, q);
-          for (const q of dbRows) poolMap.set(q.id, q);
-          if (body.includeBookmarked) {
-            for (const q of bookmarkedQuestions) {
-              if (!poolMap.has(q.id)) poolMap.set(q.id, q);
-            }
-          }
-          basePool = Array.from(poolMap.values());
-        }
-
-        const matchesPoolFilter = (q: QuestionLike) => {
-          if (requestedSource === "bookmarked") return bookmarkedIdSet.has(q.id);
-          if (requestedSource === "incorrect") return wrongIds.has(q.id);
-          if (requestedSource === "unattempted") return !attemptedIds.has(q.id);
-          if (requestedSource === "attempted") return attemptedIds.has(q.id);
-          return true;
-        };
-
-        let available = basePool.filter(
-          (q) =>
-            (!subjectIds.length || subjectIds.includes(q.subjectId)) &&
-            matchesBaseFilters(q, hasQuestionMix) &&
-            matchesPoolFilter(q)
-        );
-        if (available.length === 0 && expandedSubjectIds.length > subjectIds.length) {
-          available = basePool.filter(
-            (q) =>
-              expandedSubjectIds.includes(q.subjectId) &&
-              matchesBaseFilters(q, hasQuestionMix) &&
-              matchesPoolFilter(q)
-          );
-        }
-
-        const loadSubjectExtras = async (ignoreDifficultyAndTopic: boolean): Promise<QuestionLike[]> => {
-          if (!expandedSubjectIds.length || requestedSource === "bookmarked" || requestedSource === "incorrect" || requestedSource === "attempted") {
-            return [];
-          }
-          const dbExtras = await queryFilteredDbQuestions({
-            subjectIds: expandedSubjectIds,
-            topicIds: !ignoreDifficultyAndTopic && expandedTopicIds.length ? expandedTopicIds : undefined,
-            difficulty: !ignoreDifficultyAndTopic && !hasQuestionMix && body.difficulty ? String(body.difficulty) : undefined,
-            language: !ignoreDifficultyAndTopic && body.language ? String(body.language) : undefined,
-            limit: 150,
-          });
-          const staticExtras = await overlayStaticBatch(
-            staticAll
-              .filter(
-                (q) =>
-                  expandedSubjectIds.includes(q.subjectId) &&
-                  (ignoreDifficultyAndTopic || matchesBaseFilters(q, hasQuestionMix))
-              )
-              .slice(0, 150)
-          );
-          const deduped = new Map<string, QuestionLike>();
-          for (const q of [...staticExtras, ...dbExtras]) {
-            if (matchesPoolFilter(q)) deduped.set(q.id, q);
-          }
-          return Array.from(deduped.values()).sort(() => Math.random() - 0.5);
-        };
-
-        if ((isSubjectMode || hasQuestionMix || (available.length === 0 && expandedSubjectIds.length > 0)) && available.length < requestedCount && expandedSubjectIds.length > 0) {
-          const usedIds = new Set(available.map((q) => q.id));
-          const extraSameSubject = (await loadSubjectExtras(false)).filter(
-            (q) => !usedIds.has(q.id) && matchesBaseFilters(q, hasQuestionMix)
-          );
-          available = [...available, ...extraSameSubject];
-        }
-        if ((isSubjectMode || hasQuestionMix) && available.length < requestedCount && expandedSubjectIds.length > 0) {
-          const usedIds = new Set(available.map((q) => q.id));
-          const extraRelaxedSubject = (await loadSubjectExtras(true)).filter((q) => !usedIds.has(q.id));
-          available = [...available, ...extraRelaxedSubject];
-        }
-        if (
-          body.mode === "mock" &&
-          available.length < requestedCount &&
-          available.length > 0 &&
-          !subjectIds.length &&
-          !topicIds.length &&
-          requestedSource !== "bookmarked" &&
-          requestedSource !== "incorrect" &&
-          requestedSource !== "attempted"
-        ) {
-          const usedIds = new Set(available.map((q) => q.id));
-          const [extraDb, extraStatic] = await Promise.all([
-            pickRandomDbQuestionsByTopicSeq({ limit: requestedCount }),
-            overlayStaticBatch([...staticAll].sort(() => Math.random() - 0.5).slice(0, requestedCount)),
-          ]);
-          const extraPool = [...extraStatic, ...extraDb].filter((q) => !usedIds.has(q.id) && matchesPoolFilter(q));
-          available = [...available, ...extraPool.sort(() => Math.random() - 0.5)];
-        }
-        if (body.includeBookmarked) {
-          available = [...available.filter((q) => bookmarkedIdSet.has(q.id)), ...available.filter((q) => !bookmarkedIdSet.has(q.id))];
-        } else if (body.order !== "sequential") {
-          available = available.sort(() => Math.random() - 0.5);
-        }
-
-        if (hasQuestionMix) {
-          const pickedIds = new Set<string>();
-          const pickTier = (diff: string, want: number) => {
-            let taken = 0;
-            for (const q of available) {
-              if (taken >= want) break;
-              if (q.difficulty === diff && !pickedIds.has(q.id)) {
-                picked.push(q);
-                pickedIds.add(q.id);
-                taken++;
-              }
-            }
-          };
-          pickTier("Easy", mixEasy);
-          pickTier("Medium", mixMedium);
-          pickTier("Hard", mixHard);
-          if (picked.length < requestedCount) {
-            for (const q of available) {
-              if (picked.length >= requestedCount) break;
-              if (!pickedIds.has(q.id)) {
-                picked.push(q);
-                pickedIds.add(q.id);
-              }
-            }
-          }
-        } else {
-          picked = available.slice(0, requestedCount);
-        }
+      const started = await buildStartedTestSession({
+        body,
+        user,
+        isGuest: false,
+        sysSettings,
+      });
+      if ("errorMessage" in started) {
+        return error(started.errorMessage, started.status ?? 400);
       }
-
-      if (!picked.length) return error("No questions match these filters. Try broadening your selection.");
-      const allExams = staticCatalog.exams.filter((e) => !e.deleted);
-      const exam = body.examId
-        ? allExams.find((e) => e.id === String(body.examId))
-        : isSubjectMode
-        ? undefined
-        : allExams.find((e) => e.id === String(picked[0].examId));
-      const primarySubject = subjectIds.length ? (allSubjects.find(s => subjectIds.includes(s.id)) ?? subjectOverlay.get(subjectIds[0])) : null;
-      const subjectName = primarySubject?.name || "Subject";
-      const hasExplicitDuration = body.duration !== undefined && body.duration !== null && body.duration !== "" && Number.isFinite(Number(body.duration));
-      const duration = hasExplicitDuration
-        ? Math.min(180, Math.max(0, Math.round(Number(body.duration))))
-        : (sysSettings.defaultTestDuration || (isSubjectMode ? 20 : 0));
-      const negativeMarking = body.negativeMarking !== undefined ? Boolean(body.negativeMarking) : sysSettings.defaultNegativeMarking;
-      const testMode = isSubjectMode ? "subject" : body.mode === "mock" ? "mock" : body.mode === "speed" ? "speed" : "practice";
-      let presetTitle = "";
-      if (body.mockTestId && UUID_RE.test(String(body.mockTestId))) {
-        const [preset] = await db.select({ title: mockTests.title }).from(mockTests).where(eq(mockTests.id, String(body.mockTestId))).limit(1);
-        if (preset?.title) presetTitle = preset.title;
-      }
-      const defaultTitle = presetTitle || (isSubjectMode
-        ? `${exam ? exam.name + " — " : ""}${subjectName} Sectional Test`
-        : `${exam?.name ?? "Custom"} ${testMode === "mock" ? "Full Mock Test" : testMode === "speed" ? "Speed Drill" : "Practice"}`);
-      const title = String(body.customTitle || "").trim().slice(0, 140) || defaultTitle;
-      // Zero-DB active test: return ephemeral descriptor; DB write occurs only on final Submit
-      const attempt = {
-        id: randomUUID(),
-        userId: user.id,
-        examId: exam?.id ?? null,
-        title,
-        mode: testMode,
-        status: "in_progress",
-        questionIds: picked.map((q) => q.id),
-        responses: {},
-        duration,
-        negativeMarking,
-        score: 0,
-        maxScore: picked.reduce((n, q) => n + q.marks, 0),
-        correct: 0,
-        incorrect: 0,
-        timeSpent: 0,
-        startedAt: new Date().toISOString(),
-        completedAt: null,
-      };
-      return NextResponse.json({ attempt, questions: picked.map(safeQuestion) });
+      return NextResponse.json({ attempt: started.attempt, questions: started.picked.map(safeQuestion) });
     }
 
     if (action === "submit") {
@@ -950,35 +1193,7 @@ export async function POST(request: NextRequest) {
 
       const rawExamId = meta.examId ? String(meta.examId).trim() : body.examId ? String(body.examId).trim() : null;
       const cleanExamId = rawExamId && UUID_RE.test(rawExamId) ? rawExamId : null;
-      const [staticAll, dbOverrides, examMappings] = await Promise.all([
-        getStaticAllQuestions(),
-        getDbQuestionOverridesByIds(questionIds),
-        cleanExamId ? db.select().from(examQuestions).where(eq(examQuestions.examId, cleanExamId)).limit(500) : Promise.resolve([]),
-      ]);
-
-      const mappingByQ = new Map(examMappings.filter((m) => !m.deleted).map((m) => [m.questionId, m]));
-      const qMap = new Map<string, QuestionLike>();
-      for (const q of staticAll) {
-        if (q.active !== false) {
-          qMap.set(q.id, { ...q, numericId: questionIdToIntId(q.id) });
-        }
-      }
-      for (const [id, q] of dbOverrides.entries()) {
-        if (q.active !== false && !q.deleted) qMap.set(id, q);
-        else qMap.delete(id);
-      }
-      const selectedQuestions = questionIds
-        .map((id) => {
-          const base = qMap.get(id);
-          if (!base) return null;
-          const m = mappingByQ.get(id);
-          return {
-            ...base,
-            marks: m?.marksOverride !== null && m?.marksOverride !== undefined ? m.marksOverride : base.marks,
-            negativeMarks: m?.negativeMarksOverride !== null && m?.negativeMarksOverride !== undefined ? m.negativeMarksOverride : base.negativeMarks,
-          };
-        })
-        .filter((q): q is QuestionLike => Boolean(q));
+      const selectedQuestions = await resolveQuestionsForSubmission(questionIds, cleanExamId);
 
       if (!selectedQuestions.length) {
         return error("No valid questions found for this submission.", 400);
@@ -987,7 +1202,11 @@ export async function POST(request: NextRequest) {
       const incoming = typeof body.responses === "object" && body.responses !== null
         ? (body.responses as Record<string, { selected?: unknown; review?: unknown; time?: unknown }>)
         : {};
-      const useNegativeMarking = body.negativeMarking === true;
+      const negativeMarkRatio = normalizeNegativeMarkRatio(
+        body.negativeMarkRatio !== undefined ? body.negativeMarkRatio : body.negativeMarking,
+        0
+      );
+      const useNegativeMarking = negativeMarkRatio > 0;
       const rawMode = String(meta.mode ?? body.mode ?? "practice").trim();
       const allowedModes = ["practice", "mock", "subject", "speed", "daily_ca", "weekly_mock", "ai_quiz"];
       const mode = allowedModes.includes(rawMode) ? rawMode : "practice";
@@ -1004,6 +1223,7 @@ export async function POST(request: NextRequest) {
         mode,
         duration,
         negativeMarking: useNegativeMarking,
+        negativeMarkRatio,
         startedAtIso,
         timeSpentSeconds,
         selectedQuestions,
@@ -1105,6 +1325,7 @@ export async function POST(request: NextRequest) {
         if (name.length < 2 || name.length > 120) return error("Exam name must be between 2 and 120 characters.");
         const category = String(body.category || "Other Exams").trim().slice(0, 80) || "Other Exams";
         const description = String(body.description || "").trim().slice(0, 500);
+        const defaultNegativeMark = normalizeNegativeMarkRatio(body.defaultNegativeMark, 0.25);
         const slug = slugify(name);
         const rawId = String(body.id ?? "").trim();
         const { catalog } = await getJsonCatalog();
@@ -1114,7 +1335,7 @@ export async function POST(request: NextRequest) {
           const nextExams = existing
             ? catalog.exams.map((e) =>
                 e.id === rawId
-                  ? { ...e, name, slug, category, description, active: body.active !== false }
+                  ? { ...e, name, slug, category, description, defaultNegativeMark, active: body.active !== false }
                   : e
               )
             : [
@@ -1127,6 +1348,7 @@ export async function POST(request: NextRequest) {
                   description,
                   icon: "book",
                   color: "blue",
+                  defaultNegativeMark,
                   active: body.active !== false,
                   createdAt: new Date().toISOString(),
                 },
@@ -1149,6 +1371,7 @@ export async function POST(request: NextRequest) {
                 description,
                 icon: "book",
                 color: "blue",
+                defaultNegativeMark,
                 active: body.active !== false,
                 createdAt: new Date().toISOString(),
               },
@@ -1526,54 +1749,76 @@ export async function POST(request: NextRequest) {
         const search = String(body.search ?? "").trim() || undefined;
         const startOffset = (page - 1) * pageSize;
 
-        const [staticAll, dbRes] = await Promise.all([
-          getStaticAllQuestions(),
-          queryAdminDbQuestionSummaries({
-            subjectId,
-            topicId,
-            difficulty,
-            importSheet,
-            source,
-            search,
-            limit: pageSize,
-            offset: startOffset,
-          }),
-        ]);
-
-        const term = search ? search.toLowerCase() : "";
-        const staticMatching = staticAll.filter((q) => {
-          if (q.deleted) return false;
-          if (subjectId && q.subjectId !== subjectId) return false;
-          if (topicId && q.topicId !== topicId) return false;
-          if (difficulty && q.difficulty !== difficulty) return false;
-          if (importSheet && (q.importSheet ?? "").trim() !== importSheet) return false;
-          if (source && (q.source ?? "").trim() !== source) return false;
-          if (!term) return true;
-          return `${q.questionCode || ""} ${q.id} ${q.text} ${q.textHi || ""} ${q.subtopic || ""} ${(q.tags || []).join(" ")} ${q.source || ""} ${q.importSheet || ""}`
-            .toLowerCase()
-            .includes(term);
+        const dbRes = await queryAdminDbQuestionSummaries({
+          subjectId,
+          topicId,
+          difficulty,
+          importSheet,
+          source,
+          search,
+          limit: pageSize,
+          offset: startOffset,
         });
 
-        const staticOverrideMap = staticMatching.length
-          ? await getDbQuestionOverridesByIds(staticMatching.map((q) => q.id))
-          : new Map<string, QuestionLike>();
+        let staticSlice: AdminQuestionSummaryRow[] = [];
+        let hasMoreStatic = false;
+        let nextStaticOffset = 0;
 
-        const staticOnlySummaries: AdminQuestionSummaryRow[] = staticMatching
-          .filter((q) => !staticOverrideMap.has(q.id))
-          .map((q) => toQuestionSummaryDto({ ...q, numericId: questionIdToIntId(q.id) }))
-          .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+        if (!dbRes.hasMore) {
+          const staticAll = await getStaticAllQuestions();
+          const term = search ? search.toLowerCase() : "";
+          const staticMatching = staticAll.filter((q) => {
+            if (q.deleted) return false;
+            if (subjectId && q.subjectId !== subjectId) return false;
+            if (topicId && q.topicId !== topicId) return false;
+            if (difficulty && q.difficulty !== difficulty) return false;
+            if (importSheet && (q.importSheet ?? "").trim() !== importSheet) return false;
+            if (source && (q.source ?? "").trim() !== source) return false;
+            if (!term) return true;
+            return `${q.questionCode || ""} ${q.id} ${q.text} ${q.textHi || ""} ${q.subtopic || ""} ${(q.tags || []).join(" ")} ${q.source || ""} ${q.importSheet || ""}`
+              .toLowerCase()
+              .includes(term);
+          });
 
-        const remainingSlots = Math.max(0, pageSize - dbRes.rows.length);
-        const staticSliceOffset = Math.max(0, startOffset - dbRes.total);
-        const staticSlice =
-          remainingSlots > 0
-            ? staticOnlySummaries.slice(staticSliceOffset, staticSliceOffset + remainingSlots)
-            : [];
+          const staticOverrideMap = staticMatching.length
+            ? await getDbQuestionOverridesByIds(staticMatching.map((q) => q.id))
+            : new Map<string, QuestionLike>();
+
+          const staticOnlySummaries: AdminQuestionSummaryRow[] = staticMatching
+            .filter((q) => !staticOverrideMap.has(q.id))
+            .map((q) => toQuestionSummaryDto({ ...q, numericId: questionIdToIntId(q.id) }))
+            .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+
+          const remainingSlots = Math.max(0, pageSize - dbRes.rows.length);
+          const hasFilters = Boolean(subjectId || topicId || difficulty || importSheet || source || search);
+          let staticSliceOffset =
+            typeof body.staticOffset === "number" && Number.isFinite(body.staticOffset)
+              ? Math.max(0, Math.floor(body.staticOffset))
+              : 0;
+
+          if (!hasFilters && body.staticOffset === undefined) {
+            const stats = await getAppStats();
+            staticSliceOffset = Math.max(0, startOffset - stats.totalQuestions);
+          } else if (dbRes.rows.length > 0) {
+            staticSliceOffset = 0;
+          }
+
+          if (remainingSlots > 0) {
+            const fetchedStatic = staticOnlySummaries.slice(staticSliceOffset, staticSliceOffset + remainingSlots + 1);
+            hasMoreStatic = fetchedStatic.length > remainingSlots;
+            staticSlice = hasMoreStatic ? fetchedStatic.slice(0, remainingSlots) : fetchedStatic;
+            nextStaticOffset = staticSliceOffset + staticSlice.length;
+          } else {
+            hasMoreStatic = staticOnlySummaries.length > staticSliceOffset;
+            nextStaticOffset = staticSliceOffset;
+          }
+        }
 
         return NextResponse.json({
           ok: true,
           questions: [...dbRes.rows, ...staticSlice],
-          total: dbRes.total + staticOnlySummaries.length,
+          hasMore: dbRes.hasMore || hasMoreStatic,
+          nextStaticOffset,
           page,
           pageSize,
         });
@@ -2446,12 +2691,17 @@ export async function POST(request: NextRequest) {
       if (action === "adminSystemSettings") {
         const defaultTestDuration = Math.min(180, Math.max(5, Number(body.defaultTestDuration) || 30));
         const defaultQuestionCount = Math.min(100, Math.max(5, Number(body.defaultQuestionCount) || 25));
-        const defaultNegativeMarking = body.defaultNegativeMarking !== false;
+        const defaultNegativeMarkRatio = normalizeNegativeMarkRatio(
+          body.defaultNegativeMarkRatio !== undefined ? body.defaultNegativeMarkRatio : body.defaultNegativeMarking,
+          0.25
+        );
+        const defaultNegativeMarking = defaultNegativeMarkRatio > 0;
         const defaultDifficulty = ["Easy", "Medium", "Hard", "Mixed"].includes(String(body.defaultDifficulty)) ? String(body.defaultDifficulty) : "Medium";
         const saved = await saveSystemSettings({
           defaultTestDuration,
           defaultQuestionCount,
           defaultNegativeMarking,
+          defaultNegativeMarkRatio,
           defaultDifficulty,
         });
         return NextResponse.json({ ok: true, systemSettings: saved });
@@ -2481,7 +2731,11 @@ export async function POST(request: NextRequest) {
           ? Math.min(100, mixSum)
           : Math.min(100, Math.max(1, Math.round(Number(body.questionCount) || 25)));
         if (questionCount < 1) return error("Include at least 1 question in the mock test mix.");
-        const negativeMarking = body.negativeMarking !== false;
+        const negativeMarkRatio = normalizeNegativeMarkRatio(
+          body.negativeMarkRatio !== undefined ? body.negativeMarkRatio : body.negativeMarking,
+          0.25
+        );
+        const negativeMarking = negativeMarkRatio > 0;
         const active = body.active !== false;
         const rawId = String(body.id ?? "").trim();
         const now = new Date();
@@ -2504,6 +2758,7 @@ export async function POST(request: NextRequest) {
               mediumCount,
               hardCount,
               negativeMarking,
+              negativeMarkRatio,
               active,
               updatedAt: now,
             })
@@ -2527,6 +2782,7 @@ export async function POST(request: NextRequest) {
             mediumCount,
             hardCount,
             negativeMarking,
+            negativeMarkRatio,
             active,
             updatedAt: now,
           })

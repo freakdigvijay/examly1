@@ -9,6 +9,7 @@ import { safeQuestion } from "@/lib/workspace";
 import { isUserAdFree } from "@/lib/youpi";
 import { getStaticAllQuestions, getStaticCatalog } from "@/lib/static-data";
 import { getNextTopicSeq, questionInputToJsonbColumns, rowToQuestionLike } from "@/lib/data-service";
+import { normalizeNegativeMarkRatio } from "@/lib/negative-marking";
 import {
   consumeAiQuota,
   generateAiStudyPlan,
@@ -64,7 +65,11 @@ export async function POST(request: NextRequest) {
       const topicName = String(body.topicName ?? "Mixed High-Yield Concepts").trim();
       const difficulty = ["Easy", "Medium", "Hard", "Mixed"].includes(String(body.difficulty)) ? String(body.difficulty) : "Medium";
       const count = Math.min(25, Math.max(10, Number(body.count) || 10));
-      const negativeMarking = body.negativeMarking !== false;
+      const negativeMarkRatio = normalizeNegativeMarkRatio(
+        body.negativeMarkRatio !== undefined ? body.negativeMarkRatio : body.negativeMarking,
+        0.25
+      );
+      const negativeMarking = negativeMarkRatio > 0;
 
       const staticCatalog = await getStaticCatalog();
 
@@ -140,6 +145,7 @@ export async function POST(request: NextRequest) {
         responses: {},
         duration,
         negativeMarking,
+        negativeMarkRatio,
         score: 0,
         maxScore: inserted.reduce((n, q) => n + q.marks, 0),
         correct: 0,

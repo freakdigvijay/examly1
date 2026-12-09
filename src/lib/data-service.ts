@@ -1,8 +1,9 @@
 import { randomUUID } from "crypto";
 import { revalidateTag, unstable_cache } from "next/cache";
-import { db } from "@/db";
+import { db, isD1Configured } from "@/db";
 import {
   DEFAULT_USER_STATS,
+  appStats,
   catalogDocuments,
   examQuestions,
   questions,
@@ -71,6 +72,7 @@ export type DashboardAttemptRow = {
   responses: Record<string, AttemptResponseItem>;
   duration: number;
   negativeMarking: boolean;
+  negativeMarkRatio?: number;
   score: number;
   maxScore: number;
   correct: number;
@@ -270,35 +272,48 @@ export async function fetchUserDashboard(
   };
 }
 
-export type SubmitTestInput = {
-  userId: string;
+export type GradeQuestionsInput = {
   attemptId?: string | null;
+  userId?: string;
   examId: string | null;
   title: string;
   mode: string;
   duration: number;
-  negativeMarking: boolean;
+  negativeMarking?: boolean;
+  negativeMarkRatio?: number;
   startedAtIso?: string | null;
   timeSpentSeconds?: number | null;
   selectedQuestions: QuestionLike[];
   incomingResponses: Record<string, { selected?: unknown; review?: unknown; time?: unknown }>;
 };
 
-export type SubmitTestResult = {
-  attempt: DashboardAttemptRow;
-  stats: UserStats;
-  summary: DashboardSummary;
-  mistakeIds: number[];
+export type GradedTestSummary = {
+  questionIds: string[];
+  responses: Record<string, AttemptResponseItem>;
+  score: number;
+  maxScore: number;
+  correct: number;
+  incorrect: number;
+  solvedCount: number;
+  timeSpent: number;
+  startedAt: Date;
+  completedAt: Date;
+  negativeMarking: boolean;
+  negativeMarkRatio: number;
   negativePenalty: number;
+  wrongIntIds: number[];
+  correctedIntIds: number[];
 };
 
-/**
- * Single-write atomic test submission via Cloudflare D1 `db.batch`:
- *   1. Recomputes authoritative score & per-question `responses` JSON on the server.
- *   2. Executes ONE single `INSERT INTO test_attempts` on submission (no in-progress writes).
- *   3. Atomically updates pre-aggregated `users.stats` & `users.mistake_ids` in the same D1 batch.
- */
-export async function submitTestAtomically(input: SubmitTestInput): Promise<SubmitTestResult> {
+export function gradeQuestionsInMemory(input: GradeQuestionsInput): GradedTestSummary {
+  const ratio =
+    input.negativeMarkRatio !== undefined
+      ? Math.min(2, Math.max(0, Math.round(Number(input.negativeMarkRatio) * 100) / 100))
+      : input.negativeMarking === false
+        ? 0
+        : 0.25;
+  const negativeMarking = ratio > 0;
+
   const responses: Record<string, AttemptResponseItem> = {};
   const questionIds = input.selectedQuestions.map((q) => q.id);
   let score = 0;
@@ -307,12 +322,14 @@ export async function submitTestAtomically(input: SubmitTestInput): Promise<Subm
   let incorrect = 0;
   let solvedCount = 0;
   let accumulatedQSeconds = 0;
+  let totalPenalty = 0;
 
   const wrongIntIds: number[] = [];
   const correctedIntIds: number[] = [];
 
   for (const q of input.selectedQuestions) {
-    maxScore += Math.max(1, Number(q.marks) || 1);
+    const baseMarks = Math.max(1, Number(q.marks) || 1);
+    maxScore += baseMarks;
     const r = input.incomingResponses[q.id];
     const selected = Array.isArray(r?.selected)
       ? r.selected
@@ -333,14 +350,15 @@ export async function submitTestAtomically(input: SubmitTestInput): Promise<Subm
       const intId = questionIdToIntId(q.id, q.numericId);
       if (isCorrect) {
         correct++;
-        marksAwarded = Math.max(1, Number(q.marks) || 1);
+        marksAwarded = baseMarks;
         score += marksAwarded;
         correctedIntIds.push(intId);
       } else {
         incorrect++;
-        const penalty = input.negativeMarking ? Math.max(0, Number(q.negativeMarks) || 0) : 0;
-        marksAwarded = -penalty;
+        const penalty = negativeMarking ? Number((baseMarks * ratio).toFixed(2)) : 0;
+        marksAwarded = penalty > 0 ? -penalty : 0;
         score -= penalty;
+        totalPenalty += penalty;
         wrongIntIds.push(intId);
       }
     }
@@ -363,17 +381,67 @@ export async function submitTestAtomically(input: SubmitTestInput): Promise<Subm
       ? Math.min(21600, Math.round(explicitSpent))
       : Math.max(1, accumulatedQSeconds || elapsedFromClock);
 
+  return {
+    questionIds,
+    responses,
+    score: Number(score.toFixed(2)),
+    maxScore: Number(maxScore.toFixed(2)),
+    correct,
+    incorrect,
+    solvedCount,
+    timeSpent,
+    startedAt,
+    completedAt: now,
+    negativeMarking,
+    negativeMarkRatio: ratio,
+    negativePenalty: Number(totalPenalty.toFixed(2)),
+    wrongIntIds,
+    correctedIntIds,
+  };
+}
+
+export type SubmitTestInput = {
+  userId: string;
+  attemptId?: string | null;
+  examId: string | null;
+  title: string;
+  mode: string;
+  duration: number;
+  negativeMarking: boolean;
+  negativeMarkRatio?: number;
+  startedAtIso?: string | null;
+  timeSpentSeconds?: number | null;
+  selectedQuestions: QuestionLike[];
+  incomingResponses: Record<string, { selected?: unknown; review?: unknown; time?: unknown }>;
+};
+
+export type SubmitTestResult = {
+  attempt: DashboardAttemptRow;
+  stats: UserStats;
+  summary: DashboardSummary;
+  mistakeIds: number[];
+  negativePenalty: number;
+};
+
+/**
+ * Single-write atomic test submission via Cloudflare D1 `db.batch`:
+ *   1. Recomputes authoritative score & per-question `responses` JSON on the server.
+ *   2. Executes ONE single `INSERT INTO test_attempts` on submission (no in-progress writes).
+ *   3. Atomically updates pre-aggregated `users.stats` & `users.mistake_ids` in the same D1 batch.
+ */
+export async function submitTestAtomically(input: SubmitTestInput): Promise<SubmitTestResult> {
+  const graded = gradeQuestionsInMemory(input);
+
   const attemptId =
     input.attemptId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.attemptId)
       ? input.attemptId
       : randomUUID();
 
-  const todayIso = now.toISOString().slice(0, 10);
-  const yesterdayIso = new Date(now.getTime() - 86400000).toISOString().slice(0, 10);
-  const negativePenalty = input.negativeMarking ? Number((incorrect * 0.25).toFixed(2)) : 0;
+  const todayIso = graded.completedAt.toISOString().slice(0, 10);
+  const yesterdayIso = new Date(graded.completedAt.getTime() - 86400000).toISOString().slice(0, 10);
 
-  const uniqueWrong = Array.from(new Set(wrongIntIds));
-  const uniqueCorrected = Array.from(new Set(correctedIntIds.filter((id) => !uniqueWrong.includes(id))));
+  const uniqueWrong = Array.from(new Set(graded.wrongIntIds));
+  const uniqueCorrected = Array.from(new Set(graded.correctedIntIds.filter((id) => !uniqueWrong.includes(id))));
 
   const cleanExamId =
     input.examId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.examId)
@@ -396,13 +464,13 @@ export async function submitTestAtomically(input: SubmitTestInput): Promise<Subm
 
   const nextStats: UserStats = {
     tests_attempted: prevStats.tests_attempted + 1,
-    questions_solved: prevStats.questions_solved + solvedCount,
-    correct_answers: prevStats.correct_answers + correct,
-    time_invested_sec: prevStats.time_invested_sec + timeSpent,
+    questions_solved: prevStats.questions_solved + graded.solvedCount,
+    correct_answers: prevStats.correct_answers + graded.correct,
+    time_invested_sec: prevStats.time_invested_sec + graded.timeSpent,
     streak_days: nextStreak,
     last_active_date: todayIso,
-    score_sum: prevStats.score_sum + Math.round(score),
-    max_score_sum: prevStats.max_score_sum + Math.round(maxScore),
+    score_sum: Number((prevStats.score_sum + graded.score).toFixed(2)),
+    max_score_sum: Number((prevStats.max_score_sum + graded.maxScore).toFixed(2)),
   };
 
   const mistakeSet = new Set<number>(Array.isArray(existingUser?.mistakeIds) ? existingUser.mistakeIds : []);
@@ -420,30 +488,32 @@ export async function submitTestAtomically(input: SubmitTestInput): Promise<Subm
         title: input.title.slice(0, 140),
         mode: input.mode.slice(0, 40),
         status: "completed",
-        questionIds,
-        responses,
+        questionIds: graded.questionIds,
+        responses: graded.responses,
         duration: Math.max(0, Math.round(input.duration)),
-        negativeMarking: input.negativeMarking,
-        score: Math.round(score),
-        maxScore: Math.round(maxScore),
-        correct,
-        incorrect,
-        timeSpent,
-        startedAt,
-        completedAt: now,
+        negativeMarking: graded.negativeMarking,
+        negativeMarkRatio: graded.negativeMarkRatio,
+        score: graded.score,
+        maxScore: graded.maxScore,
+        correct: graded.correct,
+        incorrect: graded.incorrect,
+        timeSpent: graded.timeSpent,
+        startedAt: graded.startedAt,
+        completedAt: graded.completedAt,
       })
       .onConflictDoUpdate({
         target: testAttempts.id,
         set: {
-          responses,
-          score: Math.round(score),
-          maxScore: Math.round(maxScore),
-          correct,
-          incorrect,
-          timeSpent,
-          negativeMarking: input.negativeMarking,
+          responses: graded.responses,
+          score: graded.score,
+          maxScore: graded.maxScore,
+          correct: graded.correct,
+          incorrect: graded.incorrect,
+          timeSpent: graded.timeSpent,
+          negativeMarking: graded.negativeMarking,
+          negativeMarkRatio: graded.negativeMarkRatio,
           status: "completed",
-          completedAt: now,
+          completedAt: graded.completedAt,
         },
       })
       .returning(),
@@ -466,23 +536,24 @@ export async function submitTestAtomically(input: SubmitTestInput): Promise<Subm
         title: input.title.slice(0, 140),
         mode: input.mode.slice(0, 40),
         status: "completed",
-        questionIds,
-        responses,
+        questionIds: graded.questionIds,
+        responses: graded.responses,
         duration: Math.max(0, Math.round(input.duration)),
-        negativeMarking: input.negativeMarking,
-        score: Math.round(score),
-        maxScore: Math.round(maxScore),
-        correct,
-        incorrect,
-        timeSpent,
+        negativeMarking: graded.negativeMarking,
+        negativeMarkRatio: graded.negativeMarkRatio,
+        score: graded.score,
+        maxScore: graded.maxScore,
+        correct: graded.correct,
+        incorrect: graded.incorrect,
+        timeSpent: graded.timeSpent,
       }),
-      startedAt: startedAt.toISOString(),
-      completedAt: now.toISOString(),
+      startedAt: graded.startedAt.toISOString(),
+      completedAt: graded.completedAt.toISOString(),
     },
     stats: nextStats,
     summary: userStatsToSummary(nextStats),
     mistakeIds: nextMistakeIds,
-    negativePenalty,
+    negativePenalty: graded.negativePenalty,
   };
 }
 
@@ -1100,21 +1171,164 @@ export function toQuestionSummaryDto(q: QuestionLike): AdminQuestionSummaryRow {
   };
 }
 
-const getCachedNonDeletedDbQuestionCount = unstable_cache(
-  async (): Promise<number> => {
-    const countRows = await db
-      .select({ count: sql<number>`COUNT(*)` })
-      .from(questions)
-      .where(eq(questions.deleted, false));
-    return Number(countRows[0]?.count ?? 0);
-  },
-  ["questions-non-deleted-count-v1"],
-  { revalidate: 3600, tags: ["questions", "question-counts"] }
-);
+let appStatsReadyPromise: Promise<void> | null = null;
+
+async function ensureAppStatsReady(): Promise<void> {
+  if (!isD1Configured()) return;
+  if (!appStatsReadyPromise) {
+    appStatsReadyPromise = (async () => {
+      await db.run(sql`
+        CREATE TABLE IF NOT EXISTS "app_stats" (
+          "id" INTEGER PRIMARY KEY NOT NULL CHECK ("id" = 1),
+          "total_questions" INTEGER NOT NULL DEFAULT 0,
+          "total_users" INTEGER NOT NULL DEFAULT 0,
+          "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
+        )
+      `);
+      await db.run(sql`
+        INSERT OR IGNORE INTO "app_stats" ("id", "total_questions", "total_users", "updated_at")
+        VALUES (
+          1,
+          (SELECT COUNT(*) FROM "questions" WHERE "deleted" = 0),
+          (SELECT COUNT(*) FROM "users"),
+          (unixepoch() * 1000)
+        )
+      `);
+      await db.run(sql`
+        CREATE TRIGGER IF NOT EXISTS "trg_questions_after_insert"
+        AFTER INSERT ON "questions"
+        WHEN NEW."deleted" = 0
+        BEGIN
+          UPDATE "app_stats"
+          SET "total_questions" = "total_questions" + 1,
+              "updated_at" = (unixepoch() * 1000)
+          WHERE "id" = 1;
+        END
+      `);
+      await db.run(sql`
+        CREATE TRIGGER IF NOT EXISTS "trg_questions_after_delete"
+        AFTER DELETE ON "questions"
+        WHEN OLD."deleted" = 0
+        BEGIN
+          UPDATE "app_stats"
+          SET "total_questions" = MAX(0, "total_questions" - 1),
+              "updated_at" = (unixepoch() * 1000)
+          WHERE "id" = 1;
+        END
+      `);
+      await db.run(sql`
+        CREATE TRIGGER IF NOT EXISTS "trg_questions_after_soft_delete"
+        AFTER UPDATE OF "deleted" ON "questions"
+        WHEN OLD."deleted" = 0 AND NEW."deleted" = 1
+        BEGIN
+          UPDATE "app_stats"
+          SET "total_questions" = MAX(0, "total_questions" - 1),
+              "updated_at" = (unixepoch() * 1000)
+          WHERE "id" = 1;
+        END
+      `);
+      await db.run(sql`
+        CREATE TRIGGER IF NOT EXISTS "trg_questions_after_restore"
+        AFTER UPDATE OF "deleted" ON "questions"
+        WHEN OLD."deleted" = 1 AND NEW."deleted" = 0
+        BEGIN
+          UPDATE "app_stats"
+          SET "total_questions" = "total_questions" + 1,
+              "updated_at" = (unixepoch() * 1000)
+          WHERE "id" = 1;
+        END
+      `);
+      await db.run(sql`
+        CREATE TRIGGER IF NOT EXISTS "trg_users_after_insert"
+        AFTER INSERT ON "users"
+        BEGIN
+          UPDATE "app_stats"
+          SET "total_users" = "total_users" + 1,
+              "updated_at" = (unixepoch() * 1000)
+          WHERE "id" = 1;
+        END
+      `);
+      await db.run(sql`
+        CREATE TRIGGER IF NOT EXISTS "trg_users_after_delete"
+        AFTER DELETE ON "users"
+        BEGIN
+          UPDATE "app_stats"
+          SET "total_users" = MAX(0, "total_users" - 1),
+              "updated_at" = (unixepoch() * 1000)
+          WHERE "id" = 1;
+        END
+      `);
+    })().catch((err) => {
+      appStatsReadyPromise = null;
+      throw err;
+    });
+  }
+  return appStatsReadyPromise;
+}
 
 /**
- * Lightweight indexed query for admin Question Bank list/pagination.
- * Never selects heavy base64 `image`, `solution_image`, `explanation`, or full `content` JSON blobs.
+ * Single-row lookup on `app_stats WHERE id = 1` (costs 1 D1 row read).
+ * Falls back to in-memory counting only when D1 binding is absent (local dev memory fallback).
+ */
+export async function getAppStats(): Promise<{ totalQuestions: number; totalUsers: number }> {
+  if (!isD1Configured()) {
+    const [qRows, uRows] = await Promise.all([
+      db.select({ id: questions.id }).from(questions).where(eq(questions.deleted, false)),
+      db.select({ id: users.id }).from(users),
+    ]);
+    return {
+      totalQuestions: qRows.length,
+      totalUsers: uRows.length,
+    };
+  }
+
+  try {
+    const rows = await db
+      .select({
+        totalQuestions: appStats.totalQuestions,
+        totalUsers: appStats.totalUsers,
+      })
+      .from(appStats)
+      .where(eq(appStats.id, 1))
+      .limit(1);
+
+    if (rows[0]) {
+      return {
+        totalQuestions: Number(rows[0].totalQuestions ?? 0),
+        totalUsers: Number(rows[0].totalUsers ?? 0),
+      };
+    }
+  } catch {
+    // Table may not exist yet on an unmigrated D1 database; bootstrap once below
+  }
+
+  try {
+    await ensureAppStatsReady();
+    const rows = await db
+      .select({
+        totalQuestions: appStats.totalQuestions,
+        totalUsers: appStats.totalUsers,
+      })
+      .from(appStats)
+      .where(eq(appStats.id, 1))
+      .limit(1);
+
+    if (rows[0]) {
+      return {
+        totalQuestions: Number(rows[0].totalQuestions ?? 0),
+        totalUsers: Number(rows[0].totalUsers ?? 0),
+      };
+    }
+  } catch (err) {
+    console.warn("[data-service] Failed to read/initialize app_stats:", err instanceof Error ? err.message : err);
+  }
+
+  return { totalQuestions: 0, totalUsers: 0 };
+}
+
+/**
+ * Lightweight indexed query for admin Question Bank list/pagination using `limit + 1`
+ * next-page detection (never executes `COUNT(*)` and never selects heavy base64/text blobs).
  */
 export async function queryAdminDbQuestionSummaries(options: {
   subjectId?: string;
@@ -1125,7 +1339,7 @@ export async function queryAdminDbQuestionSummaries(options: {
   search?: string;
   limit?: number;
   offset?: number;
-}): Promise<{ rows: AdminQuestionSummaryRow[]; total: number }> {
+}): Promise<{ rows: AdminQuestionSummaryRow[]; hasMore: boolean }> {
   const limit = Math.min(200, Math.max(1, options.limit ?? 50));
   const offset = Math.max(0, options.offset ?? 0);
   const conditions: SQL[] = [eq(questions.deleted, false)];
@@ -1148,16 +1362,8 @@ export async function queryAdminDbQuestionSummaries(options: {
   }
 
   const whereClause = and(...conditions);
-  const hasFilters = Boolean(
-    options.subjectId ||
-      options.topicId ||
-      options.difficulty ||
-      options.importSheet ||
-      options.source ||
-      options.search
-  );
 
-  const summaryQuery = db
+  const fetchedRows = await db
     .select({
       id: questions.id,
       numericId: questions.numericId,
@@ -1186,18 +1392,11 @@ export async function queryAdminDbQuestionSummaries(options: {
     .from(questions)
     .where(whereClause)
     .orderBy(desc(questions.updatedAt))
-    .limit(limit)
+    .limit(limit + 1)
     .offset(offset);
 
-  const [totalCount, summaryRows] = hasFilters
-    ? await (async () => {
-        const [countRows, rows] = await db.batch([
-          db.select({ count: sql<number>`COUNT(*)` }).from(questions).where(whereClause),
-          summaryQuery,
-        ]);
-        return [Number(countRows[0]?.count ?? rows.length), rows] as const;
-      })()
-    : await Promise.all([getCachedNonDeletedDbQuestionCount(), summaryQuery]);
+  const hasMore = fetchedRows.length > limit;
+  const summaryRows = hasMore ? fetchedRows.slice(0, limit) : fetchedRows;
 
   const rows: AdminQuestionSummaryRow[] = summaryRows.map((r) => ({
     id: r.id,
@@ -1236,6 +1435,6 @@ export async function queryAdminDbQuestionSummaries(options: {
 
   return {
     rows,
-    total: totalCount,
+    hasMore,
   };
 }

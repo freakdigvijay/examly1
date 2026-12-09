@@ -41,6 +41,7 @@ const tableRegistry = new Map<string, Table>([
   [getTableName(schema.supportThreads), schema.supportThreads],
   [getTableName(schema.supportMessages), schema.supportMessages],
   [getTableName(schema.catalogDocuments), schema.catalogDocuments],
+  [getTableName(schema.appStats), schema.appStats],
 ]);
 
 function applyDefaults(table: Table, values: Row): Row {

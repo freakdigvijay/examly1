@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -43,6 +43,10 @@ import { PageHeading, StatCard } from "../SharedUi";
 import AdminSupportView from "./AdminSupportView";
 import {
   DEFAULT_EXAM_CATEGORIES,
+  NEGATIVE_MARK_OPTIONS,
+  formatNegativeMarkTag,
+  normalizeNegativeMarkRatio,
+  resolveExamDefaultNegativeMark,
   type CategoryItem,
   type Dict,
   type Exam,
@@ -58,6 +62,7 @@ export type AdminFormState = {
   name: string;
   category: string;
   description: string;
+  defaultNegativeMark: number;
   examId: string;
   subjectId: string;
   text: string;
@@ -653,10 +658,15 @@ export default function AdminView({
   const [comboHard, setComboHard] = useState("2");
   const [overrideDraft, setOverrideDraft] = useState<Record<string, { marks: string; neg: string }>>({});
   const [supportUnread, setSupportUnread] = useState(0);
+  const defaultNegRatio = normalizeNegativeMarkRatio(
+    data.systemSettings?.defaultNegativeMarkRatio ?? (data.systemSettings?.defaultNegativeMarking === false ? 0 : 0.25),
+    0.25
+  );
   const [testSettingsForm, setTestSettingsForm] = useState({
     defaultTestDuration: data.systemSettings?.defaultTestDuration ?? 30,
     defaultQuestionCount: data.systemSettings?.defaultQuestionCount ?? 25,
-    defaultNegativeMarking: data.systemSettings?.defaultNegativeMarking ?? true,
+    defaultNegativeMarking: defaultNegRatio > 0,
+    defaultNegativeMarkRatio: defaultNegRatio,
     defaultDifficulty: data.systemSettings?.defaultDifficulty ?? "Medium",
   });
   const [selectedSourceToDelete, setSelectedSourceToDelete] = useState("");
@@ -673,6 +683,7 @@ export default function AdminView({
     mediumCount: number;
     hardCount: number;
     negativeMarking: boolean;
+    negativeMarkRatio: number;
     active: boolean;
   }>({
     id: "",
@@ -685,7 +696,8 @@ export default function AdminView({
     easyCount: 8,
     mediumCount: 12,
     hardCount: 5,
-    negativeMarking: data.systemSettings?.defaultNegativeMarking ?? true,
+    negativeMarking: defaultNegRatio > 0,
+    negativeMarkRatio: defaultNegRatio,
     active: true,
   });
 
@@ -714,7 +726,8 @@ export default function AdminView({
   const [qbTargetExamId, setQbTargetExamId] = useState("");
   const [viewingQuestion, setViewingQuestion] = useState<Question | null>(null);
   const [serverPagedQuestions, setServerPagedQuestions] = useState<Question[] | null>(null);
-  const [serverPagedTotal, setServerPagedTotal] = useState<number | null>(null);
+  const [serverHasMore, setServerHasMore] = useState(true);
+  const staticOffsetMapRef = useRef<Record<number, number>>({ 1: 0 });
   const [qbLoadingPage, setQbLoadingPage] = useState(false);
   const [forceDeletePrompt, setForceDeletePrompt] = useState<{
     mode: "single" | "bulk";
@@ -882,6 +895,10 @@ export default function AdminView({
   const QB_PAGE_SIZE = 15;
 
   useEffect(() => {
+    staticOffsetMapRef.current = { 1: 0 };
+  }, [qbSubjectFilter, qbTopicFilter, qbDiffFilter, qbImportSheetFilter, qbSearch]);
+
+  useEffect(() => {
     if (!hasMoreQuestions || adminTab !== "Question Bank" || qbSubView !== "table") {
       return;
     }
@@ -895,6 +912,7 @@ export default function AdminView({
           action: "adminListQuestions",
           page: qbPage,
           pageSize: QB_PAGE_SIZE,
+          staticOffset: staticOffsetMapRef.current[qbPage],
           subjectId: qbSubjectFilter || undefined,
           topicId: qbTopicFilter || undefined,
           difficulty: qbDiffFilter || undefined,
@@ -904,11 +922,14 @@ export default function AdminView({
         }),
       })
         .then((r) => (r.ok ? r.json() : null))
-        .then((res: { questions?: Question[]; total?: number } | null) => {
+        .then((res: { questions?: Question[]; hasMore?: boolean; nextStaticOffset?: number } | null) => {
           if (cancelled || !res) return;
           if (Array.isArray(res.questions)) {
             setServerPagedQuestions(res.questions);
-            setServerPagedTotal(typeof res.total === "number" ? res.total : res.questions.length);
+            setServerHasMore(Boolean(res.hasMore));
+            if (typeof res.nextStaticOffset === "number") {
+              staticOffsetMapRef.current[qbPage + 1] = res.nextStaticOffset;
+            }
           }
         })
         .catch(() => {})
@@ -934,16 +955,18 @@ export default function AdminView({
     allQuestions,
   ]);
 
-  const effectiveTotalCount =
-    hasMoreQuestions && serverPagedTotal !== null ? serverPagedTotal : filteredQuestions.length;
-  const qbTotalPages = Math.max(1, Math.ceil(effectiveTotalCount / QB_PAGE_SIZE));
-  const safeQbPage = Math.min(qbPage, qbTotalPages);
+  const hasAnyQbFilter = Boolean(
+    qbSearch.trim() || qbSubjectFilter || qbTopicFilter || qbDiffFilter || qbImportSheetFilter
+  );
+  const isServerPaged = Boolean(hasMoreQuestions && serverPagedQuestions);
+  const qbTotalPages = Math.max(1, Math.ceil(filteredQuestions.length / QB_PAGE_SIZE));
+  const safeQbPage = isServerPaged ? qbPage : Math.min(qbPage, qbTotalPages);
   const pagedQuestions = useMemo(
     () =>
-      hasMoreQuestions && serverPagedQuestions
+      isServerPaged && serverPagedQuestions
         ? serverPagedQuestions
         : filteredQuestions.slice((safeQbPage - 1) * QB_PAGE_SIZE, safeQbPage * QB_PAGE_SIZE),
-    [hasMoreQuestions, serverPagedQuestions, filteredQuestions, safeQbPage]
+    [isServerPaged, serverPagedQuestions, filteredQuestions, safeQbPage]
   );
 
   // Form cascading topic & subtopics
@@ -1443,6 +1466,24 @@ export default function AdminView({
                 onChange={(e) => setAdminForm((f) => ({ ...f, description: e.target.value }))}
               />
             </label>
+            <label className="field">
+              <span>Default Negative Marking</span>
+              <select
+                value={String(adminForm.defaultNegativeMark)}
+                onChange={(e) =>
+                  setAdminForm((f) => ({
+                    ...f,
+                    defaultNegativeMark: normalizeNegativeMarkRatio(e.target.value, 0.25),
+                  }))
+                }
+              >
+                {NEGATIVE_MARK_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={String(opt.value)}>
+                    {opt.labelEn}
+                  </option>
+                ))}
+              </select>
+            </label>
             <div className="admin-form-actions">
               <button
                 className="btn btn-primary"
@@ -1450,7 +1491,7 @@ export default function AdminView({
                 onClick={() =>
                   run(async () => {
                     await post({ action: "adminExam", ...adminForm });
-                    setAdminForm((f) => ({ ...f, name: "", description: "", id: "" }));
+                    setAdminForm((f) => ({ ...f, name: "", description: "", defaultNegativeMark: 0.25, id: "" }));
                     await load();
                     setNotice("Examination saved. Click \"Add from Question Bank\" on any exam to assign questions.");
                   })
@@ -1470,7 +1511,7 @@ export default function AdminView({
                   <button
                     type="button"
                     className="btn btn-outline"
-                    onClick={() => setAdminForm((f) => ({ ...f, id: "", name: "", description: "" }))}
+                    onClick={() => setAdminForm((f) => ({ ...f, id: "", name: "", description: "", defaultNegativeMark: 0.25 }))}
                   >
                     Cancel
                   </button>
@@ -1494,12 +1535,13 @@ export default function AdminView({
             {filteredExamsList.map((e: Exam) => {
               const delKey = `exam:${e.id}`;
               const mappedCount = data.examQuestionCounts?.[e.id] ?? 0;
+              const examNegRatio = resolveExamDefaultNegativeMark(e, 0.25);
               return (
                 <div className="admin-list-row exam-row-enhanced" key={e.id}>
                   <span className={`exam-icon ${e.color}`}><BookOpen size={18} /></span>
                   <div>
                     <strong>{e.name}</strong>
-                    <small>{e.category} · {mappedCount} question{mappedCount === 1 ? "" : "s"}</small>
+                    <small>{e.category} · {mappedCount} question{mappedCount === 1 ? "" : "s"} · {formatNegativeMarkTag(examNegRatio)}</small>
                   </div>
                   <button
                     type="button"
@@ -1512,7 +1554,16 @@ export default function AdminView({
                   <button
                     className="icon-button"
                     title="Edit"
-                    onClick={() => setAdminForm((f) => ({ ...f, id: e.id, name: e.name, category: e.category, description: e.description || "" }))}
+                    onClick={() =>
+                      setAdminForm((f) => ({
+                        ...f,
+                        id: e.id,
+                        name: e.name,
+                        category: e.category,
+                        description: e.description || "",
+                        defaultNegativeMark: examNegRatio,
+                      }))
+                    }
                   >
                     <Pencil size={16} />
                   </button>
@@ -2550,7 +2601,9 @@ export default function AdminView({
                 <span>
                   {qbLoadingPage
                     ? "Loading page..."
-                    : `Showing ${effectiveTotalCount ? (safeQbPage - 1) * QB_PAGE_SIZE + 1 : 0}–${Math.min(safeQbPage * QB_PAGE_SIZE, effectiveTotalCount)} of ${effectiveTotalCount} question(s)`}
+                    : isServerPaged
+                      ? `Showing ${pagedQuestions.length ? (safeQbPage - 1) * QB_PAGE_SIZE + 1 : 0}–${(safeQbPage - 1) * QB_PAGE_SIZE + pagedQuestions.length}${!hasAnyQbFilter && totalBankQuestions > 0 ? ` of ${totalBankQuestions}` : ""} question(s)${serverHasMore ? " · More available" : ""}`
+                      : `Showing ${filteredQuestions.length ? (safeQbPage - 1) * QB_PAGE_SIZE + 1 : 0}–${Math.min(safeQbPage * QB_PAGE_SIZE, filteredQuestions.length)} of ${filteredQuestions.length} question(s)`}
                 </span>
                 <div className="qb-page-btns">
                   <button
@@ -2561,12 +2614,16 @@ export default function AdminView({
                   >
                     Previous
                   </button>
-                  <span className="tabular-nums">Page {safeQbPage} of {qbTotalPages}</span>
+                  <span className="tabular-nums">
+                    {isServerPaged ? `Page ${safeQbPage}` : `Page ${safeQbPage} of ${qbTotalPages}`}
+                  </span>
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
-                    disabled={safeQbPage >= qbTotalPages || qbLoadingPage}
-                    onClick={() => setQbPage((p) => Math.min(qbTotalPages, p + 1))}
+                    disabled={(isServerPaged ? !serverHasMore : safeQbPage >= qbTotalPages) || qbLoadingPage}
+                    onClick={() =>
+                      setQbPage((p) => (isServerPaged ? p + 1 : Math.min(qbTotalPages, p + 1)))
+                    }
                   >
                     Next
                   </button>
@@ -3624,7 +3681,21 @@ export default function AdminView({
               <span>Target Examination (Optional)</span>
               <select
                 value={mockTestForm.examId}
-                onChange={(e) => setMockTestForm((f) => ({ ...f, examId: e.target.value }))}
+                onChange={(e) => {
+                  const nextExamId = e.target.value;
+                  const targetExam = data.exams.find((ex) => ex.id === nextExamId);
+                  setMockTestForm((f) => {
+                    const nextRatio = targetExam
+                      ? resolveExamDefaultNegativeMark(targetExam, defaultNegRatio)
+                      : defaultNegRatio;
+                    return {
+                      ...f,
+                      examId: nextExamId,
+                      negativeMarkRatio: nextRatio,
+                      negativeMarking: nextRatio > 0,
+                    };
+                  });
+                }}
               >
                 <option value="">All Examinations / Cross-Exam Bank</option>
                 {data.exams.map((e) => (
@@ -3809,14 +3880,26 @@ export default function AdminView({
               </small>
             </div>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginBottom: "16px" }}>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={mockTestForm.negativeMarking}
-                  onChange={(e) => setMockTestForm((f) => ({ ...f, negativeMarking: e.target.checked }))}
-                />
-                Enable Negative Marking by default (-0.25 per wrong answer)
+            <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginBottom: "16px" }}>
+              <label className="field" style={{ marginBottom: 0 }}>
+                <span>Default Negative Marking</span>
+                <select
+                  value={String(mockTestForm.negativeMarkRatio)}
+                  onChange={(e) => {
+                    const ratio = normalizeNegativeMarkRatio(e.target.value, 0.25);
+                    setMockTestForm((f) => ({
+                      ...f,
+                      negativeMarkRatio: ratio,
+                      negativeMarking: ratio > 0,
+                    }));
+                  }}
+                >
+                  {NEGATIVE_MARK_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={String(opt.value)}>
+                      {opt.labelEn}
+                    </option>
+                  ))}
+                </select>
               </label>
               <label className="checkbox-row">
                 <input
@@ -3853,7 +3936,8 @@ export default function AdminView({
                       easyCount: 8,
                       mediumCount: 12,
                       hardCount: 5,
-                      negativeMarking: data.systemSettings?.defaultNegativeMarking ?? true,
+                      negativeMarking: defaultNegRatio > 0,
+                      negativeMarkRatio: defaultNegRatio,
                       active: true,
                     });
                     await load();
@@ -3879,7 +3963,8 @@ export default function AdminView({
                       easyCount: 8,
                       mediumCount: 12,
                       hardCount: 5,
-                      negativeMarking: data.systemSettings?.defaultNegativeMarking ?? true,
+                      negativeMarking: defaultNegRatio > 0,
+                      negativeMarkRatio: defaultNegRatio,
                       active: true,
                     })
                   }
@@ -3923,7 +4008,9 @@ export default function AdminView({
                         <Clock3 size={11} style={{ display: "inline", verticalAlign: "-1px", marginRight: "4px" }} />
                         {mt.defaultDuration === 0 ? "Untimed" : `${mt.defaultDuration} min`} ·{" "}
                         {mt.questionCount} Qs ({mt.easyCount}E / {mt.mediumCount}M / {mt.hardCount}H) ·{" "}
-                        {mt.negativeMarking ? "Negative Marking: -0.25" : "No Negative Marking"}
+                        {formatNegativeMarkTag(
+                          normalizeNegativeMarkRatio(mt.negativeMarkRatio ?? (mt.negativeMarking ? 0.25 : 0), 0)
+                        )}
                       </small>
                       <small style={{ display: "block", marginTop: "3px" }}>
                         {exName ? `Exam: ${exName} · ` : "All Exams · "}
@@ -3951,7 +4038,11 @@ export default function AdminView({
                         type="button"
                         className="icon-button"
                         title="Edit mock test"
-                        onClick={() =>
+                        onClick={() => {
+                          const mtRatio = normalizeNegativeMarkRatio(
+                            mt.negativeMarkRatio ?? (mt.negativeMarking ? 0.25 : 0),
+                            0
+                          );
                           setMockTestForm({
                             id: mt.id,
                             title: mt.title,
@@ -3963,10 +4054,11 @@ export default function AdminView({
                             easyCount: mt.easyCount,
                             mediumCount: mt.mediumCount,
                             hardCount: mt.hardCount,
-                            negativeMarking: mt.negativeMarking,
+                            negativeMarking: mtRatio > 0,
+                            negativeMarkRatio: mtRatio,
                             active: mt.active,
-                          })
-                        }
+                          });
+                        }}
                       >
                         <Pencil size={15} />
                       </button>
@@ -4041,13 +4133,25 @@ export default function AdminView({
               onChange={(e) => setTestSettingsForm((f) => ({ ...f, defaultQuestionCount: Number(e.target.value) || 25 }))}
             />
           </label>
-          <label className="checkbox-row" style={{ marginTop: "12px", marginBottom: "12px" }}>
-            <input
-              type="checkbox"
-              checked={testSettingsForm.defaultNegativeMarking}
-              onChange={(e) => setTestSettingsForm((f) => ({ ...f, defaultNegativeMarking: e.target.checked }))}
-            />
-            Enable negative marking by default (-0.25 marks per incorrect answer)
+          <label className="field">
+            <span>Default Negative Marking</span>
+            <select
+              value={String(testSettingsForm.defaultNegativeMarkRatio)}
+              onChange={(e) => {
+                const ratio = normalizeNegativeMarkRatio(e.target.value, 0.25);
+                setTestSettingsForm((f) => ({
+                  ...f,
+                  defaultNegativeMarkRatio: ratio,
+                  defaultNegativeMarking: ratio > 0,
+                }));
+              }}
+            >
+              {NEGATIVE_MARK_OPTIONS.map((opt) => (
+                <option key={opt.value} value={String(opt.value)}>
+                  {opt.labelEn}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="field">
             <span>Default Difficulty Mix</span>

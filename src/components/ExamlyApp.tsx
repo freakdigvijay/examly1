@@ -86,7 +86,17 @@ import type {
   WorkspaceData,
   YoupiCheckoutSession,
 } from "./types";
-import { fmtDate, mergeCategoryLists, mins } from "./types";
+import {
+  GUEST_MAX_QUESTIONS,
+  NEGATIVE_MARK_OPTIONS,
+  computeQuestionPenalty,
+  fmtDate,
+  formatNegativeMarkTag,
+  mergeCategoryLists,
+  mins,
+  normalizeNegativeMarkRatio,
+  resolveExamDefaultNegativeMark,
+} from "./types";
 import type { AdminFormState, PostFormState } from "./views/AdminView";
 import {
   getDailyCaBundle,
@@ -162,6 +172,7 @@ const modes = [
 
 const ACTIVE_TEST_STORAGE_KEY = "aimt_active_test_v1";
 const DEMO_WORKSPACE_STORAGE_KEY = "aimt_demo_workspace_v1";
+const GUEST_USED_STORAGE_KEY = "aimt_guest_attempted_v1";
 
 type PersistedActiveTest = {
   attempt: Attempt;
@@ -173,6 +184,7 @@ type PersistedActiveTest = {
   sectionSecondsLeft: Record<string, number>;
   activeSectionId: string;
   activeNegativeMarking: boolean;
+  activeNegativeMarkRatio?: number;
   testBilingual: boolean;
   savedAt: number;
 };
@@ -235,6 +247,7 @@ export default function ExamlyApp({
     language: "Bilingual",
     includeBookmarked: false,
     negativeMarking: true,
+    negativeMarkRatio: 0.25,
     mockTestId: "",
     customTitle: "",
     useQuestionMix: false,
@@ -247,7 +260,10 @@ export default function ExamlyApp({
   const [testQuestions, setTestQuestions] = useState<Question[]>([]);
   const [responses, setResponses] = useState<Record<string, Response>>({});
   const [visitedIds, setVisitedIds] = useState<Record<string, boolean>>({});
-  const [activeNegativeMarking, setActiveNegativeMarking] = useState(true);
+  const [activeNegativeMarkRatio, setActiveNegativeMarkRatio] = useState(0.25);
+  const activeNegativeMarking = activeNegativeMarkRatio > 0;
+  const [guestUsedQuestions, setGuestUsedQuestions] = useState(0);
+  const [guestPromptedLogin, setGuestPromptedLogin] = useState(false);
   const [activeSectionId, setActiveSectionId] = useState("");
   const [sectionSecondsLeft, setSectionSecondsLeft] = useState<Record<string, number>>({});
   const [questionIndex, setQuestionIndex] = useState(0);
@@ -276,6 +292,7 @@ export default function ExamlyApp({
     difficulty: "Medium",
     count: 10,
     negativeMarking: true,
+    negativeMarkRatio: resolveExamDefaultNegativeMark(initialData?.exams[0], 0.25),
   });
   const [aiStudyPlan, setAiStudyPlan] = useState<AiStudyPlan | null>(null);
   const [aiStudyPlanLoading, setAiStudyPlanLoading] = useState(false);
@@ -284,6 +301,7 @@ export default function ExamlyApp({
     name: "",
     category: "SSC Exams",
     description: "",
+    defaultNegativeMark: 0.25,
     examId: "",
     subjectId: "",
     text: "",
@@ -418,6 +436,7 @@ export default function ExamlyApp({
         }
         if (j.user) {
           removeStorage(DEMO_WORKSPACE_STORAGE_KEY);
+          setGuestPromptedLogin(false);
           setProfile((p) => ({ ...p, name: j.user.name, mobile: j.user.mobile || "", avatar: j.user.avatar || "" }));
           setNewsletterEmail((prev) => prev || j.user.email || "");
           if (j.user.theme === "dark" || j.user.theme === "light") {
@@ -487,6 +506,12 @@ export default function ExamlyApp({
         } catch {}
       }
 
+      const savedGuestUsed = Math.min(
+        GUEST_MAX_QUESTIONS,
+        Math.max(0, Math.floor(Number(readStorage(GUEST_USED_STORAGE_KEY) || "0") || 0))
+      );
+      setGuestUsedQuestions(savedGuestUsed);
+
       // Restore active test session from localStorage (survives page reloads with zero DB reads)
       if (!restoredActiveTestRef.current) {
         restoredActiveTestRef.current = true;
@@ -498,6 +523,10 @@ export default function ExamlyApp({
             if (parsed?.attempt?.id && Array.isArray(parsed.testQuestions) && parsed.testQuestions.length > 0 && ageMs >= 0 && ageMs < 6 * 3600 * 1000) {
               const elapsedSec = Math.floor(ageMs / 1000);
               const nextSecondsLeft = parsed.attempt.duration > 0 ? Math.max(1, Number(parsed.secondsLeft || 0) - elapsedSec) : 0;
+              const restoredRatio = normalizeNegativeMarkRatio(
+                parsed.activeNegativeMarkRatio ?? (parsed.activeNegativeMarking ? 0.25 : 0),
+                0.25
+              );
               setActiveAttempt(parsed.attempt);
               setTestQuestions(parsed.testQuestions);
               setResponses(parsed.responses || {});
@@ -508,7 +537,7 @@ export default function ExamlyApp({
               setSecondsLeft(nextSecondsLeft);
               setSectionSecondsLeft(parsed.sectionSecondsLeft || {});
               setActiveSectionId(parsed.activeSectionId || parsed.testQuestions[0]?.subjectId || "");
-              setActiveNegativeMarking(Boolean(parsed.activeNegativeMarking));
+              setActiveNegativeMarkRatio(restoredRatio);
               setTestBilingual(Boolean(parsed.testBilingual));
               if (parsed.testBilingual) void ensureHindiLoaded();
               setNotice(savedLang === "hi" ? "आपका अधूरा टेस्ट पुनः लोड किया गया।" : "Resumed your in-progress test.");
@@ -632,6 +661,22 @@ export default function ExamlyApp({
       setBusy(false);
     }
   }
+
+  const guestRemaining = Math.max(0, GUEST_MAX_QUESTIONS - guestUsedQuestions);
+
+  const promptGuestLogin = useCallback(
+    (customMsg?: string) => {
+      setGuestPromptedLogin(true);
+      setAuthOpen(true);
+      setError(
+        customMsg ||
+          (lang === "hi"
+            ? "बिना लॉगिन के आपकी 15 प्रश्नों की फ्री सीमा पूरी हो गई है। आगे अभ्यास जारी रखने और परिणाम सहेजने के लिए साइन इन करें।"
+            : "You have used your 15 free guest questions. Sign in with Google or Email to continue practicing and save your progress.")
+      );
+    },
+    [lang]
+  );
 
   const requireLogin = () => {
     if (!data?.user) {
@@ -929,7 +974,8 @@ export default function ExamlyApp({
   }, [demoQuestionsPool]);
 
   const launchAttemptSession = useCallback(
-    (attempt: Attempt, qs: Question[], useNeg: boolean) => {
+    (attempt: Attempt, qs: Question[], negRatioOrFlag: number | boolean) => {
+      const nextRatio = normalizeNegativeMarkRatio(negRatioOrFlag, 0);
       const totalSec = Math.max(0, attempt.duration * 60);
       const countsBySub: Record<string, number> = {};
       for (const q of qs) countsBySub[q.subjectId] = (countsBySub[q.subjectId] || 0) + 1;
@@ -945,7 +991,7 @@ export default function ExamlyApp({
       setTestQuestions(qs);
       setResponses({});
       setQuestionIndex(0);
-      setActiveNegativeMarking(useNeg);
+      setActiveNegativeMarkRatio(nextRatio);
       setVisitedIds(initialVisited);
       secondsLeftRef.current = totalSec;
       sectionSecondsLeftRef.current = secMap;
@@ -963,7 +1009,8 @@ export default function ExamlyApp({
         secondsLeft: totalSec,
         sectionSecondsLeft: secMap,
         activeSectionId: firstSubId,
-        activeNegativeMarking: useNeg,
+        activeNegativeMarking: nextRatio > 0,
+        activeNegativeMarkRatio: nextRatio,
         testBilingual,
         savedAt: Date.now(),
       });
@@ -988,6 +1035,15 @@ export default function ExamlyApp({
 
   const applyMockPreset = (preset: MockTestTemplate) => {
     const mixTotal = preset.easyCount + preset.mediumCount + preset.hardCount;
+    const presetExam = mergedExams.find((e) => e.id === preset.examId);
+    const presetNegRatio = normalizeNegativeMarkRatio(
+      preset.negativeMarkRatio ?? (preset.negativeMarking ? resolveExamDefaultNegativeMark(presetExam, 0.25) : 0),
+      0
+    );
+    const rawCount = mixTotal > 0 ? mixTotal : preset.questionCount;
+    const isGuest = !data?.user;
+    const cappedCount = isGuest ? Math.min(rawCount, Math.max(1, guestRemaining)) : rawCount;
+    const allowMix = mixTotal > 0 && (!isGuest || mixTotal <= guestRemaining);
     setConfig((c) => ({
       ...c,
       mockTestId: preset.id,
@@ -997,13 +1053,14 @@ export default function ExamlyApp({
       topicIds: [...preset.topicIds],
       mode: "mock",
       duration: preset.defaultDuration,
-      count: mixTotal > 0 ? mixTotal : preset.questionCount,
-      useQuestionMix: mixTotal > 0,
+      count: cappedCount,
+      useQuestionMix: allowMix,
       mixEasy: preset.easyCount,
       mixMedium: preset.mediumCount,
       mixHard: preset.hardCount,
       difficulty: "Mixed",
-      negativeMarking: preset.negativeMarking,
+      negativeMarking: presetNegRatio > 0,
+      negativeMarkRatio: presetNegRatio,
       source: !isPaidMember && (c.source === "bookmarked" || c.source === "incorrect") ? "all" : c.source,
       includeBookmarked: isPaidMember ? c.includeBookmarked : false,
       language: lang === "hi" ? "Hindi" : "English",
@@ -1011,7 +1068,15 @@ export default function ExamlyApp({
   };
 
   const openMockTestConfig = (preset: MockTestTemplate) => {
-    if (!requireLogin()) return;
+    if (!data?.user) {
+      if (guestRemaining <= 0) {
+        promptGuestLogin();
+        return;
+      }
+      applyMockPreset(preset);
+      setConfigOpen(true);
+      return;
+    }
     if (!canAttemptMock) {
       openWeeklyMockUpgradeModal();
       return;
@@ -1021,7 +1086,6 @@ export default function ExamlyApp({
   };
 
   const openConfig = (examId = "", mode = "practice", source = "all", subjectId = "") => {
-    if (!requireLogin()) return;
     if (!isPaidMember && (source === "bookmarked" || source === "incorrect")) {
       openUpgradeModal(
         source === "bookmarked"
@@ -1033,16 +1097,38 @@ export default function ExamlyApp({
       );
       return;
     }
+    if (!data?.user && guestRemaining <= 0) {
+      promptGuestLogin();
+      return;
+    }
     const isSubjectMode = mode === "subject";
     const targetExamId = isSubjectMode && subjectId && !examId
       ? ""
       : examId || config.examId || mergedExams[0]?.id || "";
-    if (mode === "mock" && !canAttemptMock) {
+    if (data?.user && mode === "mock" && !canAttemptMock) {
       openWeeklyMockUpgradeModal();
       return;
     }
+    const targetExam = mergedExams.find((e) => e.id === targetExamId);
+    const sysDefaultNeg = normalizeNegativeMarkRatio(
+      data?.systemSettings?.defaultNegativeMarkRatio ?? (data?.systemSettings?.defaultNegativeMarking === false ? 0 : 0.25),
+      0.25
+    );
+    const defaultNegRatio =
+      mode === "practice"
+        ? (targetExam?.defaultNegativeMark !== undefined ? resolveExamDefaultNegativeMark(targetExam, 0) : 0)
+        : resolveExamDefaultNegativeMark(targetExam, sysDefaultNeg);
+
     const maxCount = mode === "mock" || isSubjectMode ? 25 : 10;
     const safeSource = !isPaidMember && (source === "bookmarked" || source === "incorrect") ? "all" : source || "all";
+    const baseCount =
+      safeSource === "bookmarked" || safeSource === "incorrect"
+        ? Math.min(10, maxCount)
+        : mode === "mock" || isSubjectMode
+        ? Math.min(25, maxCount)
+        : Math.max(5, maxCount);
+    const finalCount = !data?.user ? Math.min(baseCount, Math.max(1, guestRemaining)) : baseCount;
+
     setConfig((c) => ({
       ...c,
       mockTestId: "",
@@ -1057,35 +1143,38 @@ export default function ExamlyApp({
       mode,
       source: safeSource,
       includeBookmarked: isPaidMember ? c.includeBookmarked : false,
-      count: safeSource === "bookmarked" || safeSource === "incorrect"
-        ? Math.min(10, maxCount)
-        : mode === "mock" || isSubjectMode
-        ? Math.min(25, maxCount)
-        : Math.max(5, maxCount),
+      count: finalCount,
       duration: mode === "mock" ? (data?.systemSettings?.defaultTestDuration ?? 45) : isSubjectMode ? 20 : mode === "speed" ? 10 : 20,
       language: lang === "hi" ? "Hindi" : "English",
-      negativeMarking: mode === "mock" || isSubjectMode ? (data?.systemSettings?.defaultNegativeMarking ?? true) : false,
+      negativeMarking: defaultNegRatio > 0,
+      negativeMarkRatio: defaultNegRatio,
     }));
     setConfigOpen(true);
   };
 
   const startDailyCAQuiz = async () => {
+    if (!data?.user && guestRemaining <= 0) {
+      promptGuestLogin();
+      return;
+    }
     await run(async () => {
       if (lang === "hi") void ensureHindiLoaded();
       const allCa = await getDailyCaBundle();
-      const picked = allCa.slice(0, 20);
+      const maxAllowed = !data?.user ? Math.min(20, guestRemaining) : 20;
+      const picked = allCa.slice(0, maxAllowed);
       if (!picked.length) throw new Error("Daily Current Affairs quiz is currently unavailable.");
       const attemptId = createClientAttemptId("ca");
       const attempt: Attempt = {
         id: attemptId,
         examId: picked[0].examId ?? null,
-        title: "Daily Current Affairs Quiz (20 MCQs)",
+        title: `Daily Current Affairs Quiz (${picked.length} MCQs)`,
         mode: "daily_ca",
         status: "in_progress",
         questionIds: picked.map((q) => q.id),
         responses: {},
-        duration: 15,
+        duration: Math.max(5, Math.min(15, picked.length)),
         negativeMarking: false,
+        negativeMarkRatio: 0,
         score: 0,
         maxScore: picked.reduce((n, q) => n + (Number(q.marks) || 1), 0),
         correct: 0,
@@ -1096,7 +1185,7 @@ export default function ExamlyApp({
         isLocalOnly: !data?.user || isDemoClient,
       };
       setTestBilingual(lang === "hi");
-      launchAttemptSession(attempt, picked, false);
+      launchAttemptSession(attempt, picked, 0);
     });
   };
 
@@ -1110,6 +1199,7 @@ export default function ExamlyApp({
     count?: number;
     duration?: number;
     negativeMarking?: boolean;
+    negativeMarkRatio?: number;
     questionIds?: string[];
     source?: string;
   }) => {
@@ -1144,6 +1234,7 @@ export default function ExamlyApp({
     const want = Math.min(pool.length, Math.max(1, opts.count ?? 10));
     const picked = [...pool].sort(() => Math.random() - 0.5).slice(0, want);
     if (!picked.length) throw new Error("No matching demo questions found.");
+    const negRatio = normalizeNegativeMarkRatio(opts.negativeMarkRatio ?? opts.negativeMarking, 0);
     const attempt: Attempt = {
       id: createClientAttemptId("demo-live"),
       examId: opts.examId ?? picked[0].examId ?? null,
@@ -1153,7 +1244,8 @@ export default function ExamlyApp({
       questionIds: picked.map((q) => q.id),
       responses: {},
       duration: opts.duration ?? 20,
-      negativeMarking: Boolean(opts.negativeMarking),
+      negativeMarking: negRatio > 0,
+      negativeMarkRatio: negRatio,
       score: 0,
       maxScore: picked.reduce((n, q) => n + (Number(q.marks) || 1), 0),
       correct: 0,
@@ -1164,15 +1256,38 @@ export default function ExamlyApp({
       isLocalOnly: true,
     };
     setTestBilingual(lang === "hi");
-    launchAttemptSession(attempt, picked, Boolean(opts.negativeMarking));
+    launchAttemptSession(attempt, picked, negRatio);
   };
 
   const startWeeklyLiveMock = async () => {
+    const sysDefaultNeg = normalizeNegativeMarkRatio(
+      data?.systemSettings?.defaultNegativeMarkRatio ?? (data?.systemSettings?.defaultNegativeMarking === false ? 0 : 0.25),
+      0.25
+    );
+    if (!data?.user) {
+      if (guestRemaining <= 0) {
+        promptGuestLogin();
+        return;
+      }
+      await run(async () => {
+        if (lang === "hi") void ensureHindiLoaded();
+        const j = await post({
+          action: "startGuest",
+          mode: "weekly_mock",
+          title: `All-India Live Weekly Mock (Guest Trial · ${Math.min(25, guestRemaining)} Qs)`,
+          count: Math.min(25, guestRemaining),
+          duration: Math.min(30, Math.max(5, guestRemaining * 2)),
+          negativeMarkRatio: sysDefaultNeg,
+        });
+        setTestBilingual(lang === "hi");
+        launchAttemptSession(j.attempt, j.questions, j.attempt?.negativeMarkRatio ?? sysDefaultNeg);
+      });
+      return;
+    }
     if (!canAttemptMock) {
       openWeeklyMockUpgradeModal();
       return;
     }
-    if (!requireLogin()) return;
     await run(async () => {
       if (lang === "hi") void ensureHindiLoaded();
       if (isDemoClient) {
@@ -1181,13 +1296,19 @@ export default function ExamlyApp({
           mode: "weekly_mock",
           count: 25,
           duration: 30,
-          negativeMarking: true,
+          negativeMarking: sysDefaultNeg > 0,
+          negativeMarkRatio: sysDefaultNeg,
         });
         return;
       }
-      const j = await post({ action: "startWeeklyMock", negativeMarking: true, previewPaid: isPaidMember });
+      const j = await post({
+        action: "startWeeklyMock",
+        negativeMarking: sysDefaultNeg > 0,
+        negativeMarkRatio: sysDefaultNeg,
+        previewPaid: isPaidMember,
+      });
       setTestBilingual(lang === "hi");
-      launchAttemptSession(j.attempt, j.questions, true);
+      launchAttemptSession(j.attempt, j.questions, j.attempt?.negativeMarkRatio ?? sysDefaultNeg);
     });
   };
 
@@ -1213,12 +1334,13 @@ export default function ExamlyApp({
           count: 25,
           duration: 15,
           negativeMarking: false,
+          negativeMarkRatio: 0,
         });
         return;
       }
       const j = await post({ action: "startWrongQuestions", questionIds, previewPaid: isPaidMember });
       setTestBilingual(lang === "hi");
-      launchAttemptSession(j.attempt, j.questions, false);
+      launchAttemptSession(j.attempt, j.questions, 0);
     });
   };
 
@@ -1250,13 +1372,19 @@ export default function ExamlyApp({
       const r = await fetch("/api/ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "generateQuiz", ...aiQuizForm, examId: resolvedExamId }),
+        body: JSON.stringify({
+          action: "generateQuiz",
+          ...aiQuizForm,
+          negativeMarking: aiQuizForm.negativeMarkRatio > 0,
+          negativeMarkRatio: aiQuizForm.negativeMarkRatio,
+          examId: resolvedExamId,
+        }),
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || "Unable to generate custom AI quiz.");
       if (j.quota) setAiQuotaOverride(j.quota);
       setTestBilingual(true);
-      launchAttemptSession(j.attempt, j.questions, aiQuizForm.negativeMarking);
+      launchAttemptSession(j.attempt, j.questions, j.attempt?.negativeMarkRatio ?? aiQuizForm.negativeMarkRatio);
       setNotice(lang === "hi" ? "कस्टम AI क्विज़ तैयार है!" : "Custom AI Weak-Topic Quiz started!");
     });
   };
@@ -1359,18 +1487,21 @@ export default function ExamlyApp({
       attempt: Attempt,
       questionsToGrade: Question[],
       respMap: Record<string, Response>,
-      useNeg: boolean
+      negRatioOrFlag: number | boolean
     ) => {
+      const ratio = normalizeNegativeMarkRatio(negRatioOrFlag, 0);
+      const useNeg = ratio > 0;
       let score = 0;
       let maxScore = 0;
       let correct = 0;
       let incorrect = 0;
+      let totalPenalty = 0;
       let qTimeSum = 0;
       const cleanResponses: Record<string, Response> = {};
 
       for (const q of questionsToGrade) {
         const marks = Number(q.marks) || 1;
-        const neg = Number(q.negativeMarks) || 0.25;
+        const penalty = useNeg ? computeQuestionPenalty(marks, ratio) : 0;
         maxScore += marks;
         const r = respMap[q.id];
         const selected = Array.isArray(r?.selected) ? r.selected : [];
@@ -1386,7 +1517,10 @@ export default function ExamlyApp({
             score += marks;
           } else {
             incorrect++;
-            if (useNeg) score -= neg;
+            if (useNeg && penalty > 0) {
+              score -= penalty;
+              totalPenalty += penalty;
+            }
           }
         }
       }
@@ -1401,16 +1535,18 @@ export default function ExamlyApp({
         status: "completed",
         responses: cleanResponses,
         negativeMarking: useNeg,
-        score: Math.round(score),
-        maxScore: Math.round(maxScore),
+        negativeMarkRatio: ratio,
+        score: Number(score.toFixed(2)),
+        maxScore: Number(maxScore.toFixed(2)),
         correct,
         incorrect,
         timeSpent: elapsedSec,
         completedAt: new Date().toISOString(),
+        isLocalOnly: true,
       };
       return {
         attempt: completedAttempt,
-        negativePenalty: useNeg ? Number((incorrect * 0.25).toFixed(2)) : 0,
+        negativePenalty: Number(totalPenalty.toFixed(2)),
         questions: questionsToGrade,
       };
     },
@@ -1430,70 +1566,84 @@ export default function ExamlyApp({
       );
 
       let submitPayload: { attempt: Attempt; questions: Question[]; negativePenalty?: number; summary?: WorkspaceData["summary"] };
+      const isGuestSession = !data?.user;
 
-      if (!data?.user || activeAttempt.isLocalOnly || isDemoClient) {
-        // Zero-DB path: grade Guest Daily CA & Client Demo tests locally
-        submitPayload = gradeAttemptLocally(activeAttempt, hydratedTestQuestions, responses, activeNegativeMarking);
-
-        if (isDemoClient && data) {
-          const completedAtt = submitPayload.attempt;
-          const prevTests = data.summary.totalTests || 0;
-          const nextTotalTests = prevTests + 1;
-          const solved = Object.values(completedAtt.responses).filter((r) => r.selected.length > 0).length;
-          const prevCorrectApprox = Math.round((data.summary.accuracy / 100) * (data.summary.totalQuestions || 0));
-          const nextTotalQuestions = (data.summary.totalQuestions || 0) + solved;
-          const nextAccuracy =
-            nextTotalQuestions > 0
-              ? Math.round(((prevCorrectApprox + (completedAtt.correct ?? 0)) / nextTotalQuestions) * 100)
-              : 0;
-          const pct = Math.round(((completedAtt.score ?? 0) / Math.max(1, completedAtt.maxScore ?? 1)) * 100);
-          const nextAvgScore = Math.round(((data.summary.averageScore * prevTests) + pct) / nextTotalTests);
-          const nextDemoData: WorkspaceData = {
-            ...data,
-            attempts: [completedAtt, ...data.attempts].slice(0, 20),
-            summary: {
-              totalTests: nextTotalTests,
-              totalQuestions: nextTotalQuestions,
-              accuracy: nextAccuracy,
-              averageScore: nextAvgScore,
-              studyMinutes: (data.summary.studyMinutes || 0) + Math.max(1, Math.round(elapsedSec / 60)),
-              streak: Math.max(1, data.summary.streak || 1),
+      if (isGuestSession) {
+        // Guest session: grade in-memory without writing any analytics or attempts to DB or local analytics
+        if (activeAttempt.id.startsWith("ca-") || activeAttempt.isLocalOnly) {
+          submitPayload = gradeAttemptLocally(activeAttempt, hydratedTestQuestions, responses, activeNegativeMarkRatio);
+        } else {
+          submitPayload = await post({
+            action: "gradeGuest",
+            attemptId: activeAttempt.id,
+            attemptMeta: {
+              examId: activeAttempt.examId,
+              title: activeAttempt.title,
+              mode: activeAttempt.mode,
+              questionIds: activeAttempt.questionIds,
+              duration: activeAttempt.duration,
+              startedAt: activeAttempt.startedAt,
             },
-          };
-          setData(nextDemoData);
-          writeStorage(DEMO_WORKSPACE_STORAGE_KEY, JSON.stringify(nextDemoData));
+            responses,
+            negativeMarking: activeNegativeMarkRatio > 0,
+            negativeMarkRatio: activeNegativeMarkRatio,
+            timeSpent: elapsedSec,
+          });
         }
-      } else {
-        // Single-write atomic submission to Neon
-        const j = await post({
-          action: "submit",
-          attemptId: activeAttempt.id,
-          attemptMeta: {
-            examId: activeAttempt.examId,
-            title: activeAttempt.title,
-            mode: activeAttempt.mode,
-            questionIds: activeAttempt.questionIds,
-            duration: activeAttempt.duration,
-            startedAt: activeAttempt.startedAt,
-          },
-          responses,
-          negativeMarking: activeNegativeMarking,
-          timeSpent: elapsedSec,
-        });
-        submitPayload = j;
-        if (j.summary || j.attempt) {
-          setData((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  attempts: j.attempt ? [j.attempt, ...prev.attempts.filter((a) => a.id !== j.attempt.id)].slice(0, 20) : prev.attempts,
-                  summary: j.summary ?? prev.summary,
-                }
-              : prev
+
+        const solvedInRun = Object.values(submitPayload.attempt.responses || {}).filter(
+          (r) => Array.isArray(r?.selected) && r.selected.length > 0
+        ).length;
+        const nextGuestUsed = Math.min(GUEST_MAX_QUESTIONS, guestUsedQuestions + solvedInRun);
+        setGuestUsedQuestions(nextGuestUsed);
+        writeStorage(GUEST_USED_STORAGE_KEY, String(nextGuestUsed));
+
+        removeStorage(ACTIVE_TEST_STORAGE_KEY);
+        latestActiveTestRef.current = null;
+        setResult(submitPayload);
+        setActiveAttempt(null);
+        setPage("Results");
+
+        if (nextGuestUsed >= GUEST_MAX_QUESTIONS) {
+          promptGuestLogin(
+            lang === "hi"
+              ? "आपने बिना लॉगिन के 15 फ्री प्रश्न हल कर लिए हैं! आगे जारी रखने और भविष्य का एनालिटिक्स सहेजने के लिए साइन इन करें।"
+              : "You have completed your 15 free guest questions! Sign in with Google or Email to continue practicing and save future analytics."
           );
         }
-        void load(true);
+        return;
       }
+
+      // Single-write atomic submission to D1 for authenticated users
+      const j = await post({
+        action: "submit",
+        attemptId: activeAttempt.id,
+        attemptMeta: {
+          examId: activeAttempt.examId,
+          title: activeAttempt.title,
+          mode: activeAttempt.mode,
+          questionIds: activeAttempt.questionIds,
+          duration: activeAttempt.duration,
+          startedAt: activeAttempt.startedAt,
+        },
+        responses,
+        negativeMarking: activeNegativeMarkRatio > 0,
+        negativeMarkRatio: activeNegativeMarkRatio,
+        timeSpent: elapsedSec,
+      });
+      submitPayload = j;
+      if (j.summary || j.attempt) {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                attempts: j.attempt ? [j.attempt, ...prev.attempts.filter((a) => a.id !== j.attempt.id)].slice(0, 20) : prev.attempts,
+                summary: j.summary ?? prev.summary,
+              }
+            : prev
+        );
+      }
+      void load(true);
 
       if (activeAttempt.mode === "practice" || activeAttempt.mode === "speed" || activeAttempt.mode === "subject") {
         const nextDelta = localTopicDelta + activeAttempt.questionIds.length;
@@ -1525,13 +1675,15 @@ export default function ExamlyApp({
     busy,
     data,
     gradeAttemptLocally,
+    guestUsedQuestions,
     hydratedTestQuestions,
-    isDemoClient,
+    lang,
     load,
     localTopicDelta,
     localWeeklyMocks,
+    promptGuestLogin,
     responses,
-    activeNegativeMarking,
+    activeNegativeMarkRatio,
     secondsLeft,
   ]);
 
@@ -1550,7 +1702,8 @@ export default function ExamlyApp({
       secondsLeft: secondsLeftRef.current,
       sectionSecondsLeft: sectionSecondsLeftRef.current,
       activeSectionId,
-      activeNegativeMarking,
+      activeNegativeMarking: activeNegativeMarkRatio > 0,
+      activeNegativeMarkRatio,
       testBilingual,
       savedAt: Date.now(),
     };
@@ -1563,7 +1716,7 @@ export default function ExamlyApp({
     visitedIds,
     questionIndex,
     activeSectionId,
-    activeNegativeMarking,
+    activeNegativeMarkRatio,
     testBilingual,
     persistActiveTest,
   ]);
@@ -1802,15 +1955,20 @@ export default function ExamlyApp({
             <span className="exam-mobile-qcount tabular-nums">Q {questionIndex + 1}/{hydratedTestQuestions.length}</span>
           </div>
           <div className="exam-header-right">
-            <button
-              type="button"
+            <select
+              aria-label="Negative Marking Ratio"
               className="btn btn-sm btn-outline exam-desktop-control"
-              onClick={() => setActiveNegativeMarking((n) => !n)}
-              title="Toggle -0.25 negative marking"
+              value={String(activeNegativeMarkRatio)}
+              onChange={(e) => setActiveNegativeMarkRatio(normalizeNegativeMarkRatio(e.target.value, 0))}
+              title={lang === "hi" ? "निगेटिव मार्किंग चुनें" : "Select negative marking"}
+              style={{ width: "auto", minWidth: "120px" }}
             >
-              <SlidersHorizontal size={13} />
-              {activeNegativeMarking ? (lang === "hi" ? "निगेटिव: -0.25" : "Neg: -0.25") : (lang === "hi" ? "निगेटिव: बंद" : "Neg: Off")}
-            </button>
+              {NEGATIVE_MARK_OPTIONS.map((opt) => (
+                <option key={opt.value} value={String(opt.value)}>
+                  {lang === "hi" ? `निगेटिव: ${opt.shortHi}` : `Neg: ${opt.shortEn}`}
+                </option>
+              ))}
+            </select>
             <div className="lang-switch exam-desktop-control" role="group" aria-label="Language toggle">
               <button type="button" className={lang === "en" ? "active" : ""} onClick={() => switchLang("en")}>EN</button>
               <button type="button" className={lang === "hi" ? "active" : ""} onClick={() => switchLang("hi")}>हिंदी</button>
@@ -1854,14 +2012,19 @@ export default function ExamlyApp({
           </div>
         </header>
         <div className="exam-mobile-subbar">
-          <button
-            type="button"
+          <select
+            aria-label="Negative Marking Ratio"
             className="btn btn-sm btn-outline"
-            onClick={() => setActiveNegativeMarking((n) => !n)}
+            value={String(activeNegativeMarkRatio)}
+            onChange={(e) => setActiveNegativeMarkRatio(normalizeNegativeMarkRatio(e.target.value, 0))}
+            style={{ width: "auto", minWidth: "110px" }}
           >
-            <SlidersHorizontal size={13} />
-            {activeNegativeMarking ? (lang === "hi" ? "निगेटिव: -0.25" : "Neg: -0.25") : (lang === "hi" ? "निगेटिव: बंद" : "Neg: Off")}
-          </button>
+            {NEGATIVE_MARK_OPTIONS.map((opt) => (
+              <option key={opt.value} value={String(opt.value)}>
+                {lang === "hi" ? `निगेटिव: ${opt.shortHi}` : `Neg: ${opt.shortEn}`}
+              </option>
+            ))}
+          </select>
           <div className="lang-switch" role="group" aria-label="Language toggle">
             <button type="button" className={lang === "en" ? "active" : ""} onClick={() => switchLang("en")}>EN</button>
             <button type="button" className={lang === "hi" ? "active" : ""} onClick={() => switchLang("hi")}>हिंदी</button>
@@ -1917,7 +2080,11 @@ export default function ExamlyApp({
                 <span className="tag neutral">{q.difficulty}</span>
                 <span className="tag success tabular-nums">+{q.marks}</span>
                 <span className={`tag ${activeNegativeMarking ? "danger" : "neutral"} tabular-nums`}>
-                  {activeNegativeMarking ? `-${q.negativeMarks || 0.25}` : "No Neg"}
+                  {activeNegativeMarking
+                    ? `-${computeQuestionPenalty(q.marks, activeNegativeMarkRatio)}`
+                    : lang === "hi"
+                    ? "निगेटिव: बंद"
+                    : "No Neg"}
                 </span>
               </div>
             </div>
@@ -2278,7 +2445,18 @@ export default function ExamlyApp({
 
               {!data.user && !dashboardLoading && (
                 <div className="preview-banner">
-                  <div><Sparkles size={18} /><span>{t.previewBanner}</span></div>
+                  <div>
+                    <Sparkles size={18} />
+                    <span>
+                      {guestRemaining > 0
+                        ? lang === "hi"
+                          ? `निःशुल्क गेस्ट ट्रायल: बिना लॉगिन ${guestRemaining}/${GUEST_MAX_QUESTIONS} प्रश्न शेष (एनालिटिक्स सहेजे नहीं जाते)।`
+                          : `Free Guest Trial: Attempt up to ${guestRemaining}/${GUEST_MAX_QUESTIONS} questions without login (analytics are not stored for guests).`
+                        : lang === "hi"
+                        ? `15/15 फ्री गेस्ट प्रश्न पूरे! आगे अभ्यास करने और परिणाम सहेजने के लिए साइन इन करें।`
+                        : `15/15 free guest questions attempted! Sign in with Google or Email to continue and save analytics.`}
+                    </span>
+                  </div>
                   <button type="button" onClick={() => setAuthOpen(true)}>
                     {lang === "hi" ? "साइन इन / खाता बनाएं" : "Sign in / Create account"} <ArrowRight size={15} />
                   </button>
@@ -2448,7 +2626,7 @@ export default function ExamlyApp({
                             <div className="subject-test-info">
                               <h4>{mt.title}</h4>
                               <span className="subject-test-meta tabular-nums">
-                                {mt.defaultDuration === 0 ? "Untimed" : `${mt.defaultDuration} min`} · {mt.questionCount} Qs ({mt.easyCount}E/{mt.mediumCount}M/{mt.hardCount}H) · {mt.negativeMarking ? "-0.25 Neg" : "No Neg"}
+                                {mt.defaultDuration === 0 ? "Untimed" : `${mt.defaultDuration} min`} · {mt.questionCount} Qs ({mt.easyCount}E/{mt.mediumCount}M/{mt.hardCount}H) · {formatNegativeMarkTag(normalizeNegativeMarkRatio(mt.negativeMarkRatio ?? (mt.negativeMarking ? 0.25 : 0), 0), lang)}
                               </span>
                             </div>
                           </div>
@@ -2646,7 +2824,7 @@ export default function ExamlyApp({
                           <div>
                             <strong>{mt.title}</strong>
                             <small className="tabular-nums">
-                              {mt.defaultDuration === 0 ? "Untimed" : `${mt.defaultDuration} min`} · {mt.questionCount} Qs ({mt.easyCount}E/{mt.mediumCount}M/{mt.hardCount}H) · {mt.negativeMarking ? "-0.25 Neg" : "No Neg"}
+                              {mt.defaultDuration === 0 ? "Untimed" : `${mt.defaultDuration} min`} · {mt.questionCount} Qs ({mt.easyCount}E/{mt.mediumCount}M/{mt.hardCount}H) · {formatNegativeMarkTag(normalizeNegativeMarkRatio(mt.negativeMarkRatio ?? (mt.negativeMarking ? 0.25 : 0), 0), lang)}
                               {subCount > 0 ? ` · ${subCount} Sub` : ""}
                               {topicCount > 0 ? ` · ${topicCount} Topic${topicCount === 1 ? "" : "s"}` : ""}
                             </small>
@@ -2801,7 +2979,7 @@ export default function ExamlyApp({
                             <div className="subject-test-info">
                               <h4>{mt.title}</h4>
                               <span className="subject-test-meta tabular-nums">
-                                {mt.defaultDuration === 0 ? "Untimed" : `${mt.defaultDuration} min`} · {mt.questionCount} Qs ({mt.easyCount}E/{mt.mediumCount}M/{mt.hardCount}H) · {mt.negativeMarking ? "-0.25 Neg" : "No Neg"}
+                                {mt.defaultDuration === 0 ? "Untimed" : `${mt.defaultDuration} min`} · {mt.questionCount} Qs ({mt.easyCount}E/{mt.mediumCount}M/{mt.hardCount}H) · {formatNegativeMarkTag(normalizeNegativeMarkRatio(mt.negativeMarkRatio ?? (mt.negativeMarking ? 0.25 : 0), 0), lang)}
                               </span>
                             </div>
                           </div>
@@ -2836,21 +3014,29 @@ export default function ExamlyApp({
                 </div>
               </div>
               <div className="subject-test-grid">
-                {distinctSubjectCards.map((sub) => (
+                {distinctSubjectCards.map((sub) => {
+                  const defaultSubNegLabel = formatNegativeMarkTag(
+                    normalizeNegativeMarkRatio(
+                      data?.systemSettings?.defaultNegativeMarkRatio ?? (data?.systemSettings?.defaultNegativeMarking === false ? 0 : 0.25),
+                      0.25
+                    ),
+                    lang
+                  );
+                  return (
                   <div className="subject-test-card card" key={sub.id}>
                     <div className="subject-test-top">
                       <span className="subject-test-icon"><BookOpen size={20} /></span>
                       <div className="subject-test-info">
                         <h4>{sub.name}</h4>
                         <span className="subject-test-meta">
-                          {sub.count > 0 ? `${sub.count} ${t.questionsUnit}` : t.allSubjects} · 25 Qs · 20 min · -0.25
+                          {sub.count > 0 ? `${sub.count} ${t.questionsUnit}` : t.allSubjects} · 25 Qs · 20 min · {defaultSubNegLabel}
                         </span>
                       </div>
                     </div>
                     <p className="subject-test-desc">
                       {lang === "hi"
-                        ? `25 समयबद्ध प्रश्नों और -0.25 निगेटिव मार्किंग के साथ ${sub.name} का सेक्शनल टेस्ट दें।`
-                        : `Timed 25-MCQ sectional test with -0.25 negative marking for ${sub.name}.`}
+                        ? `25 समयबद्ध प्रश्नों और ${defaultSubNegLabel} के साथ ${sub.name} का सेक्शनल टेस्ट दें।`
+                        : `Timed 25-MCQ sectional test (${defaultSubNegLabel}) for ${sub.name}.`}
                     </p>
                     <div className="subject-test-actions">
                       <button
@@ -2869,7 +3055,8 @@ export default function ExamlyApp({
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </>
           )}
@@ -3189,12 +3376,35 @@ export default function ExamlyApp({
 
           {page === "Results" && hydratedResult && resultStats && (
             <>
-              <div className="results-back"><button onClick={() => go("My Tests")}><ChevronLeft size={17} /> {lang === "hi" ? "मेरे टेस्ट पर वापस जाएं" : "Back to my tests"}</button></div>
+              <div className="results-back">
+                <button onClick={() => go(data.user ? "My Tests" : "Overview")}>
+                  <ChevronLeft size={17} /> {data.user ? (lang === "hi" ? "मेरे टेस्ट पर वापस जाएं" : "Back to my tests") : (lang === "hi" ? "डैशबोर्ड पर वापस जाएं" : "Back to dashboard")}
+                </button>
+              </div>
               {!isAdFree && <AdBanner label={t.adLabel} title={t.adBannerTitle} body={t.adBannerBody} cta={t.removeAdsCta} />}
+              {!data.user && (
+                <div className="preview-banner" style={{ marginBottom: "16px" }}>
+                  <div>
+                    <Sparkles size={18} />
+                    <span>
+                      {guestRemaining > 0
+                        ? lang === "hi"
+                          ? `गेस्ट परिणाम (सहेजा नहीं गया): गेस्ट उपयोगकर्ताओं का एनालिटिक्स डेटा सहेजा नहीं जाता। ${guestRemaining}/${GUEST_MAX_QUESTIONS} फ्री प्रश्न शेष।`
+                          : `Guest Result (Not Saved): Analytics are not stored for non-logged-in users. ${guestRemaining}/${GUEST_MAX_QUESTIONS} free guest questions left.`
+                        : lang === "hi"
+                        ? `15/15 फ्री गेस्ट प्रश्न पूरे हो गए! आगे अभ्यास जारी रखने और भविष्य का एनालिटिक्स सहेजने के लिए साइन इन करें।`
+                        : `15/15 free guest questions completed! Sign in now to continue practicing and save future test analytics.`}
+                    </span>
+                  </div>
+                  <button type="button" onClick={() => setAuthOpen(true)}>
+                    {lang === "hi" ? "साइन इन करें" : "Sign in to Continue"} <ArrowRight size={15} />
+                  </button>
+                </div>
+              )}
               <div className="results-hero">
                 <div className="result-trophy"><Trophy size={35} /></div>
-                <span className="eyebrow">{lang === "hi" ? "टेस्ट पूर्ण" : "TEST COMPLETED"} · {isPaidMember ? "PRO AD-FREE SCORECARD" : "DETAILED SCORECARD"}</span>
-                <h1>{lang === "hi" ? `शाबाश, ${displayUser?.name?.split(" ")[0]}!` : `Great work, ${displayUser?.name?.split(" ")[0]}!`}</h1>
+                <span className="eyebrow">{lang === "hi" ? "टेस्ट पूर्ण" : "TEST COMPLETED"} · {isPaidMember ? "PRO AD-FREE SCORECARD" : data.user ? "DETAILED SCORECARD" : "GUEST SCORECARD (UNSAVED)"}</span>
+                <h1>{lang === "hi" ? `शाबाश, ${displayUser?.name?.split(" ")[0] || "अभ्यर्थी"}!` : `Great work, ${displayUser?.name?.split(" ")[0] || "Guest"}!`}</h1>
                 <p>{lang === "hi" ? "हर टेस्ट आपको सफलता के एक कदम करीब लाता है।" : "Every test is a step forward. Here's how you did."}</p>
                 <div className="result-score tabular-nums"><strong>{hydratedResult.attempt.score}<span> / {hydratedResult.attempt.maxScore}</span></strong><small>{t.score} {hydratedResult.negativePenalty ? `(-${hydratedResult.negativePenalty} neg)` : ""}</small></div>
               </div>
@@ -3449,7 +3659,7 @@ export default function ExamlyApp({
                     <option value="">{lang === "hi" ? "— कस्टम टेस्ट (कोई प्रीसेट नहीं) —" : "— Custom Setup (No Preset) —"}</option>
                     {activeMockTests.map((mt) => (
                       <option key={mt.id} value={mt.id}>
-                        {mt.title} ({mt.defaultDuration === 0 ? "Untimed" : `${mt.defaultDuration}m`} · {mt.questionCount} Qs · {mt.negativeMarking ? "-0.25 Neg" : "No Neg"})
+                        {mt.title} ({mt.defaultDuration === 0 ? "Untimed" : `${mt.defaultDuration}m`} · {mt.questionCount} Qs · {formatNegativeMarkTag(normalizeNegativeMarkRatio(mt.negativeMarkRatio ?? (mt.negativeMarking ? 0.25 : 0), 0), lang)})
                       </option>
                     ))}
                   </select>
@@ -3460,24 +3670,35 @@ export default function ExamlyApp({
                 <span>{lang === "hi" ? "टेस्ट प्रकार (Mode)" : "Test Mode"}</span>
                 <div className="config-mode-tabs">
                   {[
-                    { id: "practice", label: lang === "hi" ? "टॉपिक अभ्यास" : "Topic Practice", defaultCount: 10, defaultDuration: 0, defaultNeg: false },
-                    { id: "subject", label: lang === "hi" ? "विषयवार टेस्ट" : "Subject Test (25 Qs)", defaultCount: 25, defaultDuration: 20, defaultNeg: true },
-                    { id: "mock", label: lang === "hi" ? "पूर्ण मॉक टेस्ट" : "Full Mock Test", defaultCount: 25, defaultDuration: 45, defaultNeg: true },
-                    { id: "speed", label: lang === "hi" ? "स्पीड ड्रिल" : "Speed Drill", defaultCount: 15, defaultDuration: 10, defaultNeg: true },
+                    { id: "practice", label: lang === "hi" ? "टॉपिक अभ्यास" : "Topic Practice", defaultCount: 10, defaultDuration: 0, defaultNeg: 0 },
+                    { id: "subject", label: lang === "hi" ? "विषयवार टेस्ट" : "Subject Test (25 Qs)", defaultCount: 25, defaultDuration: 20, defaultNeg: 0.25 },
+                    { id: "mock", label: lang === "hi" ? "पूर्ण मॉक टेस्ट" : "Full Mock Test", defaultCount: 25, defaultDuration: 45, defaultNeg: 0.25 },
+                    { id: "speed", label: lang === "hi" ? "स्पीड ड्रिल" : "Speed Drill", defaultCount: 15, defaultDuration: 10, defaultNeg: 0.25 },
                   ].map((m) => (
                     <button
                       key={m.id}
                       type="button"
                       className={`config-mode-tab ${config.mode === m.id ? "active" : ""}`}
-                      onClick={() =>
+                      onClick={() => {
+                        const selectedExam = mergedExams.find((ex) => ex.id === config.examId);
+                        const sysNeg = normalizeNegativeMarkRatio(
+                          data?.systemSettings?.defaultNegativeMarkRatio ?? (data?.systemSettings?.defaultNegativeMarking === false ? 0 : m.defaultNeg),
+                          m.defaultNeg
+                        );
+                        const modeNegRatio =
+                          m.id === "practice"
+                            ? (selectedExam?.defaultNegativeMark !== undefined ? resolveExamDefaultNegativeMark(selectedExam, 0) : 0)
+                            : resolveExamDefaultNegativeMark(selectedExam, sysNeg);
+                        const cappedCount = !data?.user ? Math.min(m.defaultCount, Math.max(1, guestRemaining)) : m.defaultCount;
                         setConfig((c) => ({
                           ...c,
                           mode: m.id,
-                          count: c.mockTestId ? c.count : m.defaultCount,
+                          count: c.mockTestId ? c.count : cappedCount,
                           duration: c.mockTestId ? c.duration : m.defaultDuration,
-                          negativeMarking: c.mockTestId ? c.negativeMarking : m.defaultNeg,
-                        }))
-                      }
+                          negativeMarking: c.mockTestId ? c.negativeMarking : modeNegRatio > 0,
+                          negativeMarkRatio: c.mockTestId ? c.negativeMarkRatio : modeNegRatio,
+                        }));
+                      }}
                     >
                       {m.label}
                     </button>
@@ -3487,7 +3708,34 @@ export default function ExamlyApp({
               <div className="field-grid">
                 <label className="field">
                   <span>{t.examination}</span>
-                  <select value={config.examId} onChange={(e) => setConfig((c) => ({ ...c, examId: e.target.value, subjectIds: [], topicIds: [] }))}>
+                  <select
+                    value={config.examId}
+                    onChange={(e) => {
+                      const nextExamId = e.target.value;
+                      const nextExam = mergedExams.find((ex) => ex.id === nextExamId);
+                      setConfig((c) => {
+                        if (c.mockTestId) {
+                          return { ...c, examId: nextExamId, subjectIds: [], topicIds: [] };
+                        }
+                        const sysDefault = normalizeNegativeMarkRatio(
+                          data?.systemSettings?.defaultNegativeMarkRatio ?? (data?.systemSettings?.defaultNegativeMarking === false ? 0 : 0.25),
+                          0.25
+                        );
+                        const nextNeg =
+                          c.mode === "practice"
+                            ? (nextExam?.defaultNegativeMark !== undefined ? resolveExamDefaultNegativeMark(nextExam, 0) : 0)
+                            : resolveExamDefaultNegativeMark(nextExam, sysDefault);
+                        return {
+                          ...c,
+                          examId: nextExamId,
+                          subjectIds: [],
+                          topicIds: [],
+                          negativeMarking: nextNeg > 0,
+                          negativeMarkRatio: nextNeg,
+                        };
+                      });
+                    }}
+                  >
                     <option value="">{lang === "hi" ? "सभी परीक्षाएं (All Exams)" : "All Examinations"}</option>
                     {allExams.map((e) => <option value={e.id} key={e.id}>{examDisplayName(e)}</option>)}
                   </select>
@@ -3518,6 +3766,11 @@ export default function ExamlyApp({
                   <span>
                     {lang === "hi" ? "प्रश्न मिश्रण (Easy / Medium / Hard) — कुल: " : "Question Mix (Easy / Medium / Hard) — Total: "}
                     <strong className="tabular-nums">{config.mixEasy + config.mixMedium + config.mixHard} {t.questionsUnit}</strong>
+                    {!data.user && (
+                      <small style={{ color: "var(--muted)", marginLeft: "8px" }}>
+                        ({lang === "hi" ? `गेस्ट सीमा: अधिकतम ${guestRemaining}` : `Guest cap: max ${guestRemaining}`})
+                      </small>
+                    )}
                   </span>
                   <div className="field-grid triple">
                     <label className="field" style={{ marginBottom: 0 }}>
@@ -3570,11 +3823,32 @@ export default function ExamlyApp({
                     </select>
                   </label>
                   <label className="field">
-                    <span>{t.questionsLabel}</span>
-                    <select value={config.count} onChange={(e) => setConfig((c) => ({ ...c, count: Number(e.target.value) }))}>
-                      {Array.from(new Set([5, 10, 15, 20, 25, 30, 50, 100, config.count])).sort((a, b) => a - b).map((n) => (
-                        <option value={n} key={n}>{n} {t.questionsUnit}</option>
-                      ))}
+                    <span>
+                      {t.questionsLabel}
+                      {!data.user && (
+                        <small style={{ color: "var(--muted)", marginLeft: "6px" }}>
+                          ({guestRemaining}/{GUEST_MAX_QUESTIONS} free left)
+                        </small>
+                      )}
+                    </span>
+                    <select
+                      value={!data.user ? Math.min(config.count, Math.max(1, guestRemaining)) : config.count}
+                      onChange={(e) => setConfig((c) => ({ ...c, count: Number(e.target.value) }))}
+                    >
+                      {Array.from(
+                        new Set(
+                          (!data.user
+                            ? [1, 3, 5, 10, 15, guestRemaining, Math.min(config.count, Math.max(1, guestRemaining))].filter(
+                                (n) => n >= 1 && n <= Math.max(1, guestRemaining)
+                              )
+                            : [5, 10, 15, 20, 25, 30, 50, 100, config.count]
+                          )
+                        )
+                      )
+                        .sort((a, b) => a - b)
+                        .map((n) => (
+                          <option value={n} key={n}>{n} {t.questionsUnit}</option>
+                        ))}
                     </select>
                   </label>
                 </div>
@@ -3659,7 +3933,27 @@ export default function ExamlyApp({
                 </label>
                 <label className="field"><span>{t.questionOrder}</span><select value={config.order} onChange={(e) => setConfig((c) => ({ ...c, order: e.target.value }))}><option value="random">Random</option><option value="sequential">Sequential</option></select></label>
               </div>
-              <div className="config-checks">
+              <div className="config-checks" style={{ display: "grid", gap: "12px" }}>
+                <label className="field" style={{ marginBottom: 0 }}>
+                  <span>{lang === "hi" ? "निगेटिव मार्किंग (प्रति गलत उत्तर)" : "Negative Marking"}</span>
+                  <select
+                    value={String(config.negativeMarkRatio)}
+                    onChange={(e) => {
+                      const ratio = normalizeNegativeMarkRatio(e.target.value, 0);
+                      setConfig((c) => ({
+                        ...c,
+                        negativeMarkRatio: ratio,
+                        negativeMarking: ratio > 0,
+                      }));
+                    }}
+                  >
+                    {NEGATIVE_MARK_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={String(opt.value)}>
+                        {lang === "hi" ? opt.labelHi : opt.labelEn}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <label
                   className={`checkbox-row ${!isPaidMember ? "checkbox-locked" : ""}`}
                   onClick={(e) => {
@@ -3683,14 +3977,19 @@ export default function ExamlyApp({
                   {t.prioritizeBookmarked}
                   {!isPaidMember && <span className="tag warning"><Lock size={10} /> Pro</span>}
                 </label>
-                <label className="checkbox-row"><input type="checkbox" checked={config.negativeMarking} onChange={(e) => setConfig((c) => ({ ...c, negativeMarking: e.target.checked }))} /> {t.negativeMarkingLabel}</label>
               </div>
             </div>
             <div className="config-footer">
               <span>
                 <Shield size={16} />{" "}
-                {config.mode === "mock" && !isPaidMember
-                  ? (lang === "hi" ? `फ्री मॉक शेष: ${weeklyMockRemaining}/1 इस सप्ताह` : `${weeklyMockRemaining}/1 free mock left this week`)
+                {!data.user
+                  ? lang === "hi"
+                    ? `गेस्ट ट्रायल: ${guestRemaining}/${GUEST_MAX_QUESTIONS} फ्री प्रश्न शेष (डेटा सहेजा नहीं जाएगा)`
+                    : `Guest Trial: ${guestRemaining}/${GUEST_MAX_QUESTIONS} free questions left (analytics not stored)`
+                  : config.mode === "mock" && !isPaidMember
+                  ? lang === "hi"
+                    ? `फ्री मॉक शेष: ${weeklyMockRemaining}/1 इस सप्ताह`
+                    : `${weeklyMockRemaining}/1 free mock left this week`
                   : t.autoSavedNote}
               </span>
               <button
@@ -3714,6 +4013,43 @@ export default function ExamlyApp({
                       );
                       return;
                     }
+                    if (!data?.user) {
+                      if (guestRemaining <= 0) {
+                        setConfigOpen(false);
+                        promptGuestLogin();
+                        return;
+                      }
+                      const guestCappedCount = Math.min(effectiveCount, guestRemaining);
+                      if (config.language !== "English") {
+                        void ensureHindiLoaded();
+                      }
+                      let cappedMix: { easy: number; medium: number; hard: number } | undefined;
+                      if (config.useQuestionMix) {
+                        let rem = guestCappedCount;
+                        const e = Math.min(config.mixEasy, rem);
+                        rem -= e;
+                        const m = Math.min(config.mixMedium, rem);
+                        rem -= m;
+                        const h = Math.min(config.mixHard, rem);
+                        cappedMix = { easy: e, medium: m, hard: h };
+                      }
+                      const j = await post({
+                        action: "startGuest",
+                        ...config,
+                        count: guestCappedCount,
+                        questionMix: cappedMix,
+                        mockTestId: config.mockTestId || undefined,
+                        customTitle: config.customTitle || undefined,
+                        source: "all",
+                        includeBookmarked: false,
+                        negativeMarking: config.negativeMarkRatio > 0,
+                        negativeMarkRatio: config.negativeMarkRatio,
+                      });
+                      if (config.language === "Hindi") switchLang("hi");
+                      setTestBilingual(config.language === "Bilingual");
+                      launchAttemptSession(j.attempt, j.questions, j.attempt?.negativeMarkRatio ?? config.negativeMarkRatio);
+                      return;
+                    }
                     if (config.mode === "mock" && !canAttemptMock) {
                       setConfigOpen(false);
                       openWeeklyMockUpgradeModal();
@@ -3734,7 +4070,8 @@ export default function ExamlyApp({
                         difficulty: config.difficulty,
                         count: effectiveCount,
                         duration: config.duration,
-                        negativeMarking: config.negativeMarking,
+                        negativeMarking: config.negativeMarkRatio > 0,
+                        negativeMarkRatio: config.negativeMarkRatio,
                         source: effectiveSource,
                       });
                       return;
@@ -3750,11 +4087,13 @@ export default function ExamlyApp({
                       customTitle: config.customTitle || undefined,
                       source: effectiveSource,
                       includeBookmarked: isPaidMember ? config.includeBookmarked : false,
+                      negativeMarking: config.negativeMarkRatio > 0,
+                      negativeMarkRatio: config.negativeMarkRatio,
                       previewPaid: isPaidMember,
                     });
                     if (config.language === "Hindi") switchLang("hi");
                     setTestBilingual(config.language === "Bilingual");
-                    launchAttemptSession(j.attempt, j.questions, config.negativeMarking);
+                    launchAttemptSession(j.attempt, j.questions, j.attempt?.negativeMarkRatio ?? config.negativeMarkRatio);
                   })
                 }
               >
@@ -3780,7 +4119,21 @@ export default function ExamlyApp({
               <div className="field-grid">
                 <label className="field">
                   <span>{t.examination}</span>
-                  <select value={aiQuizForm.examId || allExams[0]?.id || ""} onChange={(e) => setAiQuizForm((f) => ({ ...f, examId: e.target.value }))}>
+                  <select
+                    value={aiQuizForm.examId || allExams[0]?.id || ""}
+                    onChange={(e) => {
+                      const nextExam = allExams.find((ex) => ex.id === e.target.value);
+                      setAiQuizForm((f) => {
+                        const nextNeg = resolveExamDefaultNegativeMark(nextExam, f.negativeMarkRatio);
+                        return {
+                          ...f,
+                          examId: e.target.value,
+                          negativeMarkRatio: nextNeg,
+                          negativeMarking: nextNeg > 0,
+                        };
+                      });
+                    }}
+                  >
                     {allExams.map((e) => <option value={e.id} key={e.id}>{examDisplayName(e)}</option>)}
                   </select>
                 </label>
@@ -3815,9 +4168,25 @@ export default function ExamlyApp({
                   onChange={(e) => setAiQuizForm((f) => ({ ...f, topicName: e.target.value }))}
                 />
               </label>
-              <label className="checkbox-row">
-                <input type="checkbox" checked={aiQuizForm.negativeMarking} onChange={(e) => setAiQuizForm((f) => ({ ...f, negativeMarking: e.target.checked }))} />
-                {t.negativeMarkingLabel}
+              <label className="field">
+                <span>{lang === "hi" ? "निगेटिव मार्किंग" : "Negative Marking"}</span>
+                <select
+                  value={String(aiQuizForm.negativeMarkRatio)}
+                  onChange={(e) => {
+                    const ratio = normalizeNegativeMarkRatio(e.target.value, 0.25);
+                    setAiQuizForm((f) => ({
+                      ...f,
+                      negativeMarkRatio: ratio,
+                      negativeMarking: ratio > 0,
+                    }));
+                  }}
+                >
+                  {NEGATIVE_MARK_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={String(opt.value)}>
+                      {lang === "hi" ? opt.labelHi : opt.labelEn}
+                    </option>
+                  ))}
+                </select>
               </label>
             </div>
             <div className="config-footer">
@@ -3856,12 +4225,34 @@ export default function ExamlyApp({
       )}
 
       {authOpen && (
-        <div className="modal-backdrop" onClick={() => { setAuthOpen(false); setError(""); }}>
+        <div className="modal-backdrop" onClick={() => { setAuthOpen(false); setError(""); setGuestPromptedLogin(false); }}>
           <div className="modal-card auth-modal" onClick={(e) => e.stopPropagation()}>
-            <button className="auth-close icon-button" onClick={() => { setAuthOpen(false); setError(""); }}><X size={20} /></button>
+            <button className="auth-close icon-button" onClick={() => { setAuthOpen(false); setError(""); setGuestPromptedLogin(false); }}><X size={20} /></button>
             <div className="auth-brand"><span className="brand-icon"><GraduationCap size={24} /></span></div>
-            <h2>{authFlow === "forgot" ? "Reset your password" : authFlow === "reset" ? "Choose a new password" : authTab === "login" ? (lang === "hi" ? "वापस स्वागत है" : "Welcome back") : (lang === "hi" ? "नया खाता बनाएं" : "Create your account")}</h2>
-            <p>{authFlow === "forgot" ? "Enter your registered email or mobile number." : authFlow === "reset" ? "Your one-time reset link is ready. Choose a strong new password." : authTab === "login" ? (lang === "hi" ? "अपनी तैयारी जारी रखने के लिए साइन इन करें।" : "Sign in to continue on AllIndiamocktest.") : (lang === "hi" ? "हज़ारों अभ्यर्थियों के साथ जुड़ें।" : "Join thousands of students preparing smarter.")}</p>
+            <h2>
+              {guestPromptedLogin && authFlow === "login"
+                ? (lang === "hi" ? "15 फ्री प्रश्न पूरे — जारी रखने के लिए साइन इन करें" : "15 Free Questions Reached")
+                : authFlow === "forgot"
+                ? "Reset your password"
+                : authFlow === "reset"
+                ? "Choose a new password"
+                : authTab === "login"
+                ? (lang === "hi" ? "वापस स्वागत है" : "Welcome back")
+                : (lang === "hi" ? "नया खाता बनाएं" : "Create your account")}
+            </h2>
+            <p>
+              {guestPromptedLogin && authFlow === "login"
+                ? (lang === "hi"
+                    ? "असीमित अभ्यास, टेस्ट इतिहास और प्रदर्शन एनालिटिक्स अनलॉक करने के लिए साइन इन करें।"
+                    : "Sign in with Google or Email to continue practicing unlimited questions and save future analytics.")
+                : authFlow === "forgot"
+                ? "Enter your registered email or mobile number."
+                : authFlow === "reset"
+                ? "Your one-time reset link is ready. Choose a strong new password."
+                : authTab === "login"
+                ? (lang === "hi" ? "अपनी तैयारी जारी रखने के लिए साइन इन करें।" : "Sign in to continue on AllIndiamocktest.")
+                : (lang === "hi" ? "हज़ारों अभ्यर्थियों के साथ जुड़ें।" : "Join thousands of students preparing smarter.")}
+            </p>
             {authFlow === "login" && (
               <>
                 <button

@@ -25,6 +25,14 @@ async function seed() {
     try {
       const quickCheck = await db.select({ id: users.id, stats: users.stats }).from(users).limit(1);
       if (quickCheck.length > 0 && quickCheck[0].stats !== undefined) {
+        // Ensure new negative_mark_ratio columns exist on already-seeded D1 instances
+        try {
+          await db.run(sql`SELECT "negative_mark_ratio" FROM "mock_tests" LIMIT 1`);
+        } catch {
+          try { await db.run(sql`ALTER TABLE "test_attempts" ADD COLUMN "negative_mark_ratio" REAL NOT NULL DEFAULT 0.25`); } catch {}
+          try { await db.run(sql`ALTER TABLE "system_settings" ADD COLUMN "default_negative_mark_ratio" REAL NOT NULL DEFAULT 0.25`); } catch {}
+          try { await db.run(sql`ALTER TABLE "mock_tests" ADD COLUMN "negative_mark_ratio" REAL NOT NULL DEFAULT 0.25`); } catch {}
+        }
         return;
       }
     } catch {
@@ -151,8 +159,9 @@ async function seed() {
         "responses" TEXT NOT NULL DEFAULT '{}',
         "duration" INTEGER NOT NULL DEFAULT 30,
         "negative_marking" INTEGER NOT NULL DEFAULT 1,
-        "score" INTEGER NOT NULL DEFAULT 0,
-        "max_score" INTEGER NOT NULL DEFAULT 0,
+        "negative_mark_ratio" REAL NOT NULL DEFAULT 0.25,
+        "score" REAL NOT NULL DEFAULT 0,
+        "max_score" REAL NOT NULL DEFAULT 0,
         "correct" INTEGER NOT NULL DEFAULT 0,
         "incorrect" INTEGER NOT NULL DEFAULT 0,
         "time_spent" INTEGER NOT NULL DEFAULT 0,
@@ -211,6 +220,7 @@ async function seed() {
         "default_test_duration" INTEGER NOT NULL DEFAULT 30,
         "default_question_count" INTEGER NOT NULL DEFAULT 25,
         "default_negative_marking" INTEGER NOT NULL DEFAULT 1,
+        "default_negative_mark_ratio" REAL NOT NULL DEFAULT 0.25,
         "default_difficulty" TEXT NOT NULL DEFAULT 'Medium',
         "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
       )
@@ -229,6 +239,7 @@ async function seed() {
         "medium_count" INTEGER NOT NULL DEFAULT 12,
         "hard_count" INTEGER NOT NULL DEFAULT 5,
         "negative_marking" INTEGER NOT NULL DEFAULT 1,
+        "negative_mark_ratio" REAL NOT NULL DEFAULT 0.25,
         "active" INTEGER NOT NULL DEFAULT 1,
         "created_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000),
         "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
@@ -272,6 +283,88 @@ async function seed() {
     `);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "support_messages_user_created_idx" ON "support_messages" ("user_id", "created_at")`);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "support_messages_unread_admin_idx" ON "support_messages" ("sender_role", "read_by_admin", "created_at" DESC)`);
+
+    await db.run(sql`
+      CREATE TABLE IF NOT EXISTS "app_stats" (
+        "id" INTEGER PRIMARY KEY NOT NULL CHECK ("id" = 1),
+        "total_questions" INTEGER NOT NULL DEFAULT 0,
+        "total_users" INTEGER NOT NULL DEFAULT 0,
+        "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
+      )
+    `);
+    await db.run(sql`
+      INSERT OR IGNORE INTO "app_stats" ("id", "total_questions", "total_users", "updated_at")
+      VALUES (
+        1,
+        (SELECT COUNT(*) FROM "questions" WHERE "deleted" = 0),
+        (SELECT COUNT(*) FROM "users"),
+        (unixepoch() * 1000)
+      )
+    `);
+    await db.run(sql`
+      CREATE TRIGGER IF NOT EXISTS "trg_questions_after_insert"
+      AFTER INSERT ON "questions"
+      WHEN NEW."deleted" = 0
+      BEGIN
+        UPDATE "app_stats"
+        SET "total_questions" = "total_questions" + 1,
+            "updated_at" = (unixepoch() * 1000)
+        WHERE "id" = 1;
+      END
+    `);
+    await db.run(sql`
+      CREATE TRIGGER IF NOT EXISTS "trg_questions_after_delete"
+      AFTER DELETE ON "questions"
+      WHEN OLD."deleted" = 0
+      BEGIN
+        UPDATE "app_stats"
+        SET "total_questions" = MAX(0, "total_questions" - 1),
+            "updated_at" = (unixepoch() * 1000)
+        WHERE "id" = 1;
+      END
+    `);
+    await db.run(sql`
+      CREATE TRIGGER IF NOT EXISTS "trg_questions_after_soft_delete"
+      AFTER UPDATE OF "deleted" ON "questions"
+      WHEN OLD."deleted" = 0 AND NEW."deleted" = 1
+      BEGIN
+        UPDATE "app_stats"
+        SET "total_questions" = MAX(0, "total_questions" - 1),
+            "updated_at" = (unixepoch() * 1000)
+        WHERE "id" = 1;
+      END
+    `);
+    await db.run(sql`
+      CREATE TRIGGER IF NOT EXISTS "trg_questions_after_restore"
+      AFTER UPDATE OF "deleted" ON "questions"
+      WHEN OLD."deleted" = 1 AND NEW."deleted" = 0
+      BEGIN
+        UPDATE "app_stats"
+        SET "total_questions" = "total_questions" + 1,
+            "updated_at" = (unixepoch() * 1000)
+        WHERE "id" = 1;
+      END
+    `);
+    await db.run(sql`
+      CREATE TRIGGER IF NOT EXISTS "trg_users_after_insert"
+      AFTER INSERT ON "users"
+      BEGIN
+        UPDATE "app_stats"
+        SET "total_users" = "total_users" + 1,
+            "updated_at" = (unixepoch() * 1000)
+        WHERE "id" = 1;
+      END
+    `);
+    await db.run(sql`
+      CREATE TRIGGER IF NOT EXISTS "trg_users_after_delete"
+      AFTER DELETE ON "users"
+      BEGIN
+        UPDATE "app_stats"
+        SET "total_users" = MAX(0, "total_users" - 1),
+            "updated_at" = (unixepoch() * 1000)
+        WHERE "id" = 1;
+      END
+    `);
   }
 
   const existingUsers = await db.select({ id: users.id }).from(users).limit(1);

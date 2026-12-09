@@ -232,6 +232,7 @@ export type SystemSettings = {
   defaultTestDuration: number;
   defaultQuestionCount: number;
   defaultNegativeMarking: boolean;
+  defaultNegativeMarkRatio: number;
   defaultDifficulty: string;
 };
 
@@ -243,16 +244,25 @@ export async function getSystemSettings(options?: { allowCache?: boolean }): Pro
     defaultTestDuration: 30,
     defaultQuestionCount: 25,
     defaultNegativeMarking: true,
+    defaultNegativeMarkRatio: 0.25,
     defaultDifficulty: "Medium",
   };
   try {
     const [row] = await db.select().from(systemSettings).where(eq(systemSettings.key, "default")).limit(1);
+    const ratio = !row
+      ? defaults.defaultNegativeMarkRatio
+      : row.defaultNegativeMarkRatio !== undefined && row.defaultNegativeMarkRatio !== null
+        ? Number(row.defaultNegativeMarkRatio)
+        : row.defaultNegativeMarking === false
+          ? 0
+          : 0.25;
     const resolved = !row
       ? defaults
       : {
           defaultTestDuration: row.defaultTestDuration ?? defaults.defaultTestDuration,
           defaultQuestionCount: row.defaultQuestionCount ?? defaults.defaultQuestionCount,
-          defaultNegativeMarking: row.defaultNegativeMarking ?? defaults.defaultNegativeMarking,
+          defaultNegativeMarking: ratio > 0,
+          defaultNegativeMarkRatio: ratio,
           defaultDifficulty: row.defaultDifficulty ?? defaults.defaultDifficulty,
         };
     systemSettingsCache = { value: resolved, expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS };
@@ -264,6 +274,12 @@ export async function getSystemSettings(options?: { allowCache?: boolean }): Pro
 
 export async function saveSystemSettings(input: SystemSettings): Promise<SystemSettings> {
   const now = new Date();
+  const ratio = Number.isFinite(Number(input.defaultNegativeMarkRatio))
+    ? Math.min(2, Math.max(0, Math.round(Number(input.defaultNegativeMarkRatio) * 100) / 100))
+    : input.defaultNegativeMarking
+      ? 0.25
+      : 0;
+  const negBool = ratio > 0;
   const [existing] = await db.select({ id: systemSettings.id }).from(systemSettings).where(eq(systemSettings.key, "default")).limit(1);
   let saved: SystemSettings;
   if (existing) {
@@ -272,7 +288,8 @@ export async function saveSystemSettings(input: SystemSettings): Promise<SystemS
       .set({
         defaultTestDuration: input.defaultTestDuration,
         defaultQuestionCount: input.defaultQuestionCount,
-        defaultNegativeMarking: input.defaultNegativeMarking,
+        defaultNegativeMarking: negBool,
+        defaultNegativeMarkRatio: ratio,
         defaultDifficulty: input.defaultDifficulty,
         updatedAt: now,
       })
@@ -281,7 +298,8 @@ export async function saveSystemSettings(input: SystemSettings): Promise<SystemS
     saved = {
       defaultTestDuration: updated.defaultTestDuration,
       defaultQuestionCount: updated.defaultQuestionCount,
-      defaultNegativeMarking: updated.defaultNegativeMarking,
+      defaultNegativeMarking: ratio > 0,
+      defaultNegativeMarkRatio: updated.defaultNegativeMarkRatio ?? ratio,
       defaultDifficulty: updated.defaultDifficulty,
     };
   } else {
@@ -291,7 +309,8 @@ export async function saveSystemSettings(input: SystemSettings): Promise<SystemS
         key: "default",
         defaultTestDuration: input.defaultTestDuration,
         defaultQuestionCount: input.defaultQuestionCount,
-        defaultNegativeMarking: input.defaultNegativeMarking,
+        defaultNegativeMarking: negBool,
+        defaultNegativeMarkRatio: ratio,
         defaultDifficulty: input.defaultDifficulty,
         updatedAt: now,
       })
@@ -299,7 +318,8 @@ export async function saveSystemSettings(input: SystemSettings): Promise<SystemS
     saved = {
       defaultTestDuration: created.defaultTestDuration,
       defaultQuestionCount: created.defaultQuestionCount,
-      defaultNegativeMarking: created.defaultNegativeMarking,
+      defaultNegativeMarking: ratio > 0,
+      defaultNegativeMarkRatio: created.defaultNegativeMarkRatio ?? ratio,
       defaultDifficulty: created.defaultDifficulty,
     };
   }

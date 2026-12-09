@@ -8,7 +8,7 @@ import {
   paymentOrders,
   mockTests,
 } from "@/db/schema";
-import { eq, desc, sql } from "drizzle-orm";
+import { eq, desc } from "drizzle-orm";
 import { ensureSeed } from "@/lib/seed";
 import { getUser } from "@/lib/auth";
 import { isGoogleConfigured, isGoogleConfiguredAsync } from "@/lib/google";
@@ -32,6 +32,7 @@ import {
 } from "@/lib/static-data";
 import {
   fetchUserDashboard,
+  getAppStats,
   getQuestionBankStats,
   normalizeUserStats,
   queryAdminDbQuestionSummaries,
@@ -99,7 +100,13 @@ export function buildGuestWorkspaceData(
       ...defaultUpi,
       previewQrDataUrl: defaultUpi.customQrDataUrl || "",
     },
-    systemSettings: { defaultTestDuration: 30, defaultQuestionCount: 25, defaultNegativeMarking: true, defaultDifficulty: "Medium" },
+    systemSettings: {
+      defaultTestDuration: 30,
+      defaultQuestionCount: 25,
+      defaultNegativeMarking: true,
+      defaultNegativeMarkRatio: 0.25,
+      defaultDifficulty: "Medium",
+    },
     mockTests: [] as Array<{
       id: string;
       title: string;
@@ -113,6 +120,7 @@ export function buildGuestWorkspaceData(
       mediumCount: number;
       hardCount: number;
       negativeMarking: boolean;
+      negativeMarkRatio: number;
       active: boolean;
       createdAt: string;
       updatedAt: string;
@@ -196,7 +204,7 @@ const cachedGuestWorkspaceBase = unstable_cache(
       },
     };
   },
-  ["guest-workspace-data-v1"],
+  ["guest-workspace-data-v2"],
   { revalidate: 3600, tags: ["workspace-public", "question-counts", "questions", "catalog"] }
 );
 
@@ -241,7 +249,7 @@ export async function getWorkspaceData() {
       aiQuota,
       userSub,
       dbMockTests,
-      userCountRows,
+      appStatsRow,
       dbSummaryResult,
       dbDeletedStaticRows,
       dbExamQuestions,
@@ -259,8 +267,8 @@ export async function getWorkspaceData() {
       isAdmin
         ? db.select().from(mockTests).orderBy(desc(mockTests.createdAt)).limit(100)
         : db.select().from(mockTests).where(eq(mockTests.active, true)).orderBy(desc(mockTests.createdAt)).limit(100),
-      isAdmin ? db.select({ count: sql<number>`COUNT(*)` }).from(users) : Promise.resolve([{ count: 0 }]),
-      isAdmin ? queryAdminDbQuestionSummaries({ limit: 100, offset: 0 }) : Promise.resolve({ rows: [], total: 0 }),
+      isAdmin ? getAppStats() : Promise.resolve({ totalQuestions: 0, totalUsers: 0 }),
+      isAdmin ? queryAdminDbQuestionSummaries({ limit: 100, offset: 0 }) : Promise.resolve({ rows: [], hasMore: false }),
       isAdmin
         ? db.select({ id: questions.id }).from(questions).where(eq(questions.deleted, true)).limit(300)
         : Promise.resolve([]),
@@ -286,7 +294,7 @@ export async function getWorkspaceData() {
     const recent = dashboard.recentAttempts;
     const completed = recent.filter((a) => a.status === "completed");
     const safeActual = safeUser({ ...actual, stats: dashboard.stats });
-    const allUsersCount = Number(userCountRows[0]?.count ?? 0);
+    const allUsersCount = appStatsRow.totalUsers;
 
     const staticExams = staticCatalog.exams.filter((e) => !e.deleted);
     const staticSubjects = staticCatalog.subjects.filter((s) => !s.deleted);
@@ -478,7 +486,8 @@ export async function getWorkspaceData() {
         easyCount: mt.easyCount,
         mediumCount: mt.mediumCount,
         hardCount: mt.hardCount,
-        negativeMarking: mt.negativeMarking,
+        negativeMarking: (mt.negativeMarkRatio ?? (mt.negativeMarking ? 0.25 : 0)) > 0,
+        negativeMarkRatio: mt.negativeMarkRatio ?? (mt.negativeMarking ? 0.25 : 0),
         active: mt.active,
         createdAt: mt.createdAt ? new Date(mt.createdAt).toISOString() : new Date().toISOString(),
         updatedAt: mt.updatedAt ? new Date(mt.updatedAt).toISOString() : new Date().toISOString(),
@@ -528,7 +537,7 @@ export async function getWorkspaceData() {
             users: allUsersCount,
             questions: adminSummaryQuestions,
             totalQuestions: totalActiveQuestionCount,
-            hasMore: dbSummaryResult.total > dbSummaryResult.rows.length,
+            hasMore: dbSummaryResult.hasMore,
             activeUsers: new Set(recent.map((a) => a.userId)).size,
           }
         : null,

@@ -1,4 +1,5 @@
-import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { sqliteTable, text, integer, real, index, uniqueIndex, check } from "drizzle-orm/sqlite-core";
 
 export type UserStats = {
   tests_attempted: number;
@@ -195,8 +196,9 @@ export const testAttempts = sqliteTable(
     responses: text("responses", { mode: "json" }).$type<Record<string, AttemptResponseItem>>().notNull().$defaultFn(() => ({})),
     duration: integer("duration").notNull().default(30),
     negativeMarking: integer("negative_marking", { mode: "boolean" }).notNull().default(true),
-    score: integer("score").notNull().default(0),
-    maxScore: integer("max_score").notNull().default(0),
+    negativeMarkRatio: real("negative_mark_ratio").notNull().default(0.25),
+    score: real("score").notNull().default(0),
+    maxScore: real("max_score").notNull().default(0),
     correct: integer("correct").notNull().default(0),
     incorrect: integer("incorrect").notNull().default(0),
     timeSpent: integer("time_spent").notNull().default(0),
@@ -255,6 +257,7 @@ export const systemSettings = sqliteTable("system_settings", {
   defaultTestDuration: integer("default_test_duration").notNull().default(30),
   defaultQuestionCount: integer("default_question_count").notNull().default(25),
   defaultNegativeMarking: integer("default_negative_marking", { mode: "boolean" }).notNull().default(true),
+  defaultNegativeMarkRatio: real("default_negative_mark_ratio").notNull().default(0.25),
   defaultDifficulty: text("default_difficulty").notNull().default("Medium"),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
@@ -274,6 +277,7 @@ export const mockTests = sqliteTable(
     mediumCount: integer("medium_count").notNull().default(12),
     hardCount: integer("hard_count").notNull().default(5),
     negativeMarking: integer("negative_marking", { mode: "boolean" }).notNull().default(true),
+    negativeMarkRatio: real("negative_mark_ratio").notNull().default(0.25),
     active: integer("active", { mode: "boolean" }).notNull().default(true),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
@@ -338,4 +342,16 @@ export const catalogDocuments = sqliteTable(
   },
   (table) => [index("catalog_documents_updated_idx").on(table.updatedAt)]
 );
+
+export const appStats = sqliteTable(
+  "app_stats",
+  {
+    id: integer("id").primaryKey(),
+    totalQuestions: integer("total_questions").notNull().default(0),
+    totalUsers: integer("total_users").notNull().default(0),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  },
+  (table) => [check("app_stats_single_row_check", sql`${table.id} = 1`)]
+);
+
 

@@ -32,6 +32,7 @@ export type StaticExam = {
   description: string | null;
   icon: string;
   color: string;
+  defaultNegativeMark?: number;
   active: boolean;
   deleted?: boolean;
   createdAt: string;
