@@ -1326,29 +1326,58 @@ export async function getAppStats(): Promise<{ totalQuestions: number; totalUser
   return { totalQuestions: 0, totalUsers: 0 };
 }
 
-/**
- * Lightweight indexed query for admin Question Bank list/pagination using `limit + 1`
- * next-page detection (never executes `COUNT(*)` and never selects heavy base64/text blobs).
- */
-export async function queryAdminDbQuestionSummaries(options: {
+function buildAdminQuestionConditions(options: {
   subjectId?: string;
   topicId?: string;
+  topicIds?: string[];
   difficulty?: string;
   importSheet?: string;
   source?: string;
+  tags?: string[];
   search?: string;
-  limit?: number;
-  offset?: number;
-}): Promise<{ rows: AdminQuestionSummaryRow[]; hasMore: boolean }> {
-  const limit = Math.min(200, Math.max(1, options.limit ?? 50));
-  const offset = Math.max(0, options.offset ?? 0);
+}): SQL | undefined {
   const conditions: SQL[] = [eq(questions.deleted, false)];
 
   if (options.subjectId) conditions.push(eq(questions.subjectId, options.subjectId));
-  if (options.topicId) conditions.push(eq(questions.topicId, options.topicId));
+
+  const cleanTopicIds = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(options.topicIds) ? options.topicIds : []),
+        ...(options.topicId ? [options.topicId] : []),
+      ]
+        .map((x) => String(x || "").trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 60);
+
+  if (cleanTopicIds.length === 1) {
+    conditions.push(eq(questions.topicId, cleanTopicIds[0]));
+  } else if (cleanTopicIds.length > 1) {
+    conditions.push(inArray(questions.topicId, cleanTopicIds));
+  }
+
   if (options.difficulty) conditions.push(eq(questions.difficulty, options.difficulty));
   if (options.importSheet) conditions.push(eq(questions.importSheet, options.importSheet));
   if (options.source) conditions.push(eq(questions.source, options.source));
+
+  const cleanTags = Array.from(
+    new Set(
+      (Array.isArray(options.tags) ? options.tags : [])
+        .map((tg) => String(tg || "").trim().toLowerCase())
+        .filter(Boolean)
+    )
+  ).slice(0, 15);
+  if (cleanTags.length > 0) {
+    const tagParams = sql.join(
+      cleanTags.map((tg) => sql`${tg}`),
+      sql`, `
+    );
+    conditions.push(
+      sql`EXISTS (SELECT 1 FROM json_each(${questions.tags}) WHERE lower(value) IN (${tagParams}))`
+    );
+  }
+
   if (options.search) {
     const clean = `%${options.search.trim().slice(0, 80)}%`;
     const searchCond = or(
@@ -1356,12 +1385,35 @@ export async function queryAdminDbQuestionSummaries(options: {
       sql`${questions.subtopic} LIKE ${clean}`,
       sql`${questions.source} LIKE ${clean}`,
       sql`${questions.importSheet} LIKE ${clean}`,
-      sql`json_extract(${questions.content}, '$.en.text') LIKE ${clean}`
+      sql`${questions.tags} LIKE ${clean}`,
+      sql`json_extract(${questions.content}, '$.en.text') LIKE ${clean}`,
+      sql`json_extract(${questions.content}, '$.hi.text') LIKE ${clean}`
     );
     if (searchCond) conditions.push(searchCond);
   }
 
-  const whereClause = and(...conditions);
+  return and(...conditions);
+}
+
+/**
+ * Lightweight indexed query for admin Question Bank list/pagination using `limit + 1`
+ * next-page detection (never executes `COUNT(*)` and never selects heavy base64/text blobs).
+ */
+export async function queryAdminDbQuestionSummaries(options: {
+  subjectId?: string;
+  topicId?: string;
+  topicIds?: string[];
+  difficulty?: string;
+  importSheet?: string;
+  source?: string;
+  tags?: string[];
+  search?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{ rows: AdminQuestionSummaryRow[]; hasMore: boolean }> {
+  const limit = Math.min(500, Math.max(1, options.limit ?? 50));
+  const offset = Math.max(0, options.offset ?? 0);
+  const whereClause = buildAdminQuestionConditions(options);
 
   const fetchedRows = await db
     .select({
@@ -1438,3 +1490,188 @@ export async function queryAdminDbQuestionSummaries(options: {
     hasMore,
   };
 }
+
+/**
+ * Resolves all active mappings & lightweight summary rows assigned to a single exam
+ * (explicit `exam_questions` rows + legacy `questions.exam_id` rows) so Exam Builder
+ * never misses assigned questions beyond the initial 100-row admin workspace window.
+ */
+export async function getAdminExamAssignedDetail(
+  examId: string,
+  staticAllInput?: QuestionLike[]
+): Promise<{
+  mappings: Array<{
+    id: string;
+    examId: string;
+    questionId: string;
+    questionOrder: number;
+    marksOverride: number | null;
+    negativeMarksOverride: number | null;
+  }>;
+  questions: AdminQuestionSummaryRow[];
+}> {
+  const staticAll = staticAllInput ?? (await getStaticAllQuestions());
+  const [dbMappings, dbLegacyRows] = await Promise.all([
+    db
+      .select({
+        id: examQuestions.id,
+        examId: examQuestions.examId,
+        questionId: examQuestions.questionId,
+        questionOrder: examQuestions.questionOrder,
+        marksOverride: examQuestions.marksOverride,
+        negativeMarksOverride: examQuestions.negativeMarksOverride,
+        deleted: examQuestions.deleted,
+      })
+      .from(examQuestions)
+      .where(eq(examQuestions.examId, examId))
+      .orderBy(asc(examQuestions.questionOrder))
+      .limit(2000),
+    db
+      .select({ id: questions.id })
+      .from(questions)
+      .where(and(eq(questions.examId, examId), eq(questions.deleted, false)))
+      .limit(2000),
+  ]);
+
+  const seenQuestionKeys = new Set<string>();
+  const mappings: Array<{
+    id: string;
+    examId: string;
+    questionId: string;
+    questionOrder: number;
+    marksOverride: number | null;
+    negativeMarksOverride: number | null;
+  }> = [];
+  let maxOrder = 0;
+
+  for (const row of dbMappings) {
+    seenQuestionKeys.add(row.questionId);
+    if (row.deleted) continue;
+    mappings.push({
+      id: row.id,
+      examId: row.examId,
+      questionId: row.questionId,
+      questionOrder: row.questionOrder,
+      marksOverride: row.marksOverride,
+      negativeMarksOverride: row.negativeMarksOverride,
+    });
+    maxOrder = Math.max(maxOrder, row.questionOrder);
+  }
+
+  for (const row of dbLegacyRows) {
+    if (seenQuestionKeys.has(row.id)) continue;
+    seenQuestionKeys.add(row.id);
+    maxOrder += 1;
+    mappings.push({
+      id: `virtual:${examId}:${row.id}`,
+      examId,
+      questionId: row.id,
+      questionOrder: maxOrder,
+      marksOverride: null,
+      negativeMarksOverride: null,
+    });
+  }
+
+  for (const sq of staticAll) {
+    if (sq.deleted || sq.examId !== examId || seenQuestionKeys.has(sq.id)) continue;
+    seenQuestionKeys.add(sq.id);
+    maxOrder += 1;
+    mappings.push({
+      id: `virtual:${examId}:${sq.id}`,
+      examId,
+      questionId: sq.id,
+      questionOrder: maxOrder,
+      marksOverride: null,
+      negativeMarksOverride: null,
+    });
+  }
+
+  const targetIds = Array.from(new Set(mappings.map((m) => m.questionId)));
+  const staticById = new Map(staticAll.map((q) => [q.id, q]));
+  const summaryById = new Map<string, AdminQuestionSummaryRow>();
+
+  for (let i = 0; i < targetIds.length; i += 40) {
+    const chunk = targetIds.slice(i, i + 40);
+    const dbRows = await db
+      .select({
+        id: questions.id,
+        numericId: questions.numericId,
+        examId: questions.examId,
+        questionCode: questions.questionCode,
+        subjectId: questions.subjectId,
+        topicId: questions.topicId,
+        subtopic: questions.subtopic,
+        type: questions.type,
+        difficulty: questions.difficulty,
+        marks: questions.marks,
+        negativeMarks: questions.negativeMarks,
+        language: questions.language,
+        source: questions.source,
+        importSheet: questions.importSheet,
+        year: questions.year,
+        tags: questions.tags,
+        active: questions.active,
+        deleted: questions.deleted,
+        createdAt: questions.createdAt,
+        updatedAt: questions.updatedAt,
+        previewText: sql<string>`substr(coalesce(json_extract(${questions.content}, '$.en.text'), ''), 1, 180)`,
+        hasHi: sql<number>`CASE WHEN json_extract(${questions.content}, '$.hi.text') IS NOT NULL AND json_extract(${questions.content}, '$.hi.text') != '' THEN 1 ELSE 0 END`,
+        hasImage: sql<number>`CASE WHEN ${questions.image} IS NOT NULL AND ${questions.image} != '' THEN 1 ELSE 0 END`,
+      })
+      .from(questions)
+      .where(inArray(questions.id, chunk));
+
+    for (const r of dbRows) {
+      if (r.deleted) continue;
+      summaryById.set(r.id, {
+        id: r.id,
+        numericId: r.numericId ?? questionIdToIntId(r.id),
+        examId: r.examId ?? null,
+        questionCode: r.questionCode || `QB-${r.id.slice(0, 6).toUpperCase()}`,
+        subjectId: r.subjectId,
+        topicId: r.topicId ?? null,
+        subtopic: r.subtopic ?? null,
+        text: String(r.previewText ?? ""),
+        textHi: null,
+        image: null,
+        solutionImage: null,
+        hasImage: Number(r.hasImage) > 0,
+        hasTextHi: Number(r.hasHi) > 0,
+        isSummary: true,
+        type: r.type || "single",
+        options: [],
+        optionsHi: null,
+        correctAnswers: [],
+        explanation: "",
+        explanationHi: null,
+        difficulty: r.difficulty || "Medium",
+        marks: r.marks ?? 1,
+        negativeMarks: r.negativeMarks ?? 0,
+        language: r.language || "English",
+        source: r.source ?? null,
+        importSheet: r.importSheet ?? null,
+        year: r.year ?? null,
+        tags: Array.isArray(r.tags) ? r.tags : [],
+        active: r.active !== false,
+        deleted: Boolean(r.deleted),
+        createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : "2026-10-01T00:00:00.000Z",
+        updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : "2026-10-01T00:00:00.000Z",
+      });
+    }
+  }
+
+  for (const id of targetIds) {
+    if (summaryById.has(id)) continue;
+    const sq = staticById.get(id);
+    if (sq && !sq.deleted) {
+      summaryById.set(id, toQuestionSummaryDto({ ...sq, numericId: questionIdToIntId(sq.id) }));
+    }
+  }
+
+  const validMappings = mappings.filter((m) => summaryById.has(m.questionId));
+  return {
+    mappings: validMappings,
+    questions: Array.from(summaryById.values()),
+  };
+}
+

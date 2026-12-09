@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -649,7 +649,15 @@ export default function AdminView({
   const [pickerTopicIds, setPickerTopicIds] = useState<string[]>([]);
   const [pickerTags, setPickerTags] = useState<string[]>([]);
   const [pickerDifficulty, setPickerDifficulty] = useState("");
+  const [pickerImportSheet, setPickerImportSheet] = useState("");
   const [pickerSearch, setPickerSearch] = useState("");
+  const [pickerPage, setPickerPage] = useState(1);
+  const [pickerServerQuestions, setPickerServerQuestions] = useState<Question[] | null>(null);
+  const [pickerServerHasMore, setPickerServerHasMore] = useState(true);
+  const [pickerLoadingPage, setPickerLoadingPage] = useState(false);
+  const pickerStaticOffsetMapRef = useRef<Record<number, number>>({ 1: 0 });
+  const [extraQuestionsById, setExtraQuestionsById] = useState<Record<string, Question>>({});
+  const [examAssignedMappings, setExamAssignedMappings] = useState<Record<string, ExamQuestionMapping[]>>({});
   const [pickerSelectedIds, setPickerSelectedIds] = useState<string[]>([]);
   const [pickerMarksOverride, setPickerMarksOverride] = useState("");
   const [pickerNegOverride, setPickerNegOverride] = useState("");
@@ -807,7 +815,33 @@ export default function AdminView({
   const allQuestions = useMemo(() => data.admin?.questions ?? [], [data.admin?.questions]);
   const hasMoreQuestions = Boolean(data.admin?.hasMore);
   const totalBankQuestions = data.admin?.totalQuestions ?? allQuestions.length;
-  const questionById = useMemo(() => new Map(allQuestions.map((q) => [q.id, q])), [allQuestions]);
+
+  const mergeExtraQuestions = useCallback((rows: Question[]) => {
+    if (!rows.length) return;
+    setExtraQuestionsById((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const q of rows) {
+        const existing = prev[q.id];
+        if (!existing || (!q.isSummary && existing.isSummary) || existing.updatedAt !== q.updatedAt) {
+          next[q.id] = q;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
+
+  const questionById = useMemo(() => {
+    const map = new Map<string, Question>(Object.entries(extraQuestionsById));
+    for (const q of allQuestions) {
+      const existing = map.get(q.id);
+      if (!existing || !q.isSummary || existing.isSummary) {
+        map.set(q.id, q);
+      }
+    }
+    return map;
+  }, [allQuestions, extraQuestionsById]);
 
   const { importSheetGroups, sourceGroups, sheetFilterOptions } = useMemo(() => {
     const sheetCounts = new Map<string, number>();
@@ -979,24 +1013,85 @@ export default function AdminView({
     [data.topics, qbForm.topicId]
   );
 
+  const refreshExamAssigned = useCallback(
+    async (examId: string) => {
+      if (!examId) return;
+      try {
+        const r = await fetch("/api/app", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "adminExamGetAssigned", examId }),
+        });
+        if (!r.ok) return;
+        const res = (await r.json()) as {
+          mappings?: ExamQuestionMapping[];
+          questions?: Question[];
+        };
+        if (Array.isArray(res.questions)) {
+          mergeExtraQuestions(res.questions);
+        }
+        if (Array.isArray(res.mappings)) {
+          setExamAssignedMappings((prev) => ({
+            ...prev,
+            [examId]: res.mappings!,
+          }));
+        }
+      } catch {
+        // Silent fallback to workspace data
+      }
+    },
+    [mergeExtraQuestions]
+  );
+
+  useEffect(() => {
+    if (!builderExamId) return;
+    let cancelled = false;
+    void fetch("/api/app", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "adminExamGetAssigned", examId: builderExamId }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res: { mappings?: ExamQuestionMapping[]; questions?: Question[] } | null) => {
+        if (cancelled || !res) return;
+        if (Array.isArray(res.questions)) {
+          mergeExtraQuestions(res.questions);
+        }
+        if (Array.isArray(res.mappings)) {
+          setExamAssignedMappings((prev) => ({
+            ...prev,
+            [builderExamId]: res.mappings!,
+          }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [builderExamId, mergeExtraQuestions]);
+
   // Exam Question Builder data
   const builderExam = useMemo(() => data.exams.find((e) => e.id === builderExamId) || null, [data.exams, builderExamId]);
   const builderAssignedRows = useMemo(() => {
     if (!builderExamId) return [];
-    return (data.examQuestions ?? [])
-      .filter((m) => m.examId === builderExamId && !m.deleted)
+    const sourceMappings =
+      examAssignedMappings[builderExamId] ??
+      (data.examQuestions ?? []).filter((m) => m.examId === builderExamId && !m.deleted);
+    return [...sourceMappings]
       .sort((a, b) => a.questionOrder - b.questionOrder)
       .map((m) => ({
         mapping: m,
         question: questionById.get(m.questionId),
       }))
       .filter((row): row is { mapping: ExamQuestionMapping; question: Question } => Boolean(row.question));
-  }, [builderExamId, data.examQuestions, questionById]);
+  }, [builderExamId, examAssignedMappings, data.examQuestions, questionById]);
 
-  const assignedQuestionIdSet = useMemo(
-    () => new Set(builderAssignedRows.map((r) => r.question.id)),
-    [builderAssignedRows]
-  );
+  const assignedQuestionIdSet = useMemo(() => {
+    const sourceMappings =
+      (builderExamId ? examAssignedMappings[builderExamId] : undefined) ??
+      (data.examQuestions ?? []).filter((m) => m.examId === builderExamId && !m.deleted);
+    return new Set(sourceMappings.map((m) => m.questionId));
+  }, [builderExamId, examAssignedMappings, data.examQuestions]);
 
   const builderTotalMarks = useMemo(
     () => builderAssignedRows.reduce((sum, r) => sum + (r.mapping.marksOverride ?? r.question.marks ?? 1), 0),
@@ -1030,6 +1125,13 @@ export default function AdminView({
       if (pickerSubjectId && q.subjectId !== pickerSubjectId) return false;
       if (pickerTopicIds.length > 0 && (!q.topicId || !pickerTopicIds.includes(q.topicId))) return false;
       if (pickerDifficulty && q.difficulty !== pickerDifficulty) return false;
+      if (pickerImportSheet) {
+        if (pickerImportSheet.startsWith("sheet:")) {
+          if ((q.importSheet ?? "").trim() !== pickerImportSheet.slice(6)) return false;
+        } else if (pickerImportSheet.startsWith("source:")) {
+          if ((q.source ?? "").trim() !== pickerImportSheet.slice(7)) return false;
+        }
+      }
       if (pickerTags.length > 0) {
         const qTagKeys = (q.tags ?? []).map((tg) => tg.trim().toLowerCase());
         const hasMatch = pickerTags.some((pt) => qTagKeys.includes(pt.trim().toLowerCase()));
@@ -1038,11 +1140,92 @@ export default function AdminView({
       if (!term) return true;
       const subName = subjectMap.get(q.subjectId)?.name ?? "";
       const tpName = (q.topicId && topicMap.get(q.topicId)?.name) ?? "";
-      return `${q.questionCode || ""} ${q.id} ${q.text} ${q.subtopic || ""} ${(q.tags ?? []).join(" ")} ${subName} ${tpName}`
+      return `${q.questionCode || ""} ${q.id} ${q.text} ${q.textHi || ""} ${q.subtopic || ""} ${(q.tags ?? []).join(" ")} ${q.source || ""} ${q.importSheet || ""} ${subName} ${tpName}`
         .toLowerCase()
         .includes(term);
     });
-  }, [allQuestions, pickerSubjectId, pickerTopicIds, pickerDifficulty, pickerTags, pickerSearch, subjectMap, topicMap]);
+  }, [allQuestions, pickerSubjectId, pickerTopicIds, pickerDifficulty, pickerImportSheet, pickerTags, pickerSearch, subjectMap, topicMap]);
+
+  const PICKER_PAGE_SIZE = 50;
+
+  useEffect(() => {
+    pickerStaticOffsetMapRef.current = { 1: 0 };
+  }, [pickerSubjectId, pickerTopicIds, pickerDifficulty, pickerImportSheet, pickerTags, pickerSearch, builderExamId]);
+
+  useEffect(() => {
+    if (!hasMoreQuestions || !builderExamId || builderTab !== "pick") {
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      setPickerLoadingPage(true);
+      void fetch("/api/app", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "adminListQuestions",
+          page: pickerPage,
+          pageSize: PICKER_PAGE_SIZE,
+          staticOffset: pickerStaticOffsetMapRef.current[pickerPage],
+          subjectId: pickerSubjectId || undefined,
+          topicIds: pickerTopicIds.length > 0 ? pickerTopicIds : undefined,
+          difficulty: pickerDifficulty || undefined,
+          tags: pickerTags.length > 0 ? pickerTags : undefined,
+          importSheet: pickerImportSheet.startsWith("sheet:") ? pickerImportSheet.slice(6) : undefined,
+          source: pickerImportSheet.startsWith("source:") ? pickerImportSheet.slice(7) : undefined,
+          search: pickerSearch.trim() || undefined,
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((res: { questions?: Question[]; hasMore?: boolean; nextStaticOffset?: number } | null) => {
+          if (cancelled || !res) return;
+          if (Array.isArray(res.questions)) {
+            mergeExtraQuestions(res.questions);
+            setPickerServerQuestions(res.questions);
+            setPickerServerHasMore(Boolean(res.hasMore));
+            if (typeof res.nextStaticOffset === "number") {
+              pickerStaticOffsetMapRef.current[pickerPage + 1] = res.nextStaticOffset;
+            }
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) setPickerLoadingPage(false);
+        });
+    }, pickerSearch.trim() ? 220 : 0);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    hasMoreQuestions,
+    builderExamId,
+    builderTab,
+    pickerPage,
+    pickerSubjectId,
+    pickerTopicIds,
+    pickerDifficulty,
+    pickerImportSheet,
+    pickerTags,
+    pickerSearch,
+    allQuestions,
+    mergeExtraQuestions,
+  ]);
+
+  const hasAnyPickerFilter = Boolean(
+    pickerSearch.trim() || pickerSubjectId || pickerTopicIds.length > 0 || pickerDifficulty || pickerImportSheet || pickerTags.length > 0
+  );
+  const isPickerServerPaged = Boolean(hasMoreQuestions && pickerServerQuestions !== null);
+  const pickerTotalPages = Math.max(1, Math.ceil(pickerMatchingQuestions.length / PICKER_PAGE_SIZE));
+  const safePickerPage = isPickerServerPaged ? pickerPage : Math.min(pickerPage, pickerTotalPages);
+  const pickerDisplayedQuestions = useMemo(
+    () =>
+      isPickerServerPaged && pickerServerQuestions
+        ? pickerServerQuestions
+        : pickerMatchingQuestions.slice((safePickerPage - 1) * PICKER_PAGE_SIZE, safePickerPage * PICKER_PAGE_SIZE),
+    [isPickerServerPaged, pickerServerQuestions, pickerMatchingQuestions, safePickerPage]
+  );
 
   const pickerSelectedTotalMarks = useMemo(
     () =>
@@ -1166,40 +1349,115 @@ export default function AdminView({
     setPickerTopicIds([]);
     setPickerTags([]);
     setPickerDifficulty("");
+    setPickerImportSheet("");
     setPickerSearch("");
+    setPickerPage(1);
+    pickerStaticOffsetMapRef.current = { 1: 0 };
+    setPickerServerQuestions(null);
+    setPickerServerHasMore(true);
     setPickerSelectedIds([]);
     setPickerMarksOverride("");
     setPickerNegOverride("");
     setOverrideDraft({});
   };
 
+  const selectAllMatchingForPicker = () => {
+    if (!hasMoreQuestions) {
+      const availableIds = pickerMatchingQuestions
+        .filter((q) => !assignedQuestionIdSet.has(q.id))
+        .map((q) => q.id);
+      if (availableIds.length > 500) {
+        setPickerSelectedIds(availableIds.slice(0, 500));
+        setNotice(`Selected first 500 of ${availableIds.length} available questions (max 500 per batch).`);
+      } else {
+        setPickerSelectedIds(availableIds);
+      }
+      return;
+    }
+    void run(async () => {
+      const res = (await post({
+        action: "adminExamMatchIds",
+        examId: builderExamId,
+        mode: "all",
+        limit: 500,
+        subjectId: pickerSubjectId || undefined,
+        topicIds: pickerTopicIds.length > 0 ? pickerTopicIds : undefined,
+        difficulty: pickerDifficulty || undefined,
+        tags: pickerTags.length > 0 ? pickerTags : undefined,
+        importSheet: pickerImportSheet.startsWith("sheet:") ? pickerImportSheet.slice(6) : undefined,
+        source: pickerImportSheet.startsWith("source:") ? pickerImportSheet.slice(7) : undefined,
+        search: pickerSearch.trim() || undefined,
+      })) as { questionIds?: string[]; questions?: Question[]; totalMatchingCount?: number; hasMoreMatching?: boolean };
+      if (Array.isArray(res.questions)) mergeExtraQuestions(res.questions);
+      const ids = res.questionIds ?? [];
+      setPickerSelectedIds(ids);
+      if (!ids.length) {
+        setNotice("No unadded questions match these filters.");
+      } else if (res.hasMoreMatching) {
+        setNotice(`Selected ${ids.length} matching questions (max 500 per batch).`);
+      } else {
+        setNotice(`Selected all ${ids.length} available matching question(s).`);
+      }
+    });
+  };
+
   const autoPickCombination = () => {
     const wantEasy = Math.max(0, Math.round(Number(comboEasy) || 0));
     const wantMed = Math.max(0, Math.round(Number(comboMedium) || 0));
     const wantHard = Math.max(0, Math.round(Number(comboHard) || 0));
-    const available = pickerMatchingQuestions.filter((q) => !assignedQuestionIdSet.has(q.id));
-    const picked: string[] = [];
+    if (!hasMoreQuestions) {
+      const available = pickerMatchingQuestions.filter((q) => !assignedQuestionIdSet.has(q.id));
+      const picked: string[] = [];
 
-    const take = (diff: string, count: number) => {
-      let taken = 0;
-      for (const q of available) {
-        if (taken >= count) break;
-        if (q.difficulty === diff && !picked.includes(q.id)) {
-          picked.push(q.id);
-          taken++;
+      const take = (diff: string, count: number) => {
+        let taken = 0;
+        for (const q of available) {
+          if (taken >= count) break;
+          if (q.difficulty === diff && !picked.includes(q.id)) {
+            picked.push(q.id);
+            taken++;
+          }
         }
-      }
-    };
-    take("Easy", wantEasy);
-    take("Medium", wantMed);
-    take("Hard", wantHard);
+      };
+      take("Easy", wantEasy);
+      take("Medium", wantMed);
+      take("Hard", wantHard);
 
-    setPickerSelectedIds(picked);
-    if (!picked.length) {
-      setNotice("No unadded questions matched your difficulty combination filters.");
-    } else {
-      setNotice(`Auto-selected ${picked.length} matching questions.`);
+      setPickerSelectedIds(picked);
+      if (!picked.length) {
+        setNotice("No unadded questions matched your difficulty combination filters.");
+      } else {
+        setNotice(`Auto-selected ${picked.length} matching questions.`);
+      }
+      return;
     }
+
+    void run(async () => {
+      const res = (await post({
+        action: "adminExamMatchIds",
+        examId: builderExamId,
+        mode: "combo",
+        comboEasy: wantEasy,
+        comboMedium: wantMed,
+        comboHard: wantHard,
+        limit: 500,
+        subjectId: pickerSubjectId || undefined,
+        topicIds: pickerTopicIds.length > 0 ? pickerTopicIds : undefined,
+        difficulty: pickerDifficulty || undefined,
+        tags: pickerTags.length > 0 ? pickerTags : undefined,
+        importSheet: pickerImportSheet.startsWith("sheet:") ? pickerImportSheet.slice(6) : undefined,
+        source: pickerImportSheet.startsWith("source:") ? pickerImportSheet.slice(7) : undefined,
+        search: pickerSearch.trim() || undefined,
+      })) as { questionIds?: string[]; questions?: Question[] };
+      if (Array.isArray(res.questions)) mergeExtraQuestions(res.questions);
+      const picked = res.questionIds ?? [];
+      setPickerSelectedIds(picked);
+      if (!picked.length) {
+        setNotice("No unadded questions matched your difficulty combination filters.");
+      } else {
+        setNotice(`Auto-selected ${picked.length} matching questions.`);
+      }
+    });
   };
 
   const handleImageFileSelect = (file: File, field: "image" | "solutionImage") => {
@@ -4422,402 +4680,491 @@ export default function AdminView({
                                       marksOverride: prevRow.mapping.marksOverride ?? null,
                                       negativeMarksOverride: prevRow.mapping.negativeMarksOverride ?? null,
                                     });
-                                    await load();
-                                  })
-                                }
-                              >
-                                <ArrowUp size={13} />
-                              </button>
+                                      await Promise.all([load(), refreshExamAssigned(builderExam.id)]);
+                                    })
+                                  }
+                                >
+                                  <ArrowUp size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="icon-button"
+                                  disabled={busy || idx === builderAssignedRows.length - 1}
+                                  title="Move Down"
+                                  onClick={() =>
+                                    run(async () => {
+                                      const nextRow = builderAssignedRows[idx + 1];
+                                      await post({
+                                        action: "adminExamUpdateQuestion",
+                                        examId: builderExam.id,
+                                        questionId: question.id,
+                                        questionOrder: idx + 2,
+                                        marksOverride: mapping.marksOverride ?? null,
+                                        negativeMarksOverride: mapping.negativeMarksOverride ?? null,
+                                      });
+                                      await post({
+                                        action: "adminExamUpdateQuestion",
+                                        examId: builderExam.id,
+                                        questionId: nextRow.question.id,
+                                        questionOrder: idx + 1,
+                                        marksOverride: nextRow.mapping.marksOverride ?? null,
+                                        negativeMarksOverride: nextRow.mapping.negativeMarksOverride ?? null,
+                                      });
+                                      await Promise.all([load(), refreshExamAssigned(builderExam.id)]);
+                                    })
+                                  }
+                                >
+                                  <ArrowDown size={13} />
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="qb-assigned-info">
+                              <div className="qb-meta-badges">
+                                <code className="qb-id-pill">{question.questionCode || question.id.slice(0, 8)}</code>
+                                <span className={`tag ${question.difficulty === "Easy" ? "success" : question.difficulty === "Hard" ? "danger" : "warning"}`}>
+                                  {question.difficulty}
+                                </span>
+                                <span className="tag neutral">{sub?.name || "Subject"}{tp ? ` · ${tp.name}` : ""}</span>
+                              </div>
+                              <strong>{question.text}</strong>
+                            </div>
+
+                            <div className="qb-override-controls">
+                              <label>
+                                <span>Marks</span>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  max="20"
+                                  value={draft.marks}
+                                  onChange={(e) =>
+                                    setOverrideDraft((prev) => ({
+                                      ...prev,
+                                      [question.id]: { ...draft, marks: e.target.value },
+                                    }))
+                                  }
+                                />
+                              </label>
+                              <label>
+                                <span>Neg</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="10"
+                                  value={draft.neg}
+                                  onChange={(e) =>
+                                    setOverrideDraft((prev) => ({
+                                      ...prev,
+                                      [question.id]: { ...draft, neg: e.target.value },
+                                    }))
+                                  }
+                                />
+                              </label>
                               <button
                                 type="button"
-                                className="icon-button"
-                                disabled={busy || idx === builderAssignedRows.length - 1}
-                                title="Move Down"
+                                className="btn btn-outline btn-sm"
+                                disabled={busy}
                                 onClick={() =>
                                   run(async () => {
-                                    const nextRow = builderAssignedRows[idx + 1];
                                     await post({
                                       action: "adminExamUpdateQuestion",
                                       examId: builderExam.id,
                                       questionId: question.id,
-                                      questionOrder: idx + 2,
-                                      marksOverride: mapping.marksOverride ?? null,
-                                      negativeMarksOverride: mapping.negativeMarksOverride ?? null,
+                                      questionOrder: mapping.questionOrder || idx + 1,
+                                      marksOverride: Number(draft.marks),
+                                      negativeMarksOverride: Number(draft.neg),
                                     });
-                                    await post({
-                                      action: "adminExamUpdateQuestion",
-                                      examId: builderExam.id,
-                                      questionId: nextRow.question.id,
-                                      questionOrder: idx + 1,
-                                      marksOverride: nextRow.mapping.marksOverride ?? null,
-                                      negativeMarksOverride: nextRow.mapping.negativeMarksOverride ?? null,
-                                    });
-                                    await load();
+                                    await Promise.all([load(), refreshExamAssigned(builderExam.id)]);
+                                    setNotice("Per-exam marks updated");
                                   })
                                 }
                               >
-                                <ArrowDown size={13} />
+                                <Save size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-danger-soft"
+                                disabled={busy}
+                                title="Remove from this exam only"
+                                onClick={() =>
+                                  run(async () => {
+                                    await post({
+                                      action: "adminExamRemoveQuestion",
+                                      examId: builderExam.id,
+                                      questionId: question.id,
+                                    });
+                                    await Promise.all([load(), refreshExamAssigned(builderExam.id)]);
+                                    setNotice("Question removed from exam (preserved in Question Bank)");
+                                  })
+                                }
+                              >
+                                Remove
                               </button>
                             </div>
                           </div>
-
-                          <div className="qb-assigned-info">
-                            <div className="qb-meta-badges">
-                              <code className="qb-id-pill">{question.questionCode || question.id.slice(0, 8)}</code>
-                              <span className={`tag ${question.difficulty === "Easy" ? "success" : question.difficulty === "Hard" ? "danger" : "warning"}`}>
-                                {question.difficulty}
-                              </span>
-                              <span className="tag neutral">{sub?.name || "Subject"}{tp ? ` · ${tp.name}` : ""}</span>
-                            </div>
-                            <strong>{question.text}</strong>
-                          </div>
-
-                          <div className="qb-override-controls">
-                            <label>
-                              <span>Marks</span>
-                              <input
-                                type="number"
-                                min="1"
-                                max="20"
-                                value={draft.marks}
-                                onChange={(e) =>
-                                  setOverrideDraft((prev) => ({
-                                    ...prev,
-                                    [question.id]: { ...draft, marks: e.target.value },
-                                  }))
-                                }
-                              />
-                            </label>
-                            <label>
-                              <span>Neg</span>
-                              <input
-                                type="number"
-                                min="0"
-                                max="10"
-                                value={draft.neg}
-                                onChange={(e) =>
-                                  setOverrideDraft((prev) => ({
-                                    ...prev,
-                                    [question.id]: { ...draft, neg: e.target.value },
-                                  }))
-                                }
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              className="btn btn-outline btn-sm"
-                              disabled={busy}
-                              onClick={() =>
-                                run(async () => {
-                                  await post({
-                                    action: "adminExamUpdateQuestion",
-                                    examId: builderExam.id,
-                                    questionId: question.id,
-                                    questionOrder: mapping.questionOrder || idx + 1,
-                                    marksOverride: Number(draft.marks),
-                                    negativeMarksOverride: Number(draft.neg),
-                                  });
-                                  await load();
-                                  setNotice("Per-exam marks updated");
-                                })
-                              }
-                            >
-                              <Save size={12} />
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-danger-soft"
-                              disabled={busy}
-                              title="Remove from this exam only"
-                              onClick={() =>
-                                run(async () => {
-                                  await post({
-                                    action: "adminExamRemoveQuestion",
-                                    examId: builderExam.id,
-                                    questionId: question.id,
-                                  });
-                                  await load();
-                                  setNotice("Question removed from exam (preserved in Question Bank)");
-                                })
-                              }
-                            >
-                              Remove
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {builderTab === "pick" && (
-              <div className="qb-builder-body">
-                <div className="qb-picker-filters">
-                  <div className="field-grid qb-picker-filter-grid">
-                    <label className="field">
-                      <span>1. Subject</span>
-                      <select
-                        value={pickerSubjectId}
-                        onChange={(e) => {
-                          setPickerSubjectId(e.target.value);
-                          setPickerTopicIds([]);
-                        }}
-                      >
-                        <option value="">All Subjects</option>
-                        {data.subjects.map((s) => (
-                          <option key={s.id} value={s.id}>{subjectDisplayLabel(s)}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="field">
-                      <span>2. Difficulty Filter</span>
-                      <select value={pickerDifficulty} onChange={(e) => setPickerDifficulty(e.target.value)}>
-                        <option value="">All Difficulty Levels</option>
-                        <option value="Easy">Easy</option>
-                        <option value="Medium">Medium</option>
-                        <option value="Hard">Hard</option>
-                      </select>
-                    </label>
-                    <label className="field">
-                      <span>3. Filter by Tag</span>
-                      <select
-                        value={pickerTags.length === 1 ? pickerTags[0] : ""}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setPickerTags(val ? [val] : []);
-                        }}
-                      >
-                        <option value="">All Tags ({availablePickerTags.length})</option>
-                        {availablePickerTags.map((tg) => (
-                          <option key={tg.label} value={tg.label}>
-                            {tg.label} ({tg.count})
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="field">
-                      <span>4. Search Question Bank</span>
-                      <input
-                        placeholder="Search text, ID, or tag..."
-                        value={pickerSearch}
-                        onChange={(e) => setPickerSearch(e.target.value)}
-                      />
-                    </label>
-                  </div>
-
-                  {pickerTopicsForSubject.length > 0 && (
-                    <div className="field">
-                      <span>Topics (Select one or multiple — dynamically filtered by Subject)</span>
-                      <div className="chip-list qb-topic-chips">
-                        {pickerTopicsForSubject.slice(0, 30).map((tp) => {
-                          const chosen = pickerTopicIds.includes(tp.id);
-                          return (
-                            <button
-                              type="button"
-                              key={tp.id}
-                              className={`filter-chip ${chosen ? "chosen" : ""}`}
-                              onClick={() =>
-                                setPickerTopicIds((prev) =>
-                                  prev.includes(tp.id) ? prev.filter((id) => id !== tp.id) : [...prev, tp.id]
-                                )
-                              }
-                            >
-                              {chosen && <Check size={12} />} {tp.name}
-                            </button>
-                          );
-                        })}
-                      </div>
+                        );
+                      })}
                     </div>
                   )}
-
-                  {availablePickerTags.length > 0 && (
-                    <div className="field">
-                      <div className="qb-tag-filter-head">
-                        <span>Question Tags (Select one or multiple tags)</span>
-                        {pickerTags.length > 0 && (
-                          <button
-                            type="button"
-                            className="text-action"
-                            onClick={() => setPickerTags([])}
-                          >
-                            Clear tags ({pickerTags.length})
-                          </button>
-                        )}
-                      </div>
-                      <div className="chip-list qb-topic-chips">
-                        {availablePickerTags.slice(0, 35).map((tg) => {
-                          const chosen = pickerTags.some(
-                            (pt) => pt.toLowerCase() === tg.label.toLowerCase()
-                          );
-                          return (
-                            <button
-                              type="button"
-                              key={tg.label}
-                              className={`filter-chip ${chosen ? "chosen" : ""}`}
-                              onClick={() =>
-                                setPickerTags((prev) => {
-                                  const exists = prev.some(
-                                    (pt) => pt.toLowerCase() === tg.label.toLowerCase()
-                                  );
-                                  return exists
-                                    ? prev.filter((pt) => pt.toLowerCase() !== tg.label.toLowerCase())
-                                    : [...prev, tg.label];
-                                })
-                              }
-                            >
-                              {chosen ? <Check size={12} /> : <Tag size={11} />} {tg.label} ({tg.count})
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="qb-combo-bar">
-                    <span><Sparkles size={14} /> Difficulty Combination Auto-Pick:</span>
-                    <label>
-                      Easy
-                      <input type="number" min="0" max="100" value={comboEasy} onChange={(e) => setComboEasy(e.target.value)} />
-                    </label>
-                    <label>
-                      Medium
-                      <input type="number" min="0" max="100" value={comboMedium} onChange={(e) => setComboMedium(e.target.value)} />
-                    </label>
-                    <label>
-                      Hard
-                      <input type="number" min="0" max="100" value={comboHard} onChange={(e) => setComboHard(e.target.value)} />
-                    </label>
-                    <button type="button" className="btn btn-outline btn-sm" onClick={autoPickCombination}>
-                      Auto-Pick from Matching Pool
-                    </button>
-                  </div>
                 </div>
+              )}
 
-                <div className="qb-selection-summary">
-                  <div>
-                    <strong>{pickerSelectedIds.length} Selected</strong> · Total{" "}
-                    <strong>{pickerSelectedTotalMarks}</strong> Marks (Matching pool: {pickerMatchingQuestions.length})
-                  </div>
-                  <div className="qb-selection-actions">
-                    <input
-                      type="number"
-                      min="1"
-                      max="20"
-                      placeholder="Override Marks"
-                      className="qb-mini-num"
-                      value={pickerMarksOverride}
-                      onChange={(e) => setPickerMarksOverride(e.target.value)}
-                    />
-                    <input
-                      type="number"
-                      min="0"
-                      max="10"
-                      placeholder="Override Neg"
-                      className="qb-mini-num"
-                      value={pickerNegOverride}
-                      onChange={(e) => setPickerNegOverride(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-outline btn-sm"
-                      onClick={() => {
-                        const availableIds = pickerMatchingQuestions
-                          .filter((q) => !assignedQuestionIdSet.has(q.id))
-                          .map((q) => q.id);
-                        setPickerSelectedIds(availableIds);
-                      }}
-                    >
-                      Select All Available
-                    </button>
-                    {pickerSelectedIds.length > 0 && (
-                      <button type="button" className="btn btn-outline btn-sm" onClick={() => setPickerSelectedIds([])}>
-                        Clear
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={busy || pickerSelectedIds.length === 0}
-                      onClick={() =>
-                        run(async () => {
-                          const res = (await post({
-                            action: "adminExamAddQuestions",
-                            examId: builderExam.id,
-                            questionIds: pickerSelectedIds,
-                            marksOverride: pickerMarksOverride || undefined,
-                            negativeMarksOverride: pickerNegOverride || undefined,
-                          })) as { addedCount?: number; skippedDuplicates?: number };
-                          setPickerSelectedIds([]);
-                          await load();
-                          setBuilderTab("assigned");
-                          setNotice(
-                            `Added ${res.addedCount ?? 0} question(s) to ${builderExam.name}` +
-                              (res.skippedDuplicates ? ` (${res.skippedDuplicates} duplicates skipped)` : "")
-                          );
-                        })
-                      }
-                    >
-                      <Plus size={14} /> Add Selected ({pickerSelectedIds.length})
-                    </button>
-                  </div>
-                </div>
-
-                <div className="qb-picker-list">
-                  {pickerMatchingQuestions.slice(0, 80).map((q) => {
-                    const alreadyInExam = assignedQuestionIdSet.has(q.id);
-                    const checked = pickerSelectedIds.includes(q.id);
-                    const sub = subjectMap.get(q.subjectId);
-                    const tp = q.topicId ? topicMap.get(q.topicId) : undefined;
-                    return (
-                      <label
-                        key={q.id}
-                        className={`qb-picker-card ${alreadyInExam ? "already-added" : checked ? "is-picked" : ""}`}
-                      >
-                        <input
-                          type="checkbox"
-                          disabled={alreadyInExam}
-                          checked={alreadyInExam || checked}
+              {builderTab === "pick" && (
+                <div className="qb-builder-body">
+                  <div className="qb-picker-filters">
+                    <div className="field-grid qb-picker-filter-grid">
+                      <label className="field">
+                        <span>1. Subject</span>
+                        <select
+                          value={pickerSubjectId}
                           onChange={(e) => {
-                            if (alreadyInExam) return;
-                            if (e.target.checked) setPickerSelectedIds((prev) => [...prev, q.id]);
-                            else setPickerSelectedIds((prev) => prev.filter((id) => id !== q.id));
+                            setPickerSubjectId(e.target.value);
+                            setPickerTopicIds([]);
+                            setPickerPage(1);
+                          }}
+                        >
+                          <option value="">All Subjects</option>
+                          {data.subjects.map((s) => (
+                            <option key={s.id} value={s.id}>{subjectDisplayLabel(s)}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="field">
+                        <span>2. Difficulty Filter</span>
+                        <select
+                          value={pickerDifficulty}
+                          onChange={(e) => {
+                            setPickerDifficulty(e.target.value);
+                            setPickerPage(1);
+                          }}
+                        >
+                          <option value="">All Difficulty Levels</option>
+                          <option value="Easy">Easy</option>
+                          <option value="Medium">Medium</option>
+                          <option value="Hard">Hard</option>
+                        </select>
+                      </label>
+                      <label className="field">
+                        <span>3. Filter by Tag</span>
+                        <select
+                          value={pickerTags.length === 1 ? pickerTags[0] : ""}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPickerTags(val ? [val] : []);
+                            setPickerPage(1);
+                          }}
+                        >
+                          <option value="">All Tags ({availablePickerTags.length})</option>
+                          {availablePickerTags.map((tg) => (
+                            <option key={tg.label} value={tg.label}>
+                              {tg.label} ({tg.count})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {sheetFilterOptions.length > 0 && (
+                        <label className="field">
+                          <span>Import Sheet / Source</span>
+                          <select
+                            value={pickerImportSheet}
+                            onChange={(e) => {
+                              setPickerImportSheet(e.target.value);
+                              setPickerPage(1);
+                            }}
+                          >
+                            <option value="">All Sheets / Sources</option>
+                            {sheetFilterOptions.map((opt) => (
+                              <option key={opt.key} value={opt.key}>
+                                {opt.matchType === "importSheet" ? `Sheet: ${opt.name}` : `Source: ${opt.name}`} ({opt.count})
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      <label className="field">
+                        <span>4. Search Question Bank</span>
+                        <input
+                          placeholder="Search text, ID, or tag..."
+                          value={pickerSearch}
+                          onChange={(e) => {
+                            setPickerSearch(e.target.value);
+                            setPickerPage(1);
                           }}
                         />
-                        <div className="qb-picker-content">
-                          <div className="qb-meta-badges">
-                            <code className="qb-id-pill">{q.questionCode || q.id.slice(0, 8)}</code>
-                            <span className={`tag ${q.difficulty === "Easy" ? "success" : q.difficulty === "Hard" ? "danger" : "warning"}`}>
-                              {q.difficulty}
-                            </span>
-                            <span className="tag neutral">{sub?.name}{tp ? ` · ${tp.name}` : ""}</span>
-                            <span className="tag neutral">+{q.marks}m</span>
-                            {(q.tags ?? []).slice(0, 3).map((tg) => (
-                              <span key={tg} className="tag info"><Tag size={10} /> {tg}</span>
-                            ))}
-                            {alreadyInExam && <span className="tag success"><CheckCircle2 size={11} /> Already in Exam</span>}
-                          </div>
-                          <strong>{q.text}</strong>
-                          <div className="qb-picker-opts-preview">
-                            {q.options.map((opt, idx) => (
-                              <span key={idx} className={(q.correctAnswers ?? []).includes(idx) ? "is-right" : ""}>
-                                {String.fromCharCode(65 + idx)}) {opt}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
                       </label>
-                    );
-                  })}
-                  {pickerMatchingQuestions.length === 0 && (
-                    <div className="qb-empty-builder">
-                      <p>No questions found in the Question Bank for these filters.</p>
                     </div>
-                  )}
+
+                    {pickerTopicsForSubject.length > 0 && (
+                      <div className="field">
+                        <span>Topics (Select one or multiple — dynamically filtered by Subject)</span>
+                        <div className="chip-list qb-topic-chips">
+                          {pickerTopicsForSubject.map((tp) => {
+                            const chosen = pickerTopicIds.includes(tp.id);
+                            return (
+                              <button
+                                type="button"
+                                key={tp.id}
+                                className={`filter-chip ${chosen ? "chosen" : ""}`}
+                                onClick={() => {
+                                  setPickerTopicIds((prev) =>
+                                    prev.includes(tp.id) ? prev.filter((id) => id !== tp.id) : [...prev, tp.id]
+                                  );
+                                  setPickerPage(1);
+                                }}
+                              >
+                                {chosen && <Check size={12} />} {tp.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {availablePickerTags.length > 0 && (
+                      <div className="field">
+                        <div className="qb-tag-filter-head">
+                          <span>Question Tags (Select one or multiple tags)</span>
+                          {pickerTags.length > 0 && (
+                            <button
+                              type="button"
+                              className="text-action"
+                              onClick={() => {
+                                setPickerTags([]);
+                                setPickerPage(1);
+                              }}
+                            >
+                              Clear tags ({pickerTags.length})
+                            </button>
+                          )}
+                        </div>
+                        <div className="chip-list qb-topic-chips">
+                          {availablePickerTags.slice(0, 35).map((tg) => {
+                            const chosen = pickerTags.some(
+                              (pt) => pt.toLowerCase() === tg.label.toLowerCase()
+                            );
+                            return (
+                              <button
+                                type="button"
+                                key={tg.label}
+                                className={`filter-chip ${chosen ? "chosen" : ""}`}
+                                onClick={() => {
+                                  setPickerTags((prev) => {
+                                    const exists = prev.some(
+                                      (pt) => pt.toLowerCase() === tg.label.toLowerCase()
+                                    );
+                                    return exists
+                                      ? prev.filter((pt) => pt.toLowerCase() !== tg.label.toLowerCase())
+                                      : [...prev, tg.label];
+                                  });
+                                  setPickerPage(1);
+                                }}
+                              >
+                                {chosen ? <Check size={12} /> : <Tag size={11} />} {tg.label} ({tg.count})
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="qb-combo-bar">
+                      <span><Sparkles size={14} /> Difficulty Combination Auto-Pick:</span>
+                      <label>
+                        Easy
+                        <input type="number" min="0" max="100" value={comboEasy} onChange={(e) => setComboEasy(e.target.value)} />
+                      </label>
+                      <label>
+                        Medium
+                        <input type="number" min="0" max="100" value={comboMedium} onChange={(e) => setComboMedium(e.target.value)} />
+                      </label>
+                      <label>
+                        Hard
+                        <input type="number" min="0" max="100" value={comboHard} onChange={(e) => setComboHard(e.target.value)} />
+                      </label>
+                      <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={autoPickCombination}>
+                        Auto-Pick from Matching Pool
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="qb-selection-summary">
+                    <div>
+                      <strong>{pickerSelectedIds.length} Selected</strong> · Total{" "}
+                      <strong>{pickerSelectedTotalMarks}</strong> Marks (
+                      {isPickerServerPaged
+                        ? `Total Bank: ${totalBankQuestions} · Page ${safePickerPage}${pickerServerHasMore ? "+" : ""}`
+                        : `Matching pool: ${pickerMatchingQuestions.length}`}
+                      )
+                    </div>
+                    <div className="qb-selection-actions">
+                      <input
+                        type="number"
+                        min="1"
+                        max="20"
+                        placeholder="Override Marks"
+                        className="qb-mini-num"
+                        value={pickerMarksOverride}
+                        onChange={(e) => setPickerMarksOverride(e.target.value)}
+                      />
+                      <input
+                        type="number"
+                        min="0"
+                        max="10"
+                        placeholder="Override Neg"
+                        className="qb-mini-num"
+                        value={pickerNegOverride}
+                        onChange={(e) => setPickerNegOverride(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        disabled={busy || pickerDisplayedQuestions.length === 0}
+                        onClick={() => {
+                          const pageAvailable = pickerDisplayedQuestions
+                            .filter((q) => !assignedQuestionIdSet.has(q.id))
+                            .map((q) => q.id);
+                          setPickerSelectedIds((prev) => Array.from(new Set([...prev, ...pageAvailable])));
+                        }}
+                      >
+                        Select Page
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        disabled={busy}
+                        onClick={selectAllMatchingForPicker}
+                      >
+                        Select All Available
+                      </button>
+                      {pickerSelectedIds.length > 0 && (
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => setPickerSelectedIds([])}>
+                          Clear
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={busy || pickerSelectedIds.length === 0}
+                        onClick={() =>
+                          run(async () => {
+                            const res = (await post({
+                              action: "adminExamAddQuestions",
+                              examId: builderExam.id,
+                              questionIds: pickerSelectedIds,
+                              marksOverride: pickerMarksOverride || undefined,
+                              negativeMarksOverride: pickerNegOverride || undefined,
+                            })) as { addedCount?: number; skippedDuplicates?: number };
+                            setPickerSelectedIds([]);
+                            await Promise.all([load(), refreshExamAssigned(builderExam.id)]);
+                            setBuilderTab("assigned");
+                            setNotice(
+                              `Added ${res.addedCount ?? 0} question(s) to ${builderExam.name}` +
+                                (res.skippedDuplicates ? ` (${res.skippedDuplicates} duplicates skipped)` : "")
+                            );
+                          })
+                        }
+                      >
+                        <Plus size={14} /> Add Selected ({pickerSelectedIds.length})
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="qb-picker-list">
+                    {pickerLoadingPage && pickerDisplayedQuestions.length === 0 ? (
+                      <div className="qb-empty-builder">
+                        <p>Loading Question Bank page {safePickerPage}...</p>
+                      </div>
+                    ) : (
+                      pickerDisplayedQuestions.map((q) => {
+                        const alreadyInExam = assignedQuestionIdSet.has(q.id);
+                        const checked = pickerSelectedIds.includes(q.id);
+                        const sub = subjectMap.get(q.subjectId);
+                        const tp = q.topicId ? topicMap.get(q.topicId) : undefined;
+                        return (
+                          <label
+                            key={q.id}
+                            className={`qb-picker-card ${alreadyInExam ? "already-added" : checked ? "is-picked" : ""}`}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={alreadyInExam}
+                              checked={alreadyInExam || checked}
+                              onChange={(e) => {
+                                if (alreadyInExam) return;
+                                if (e.target.checked) setPickerSelectedIds((prev) => [...prev, q.id]);
+                                else setPickerSelectedIds((prev) => prev.filter((id) => id !== q.id));
+                              }}
+                            />
+                            <div className="qb-picker-content">
+                              <div className="qb-meta-badges">
+                                <code className="qb-id-pill">{q.questionCode || q.id.slice(0, 8)}</code>
+                                <span className={`tag ${q.difficulty === "Easy" ? "success" : q.difficulty === "Hard" ? "danger" : "warning"}`}>
+                                  {q.difficulty}
+                                </span>
+                                <span className="tag neutral">{sub?.name}{tp ? ` · ${tp.name}` : ""}</span>
+                                <span className="tag neutral">+{q.marks}m</span>
+                                {(q.tags ?? []).slice(0, 3).map((tg) => (
+                                  <span key={tg} className="tag info"><Tag size={10} /> {tg}</span>
+                                ))}
+                                {alreadyInExam && <span className="tag success"><CheckCircle2 size={11} /> Already in Exam</span>}
+                              </div>
+                              <strong>{q.text}</strong>
+                              {q.options?.length > 0 && (
+                                <div className="qb-picker-opts-preview">
+                                  {q.options.map((opt, idx) => (
+                                    <span key={idx} className={(q.correctAnswers ?? []).includes(idx) ? "is-right" : ""}>
+                                      {String.fromCharCode(65 + idx)}) {opt}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </label>
+                        );
+                      })
+                    )}
+                    {!pickerLoadingPage && pickerDisplayedQuestions.length === 0 && (
+                      <div className="qb-empty-builder">
+                        <p>No questions found in the Question Bank for these filters.</p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="qb-pagination">
+                    <span>
+                      {pickerLoadingPage
+                        ? "Loading page..."
+                        : isPickerServerPaged
+                          ? `Showing ${pickerDisplayedQuestions.length ? (safePickerPage - 1) * PICKER_PAGE_SIZE + 1 : 0}–${(safePickerPage - 1) * PICKER_PAGE_SIZE + pickerDisplayedQuestions.length}${!hasAnyPickerFilter && totalBankQuestions > 0 ? ` of ${totalBankQuestions}` : ""} question(s)${pickerServerHasMore ? " · More available" : ""}`
+                          : `Showing ${pickerMatchingQuestions.length ? (safePickerPage - 1) * PICKER_PAGE_SIZE + 1 : 0}–${Math.min(safePickerPage * PICKER_PAGE_SIZE, pickerMatchingQuestions.length)} of ${pickerMatchingQuestions.length} question(s)`}
+                    </span>
+                    <div className="qb-page-btns">
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        disabled={safePickerPage <= 1 || pickerLoadingPage}
+                        onClick={() => setPickerPage((p) => Math.max(1, p - 1))}
+                      >
+                        Previous
+                      </button>
+                      <span className="tabular-nums">
+                        {isPickerServerPaged ? `Page ${safePickerPage}` : `Page ${safePickerPage} of ${pickerTotalPages}`}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        disabled={(isPickerServerPaged ? !pickerServerHasMore : safePickerPage >= pickerTotalPages) || pickerLoadingPage}
+                        onClick={() =>
+                          setPickerPage((p) => (isPickerServerPaged ? p + 1 : Math.min(pickerTotalPages, p + 1)))
+                        }
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
           </div>
         </div>
       )}

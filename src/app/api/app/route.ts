@@ -22,6 +22,7 @@ import {
   type RawPostHiMap,
 } from "@/lib/static-data";
 import {
+  getAdminExamAssignedDetail,
   getAppStats,
   getDbQuestionOverridesByIds,
   getNextTopicSeq,
@@ -1576,6 +1577,121 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ ok: true });
       }
 
+      if (action === "adminExamGetAssigned") {
+        const examId = String(body.examId ?? "").trim();
+        if (!examId) return error("Exam ID is required.");
+        const detail = await getAdminExamAssignedDetail(examId);
+        return NextResponse.json({
+          ok: true,
+          mappings: detail.mappings,
+          questions: detail.questions,
+        });
+      }
+
+      if (action === "adminExamMatchIds") {
+        const examId = String(body.examId ?? "").trim();
+        const subjectId = String(body.subjectId ?? "").trim() || undefined;
+        const topicId = String(body.topicId ?? "").trim() || undefined;
+        const topicIds: string[] = Array.isArray(body.topicIds)
+          ? body.topicIds.map((x: unknown) => String(x ?? "").trim()).filter(Boolean)
+          : [];
+        const difficulty = String(body.difficulty ?? "").trim() || undefined;
+        const importSheet = String(body.importSheet ?? "").trim() || undefined;
+        const source = String(body.source ?? "").trim() || undefined;
+        const tags: string[] = Array.isArray(body.tags)
+          ? body.tags.map((x: unknown) => String(x ?? "").trim()).filter(Boolean)
+          : [];
+        const search = String(body.search ?? "").trim() || undefined;
+        const mode = body.mode === "combo" ? "combo" : "all";
+        const maxSelect = Math.min(500, Math.max(1, Math.round(Number(body.limit) || 500)));
+
+        const staticAll = await getStaticAllQuestions();
+        const [assignedDetail, dbRes] = await Promise.all([
+          examId ? getAdminExamAssignedDetail(examId, staticAll) : Promise.resolve({ mappings: [], questions: [] }),
+          queryAdminDbQuestionSummaries({
+            subjectId,
+            topicId,
+            topicIds,
+            difficulty,
+            importSheet,
+            source,
+            tags,
+            search,
+            limit: 500,
+            offset: 0,
+          }),
+        ]);
+
+        const assignedSet = new Set(assignedDetail.mappings.map((m) => m.questionId));
+        const term = search ? search.toLowerCase() : "";
+        const cleanTagKeys = tags.map((tg) => tg.toLowerCase());
+
+        const staticMatching = staticAll.filter((q) => {
+          if (q.deleted) return false;
+          if (subjectId && q.subjectId !== subjectId) return false;
+          if (topicIds.length > 0) {
+            if (!q.topicId || !topicIds.includes(q.topicId)) return false;
+          } else if (topicId && q.topicId !== topicId) {
+            return false;
+          }
+          if (difficulty && q.difficulty !== difficulty) return false;
+          if (importSheet && (q.importSheet ?? "").trim() !== importSheet) return false;
+          if (source && (q.source ?? "").trim() !== source) return false;
+          if (cleanTagKeys.length > 0) {
+            const qTagKeys = (q.tags ?? []).map((tg) => tg.trim().toLowerCase());
+            if (!cleanTagKeys.some((pt) => qTagKeys.includes(pt))) return false;
+          }
+          if (!term) return true;
+          return `${q.questionCode || ""} ${q.id} ${q.text} ${q.textHi || ""} ${q.subtopic || ""} ${(q.tags || []).join(" ")} ${q.source || ""} ${q.importSheet || ""}`
+            .toLowerCase()
+            .includes(term);
+        });
+
+        const staticOverrideMap = staticMatching.length
+          ? await getDbQuestionOverridesByIds(staticMatching.map((q) => q.id))
+          : new Map<string, QuestionLike>();
+
+        const staticOnlySummaries = staticMatching
+          .filter((q) => !staticOverrideMap.has(q.id))
+          .map((q) => toQuestionSummaryDto({ ...q, numericId: questionIdToIntId(q.id) }))
+          .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+
+        const mergedPool: AdminQuestionSummaryRow[] = [...dbRes.rows, ...staticOnlySummaries];
+        const availablePool = mergedPool.filter((q) => !assignedSet.has(q.id));
+
+        let selectedRows: AdminQuestionSummaryRow[] = [];
+        if (mode === "combo") {
+          const wantEasy = Math.max(0, Math.round(Number(body.comboEasy) || 0));
+          const wantMedium = Math.max(0, Math.round(Number(body.comboMedium) || 0));
+          const wantHard = Math.max(0, Math.round(Number(body.comboHard) || 0));
+          const pickedSet = new Set<string>();
+          const take = (diff: string, count: number) => {
+            let taken = 0;
+            for (const q of availablePool) {
+              if (taken >= count || selectedRows.length >= maxSelect) break;
+              if (q.difficulty === diff && !pickedSet.has(q.id)) {
+                pickedSet.add(q.id);
+                selectedRows.push(q);
+                taken++;
+              }
+            }
+          };
+          take("Easy", wantEasy);
+          take("Medium", wantMedium);
+          take("Hard", wantHard);
+        } else {
+          selectedRows = availablePool.slice(0, maxSelect);
+        }
+
+        return NextResponse.json({
+          ok: true,
+          questionIds: selectedRows.map((q) => q.id),
+          questions: selectedRows,
+          totalMatchingCount: availablePool.length,
+          hasMoreMatching: dbRes.hasMore || availablePool.length > selectedRows.length,
+        });
+      }
+
       if (action === "adminSubject") {
         const examId = body.examId ? String(body.examId).trim() : null;
         const name = String(body.name ?? "").trim();
@@ -1740,21 +1856,29 @@ export async function POST(request: NextRequest) {
 
       if (action === "adminListQuestions") {
         const page = Math.max(1, Math.round(Number(body.page) || 1));
-        const pageSize = Math.min(50, Math.max(1, Math.round(Number(body.pageSize) || 15)));
+        const pageSize = Math.min(100, Math.max(1, Math.round(Number(body.pageSize) || 15)));
         const subjectId = String(body.subjectId ?? "").trim() || undefined;
         const topicId = String(body.topicId ?? "").trim() || undefined;
+        const topicIds: string[] = Array.isArray(body.topicIds)
+          ? body.topicIds.map((x: unknown) => String(x ?? "").trim()).filter(Boolean)
+          : [];
         const difficulty = String(body.difficulty ?? "").trim() || undefined;
         const importSheet = String(body.importSheet ?? "").trim() || undefined;
         const source = String(body.source ?? "").trim() || undefined;
+        const tags: string[] = Array.isArray(body.tags)
+          ? body.tags.map((x: unknown) => String(x ?? "").trim()).filter(Boolean)
+          : [];
         const search = String(body.search ?? "").trim() || undefined;
         const startOffset = (page - 1) * pageSize;
 
         const dbRes = await queryAdminDbQuestionSummaries({
           subjectId,
           topicId,
+          topicIds,
           difficulty,
           importSheet,
           source,
+          tags,
           search,
           limit: pageSize,
           offset: startOffset,
@@ -1767,13 +1891,22 @@ export async function POST(request: NextRequest) {
         if (!dbRes.hasMore) {
           const staticAll = await getStaticAllQuestions();
           const term = search ? search.toLowerCase() : "";
+          const cleanTagKeys = tags.map((tg) => tg.toLowerCase());
           const staticMatching = staticAll.filter((q) => {
             if (q.deleted) return false;
             if (subjectId && q.subjectId !== subjectId) return false;
-            if (topicId && q.topicId !== topicId) return false;
+            if (topicIds.length > 0) {
+              if (!q.topicId || !topicIds.includes(q.topicId)) return false;
+            } else if (topicId && q.topicId !== topicId) {
+              return false;
+            }
             if (difficulty && q.difficulty !== difficulty) return false;
             if (importSheet && (q.importSheet ?? "").trim() !== importSheet) return false;
             if (source && (q.source ?? "").trim() !== source) return false;
+            if (cleanTagKeys.length > 0) {
+              const qTagKeys = (q.tags ?? []).map((tg) => tg.trim().toLowerCase());
+              if (!cleanTagKeys.some((pt) => qTagKeys.includes(pt))) return false;
+            }
             if (!term) return true;
             return `${q.questionCode || ""} ${q.id} ${q.text} ${q.textHi || ""} ${q.subtopic || ""} ${(q.tags || []).join(" ")} ${q.source || ""} ${q.importSheet || ""}`
               .toLowerCase()
@@ -1790,7 +1923,9 @@ export async function POST(request: NextRequest) {
             .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 
           const remainingSlots = Math.max(0, pageSize - dbRes.rows.length);
-          const hasFilters = Boolean(subjectId || topicId || difficulty || importSheet || source || search);
+          const hasFilters = Boolean(
+            subjectId || topicId || topicIds.length || difficulty || importSheet || source || tags.length || search
+          );
           let staticSliceOffset =
             typeof body.staticOffset === "number" && Number.isFinite(body.staticOffset)
               ? Math.max(0, Math.floor(body.staticOffset))
