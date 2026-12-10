@@ -22,6 +22,7 @@ import {
   type RawPostHiMap,
 } from "@/lib/static-data";
 import {
+  applyQuestionBankStatsDelta,
   fetchQuestionsByIdsExact,
   fisherYatesShuffle,
   getAdminExamAssignedDetail,
@@ -30,6 +31,7 @@ import {
   getCachedMatchingQuestionIds,
   getDbQuestionOverridesByIds,
   getNextTopicSeq,
+  getNextTopicSeqBatch,
   gradeQuestionsInMemory,
   invalidateQuestionStatsCache,
   pickRandomDbQuestionsCachedPool,
@@ -2438,11 +2440,52 @@ export async function POST(request: NextRequest) {
         let createdSubjectsCount = 0;
         let createdTopicsCount = 0;
         const failedRows: Array<{ rowNumber: number; reason: string }> = [];
+
+        // Collect any explicit UUIDs present in the uploaded rows for a single batched duplicate lookup before inserting
+        const explicitIds: string[] = Array.from(
+          new Set<string>(
+            (rawRows as unknown[])
+              .map((r) => String((r as Record<string, unknown>)?.id ?? "").trim())
+              .filter((id: string) => UUID_RE.test(id))
+          )
+        );
+        const existingById = new Map<string, { id: string; examId: string | null; deleted: boolean }>();
+        if (explicitIds.length > 0) {
+          for (let i = 0; i < explicitIds.length; i += 80) {
+            const chunk = explicitIds.slice(i, i + 80);
+            const existingRows = await db
+              .select({
+                id: questions.id,
+                examId: questions.examId,
+                deleted: questions.deleted,
+              })
+              .from(questions)
+              .where(inArray(questions.id, chunk));
+            for (const er of existingRows) {
+              existingById.set(er.id, {
+                id: er.id,
+                examId: er.examId ?? null,
+                deleted: Boolean(er.deleted),
+              });
+            }
+          }
+        }
+
         const prepared: Array<{ insertRow: typeof questions.$inferInsert; linkExamId: string | null }> = [];
+        const seenBatchIds = new Set<string>();
 
         for (let idx = 0; idx < rawRows.length; idx++) {
           const row = (rawRows[idx] ?? {}) as Record<string, unknown>;
           const rowNumber = Number(row.rowNumber) || idx + 1;
+
+          const explicitId = String(row.id ?? "").trim();
+          if (explicitId && UUID_RE.test(explicitId)) {
+            if (existingById.has(explicitId) || seenBatchIds.has(explicitId)) {
+              failedRows.push({ rowNumber, reason: `Duplicate question ID "${explicitId}" already exists.` });
+              continue;
+            }
+            seenBatchIds.add(explicitId);
+          }
 
           const examNameRaw = String(row.exam ?? row.examName ?? "").trim();
           const resolvedExam =
@@ -2535,7 +2578,7 @@ export async function POST(request: NextRequest) {
           const marks = Math.min(20, Math.max(1, Math.round(Number(row.marks) || 1)));
           const negativeMarks = Math.min(10, Math.max(0, Math.round(Number(row.negativeMarks) || 0)));
 
-          const newRowId = randomUUID();
+          const newRowId = explicitId && UUID_RE.test(explicitId) ? explicitId : randomUUID();
           prepared.push({
             linkExamId: resolvedExam?.id || null,
             insertRow: {
@@ -2589,11 +2632,37 @@ export async function POST(request: NextRequest) {
           await saveStaticCatalog(updatedCatalogForPatch);
         }
 
-        const uniqueTopics = Array.from(new Set(prepared.map((p) => p.insertRow.topicId ?? "__null__")));
-        const nextSeqByTopic = new Map<string, number>();
-        for (const tKey of uniqueTopics) {
-          nextSeqByTopic.set(tKey, await getNextTopicSeq(tKey === "__null__" ? null : tKey));
+        // Batched pre-insert lookups (once before insert loops) for topic_seq and existing exam_questions order
+        const uniqueTopics = Array.from(new Set(prepared.map((p) => p.insertRow.topicId ?? null)));
+        const linkExamIds = Array.from(new Set(prepared.map((p) => p.linkExamId).filter((id): id is string => Boolean(id))));
+
+        const [nextSeqByTopic, maxOrderRows] = await Promise.all([
+          getNextTopicSeqBatch(uniqueTopics),
+          linkExamIds.length > 0
+            ? (async () => {
+                const collected: Array<{ examId: string; maxOrder: number }> = [];
+                for (let i = 0; i < linkExamIds.length; i += 80) {
+                  const chunk = linkExamIds.slice(i, i + 80);
+                  const part = await db
+                    .select({
+                      examId: examQuestions.examId,
+                      maxOrder: sql<number>`COALESCE(MAX(${examQuestions.questionOrder}), 0)`,
+                    })
+                    .from(examQuestions)
+                    .where(inArray(examQuestions.examId, chunk))
+                    .groupBy(examQuestions.examId);
+                  collected.push(...part);
+                }
+                return collected;
+              })()
+            : Promise.resolve([] as Array<{ examId: string; maxOrder: number }>),
+        ]);
+
+        const maxOrderByExam = new Map<string, number>();
+        for (const r of maxOrderRows) {
+          maxOrderByExam.set(r.examId, Number(r.maxOrder) || 0);
         }
+
         for (const item of prepared) {
           const tKey = item.insertRow.topicId ?? "__null__";
           const seq = nextSeqByTopic.get(tKey) ?? 1;
@@ -2611,23 +2680,6 @@ export async function POST(request: NextRequest) {
             insertedQs.push(...rows);
           }
 
-          // Link to exam_questions if an exam was specified for those rows (query only referenced examIds)
-          const linkExamIds = Array.from(new Set(prepared.map((p) => p.linkExamId).filter((id): id is string => Boolean(id))));
-          const maxOrderByExam = new Map<string, number>();
-          for (let i = 0; i < linkExamIds.length; i += 40) {
-            const chunk = linkExamIds.slice(i, i + 40);
-            const orderRows = await db
-              .select({
-                examId: examQuestions.examId,
-                maxOrder: sql<number>`COALESCE(MAX(${examQuestions.questionOrder}), 0)`,
-              })
-              .from(examQuestions)
-              .where(inArray(examQuestions.examId, chunk))
-              .groupBy(examQuestions.examId);
-            for (const r of orderRows) {
-              maxOrderByExam.set(r.examId, Number(r.maxOrder) || 0);
-            }
-          }
           for (let i = 0; i < insertedQs.length; i++) {
             const linkExamId = prepared[i]?.linkExamId;
             const q = insertedQs[i];
@@ -2645,7 +2697,25 @@ export async function POST(request: NextRequest) {
           for (let i = 0; i < mappingsToCreate.length; i += 12) {
             await db.insert(examQuestions).values(mappingsToCreate.slice(i, i + 12));
           }
-          await rebuildQuestionBankStats();
+
+          const examDeltas: Record<string, number> = {};
+          const subjectDeltas: Record<string, number> = {};
+          let totalActiveDelta = 0;
+          for (const q of insertedQs) {
+            if (!q.deleted && q.active) totalActiveDelta += 1;
+            if (!q.deleted && q.subjectId) {
+              subjectDeltas[q.subjectId] = (subjectDeltas[q.subjectId] ?? 0) + 1;
+            }
+            if (!q.deleted && q.examId) {
+              examDeltas[q.examId] = (examDeltas[q.examId] ?? 0) + 1;
+            }
+          }
+          for (const m of mappingsToCreate) {
+            if (m.examId) {
+              examDeltas[m.examId] = (examDeltas[m.examId] ?? 0) + 1;
+            }
+          }
+          await applyQuestionBankStatsDelta({ totalActiveDelta, examDeltas, subjectDeltas });
         } catch (dbErr) {
           console.error("adminBulkQuestions DB insert error:", dbErr);
           return error(dbErr instanceof Error ? `Database insert failed: ${dbErr.message}` : "Database insert failed.", 400);

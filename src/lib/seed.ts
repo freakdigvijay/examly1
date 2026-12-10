@@ -8,19 +8,25 @@ import { questionIdToIntId } from "@/lib/question-ids";
 export { slugify };
 
 let pending: Promise<void> | null = null;
+let seededWithD1 = false;
 
 export function ensureSeed() {
-  if (!pending) {
-    pending = seed().catch((e) => {
-      pending = null;
-      throw e;
-    });
+  const d1Ready = isD1Configured();
+  if (!pending || (d1Ready && !seededWithD1)) {
+    pending = seed(d1Ready)
+      .then(() => {
+        if (d1Ready) seededWithD1 = true;
+      })
+      .catch((e) => {
+        pending = null;
+        throw e;
+      });
   }
   return pending;
 }
 
-async function seed() {
-  if (isD1Configured()) {
+async function seed(useD1 = isD1Configured()) {
+  if (useD1) {
     // Fast path for warm Cloudflare Worker isolates: skip DDL statements if D1 schema & users already exist
     try {
       const quickCheck = await db.select({ id: users.id, stats: users.stats }).from(users).limit(1);
@@ -364,6 +370,14 @@ async function seed() {
             "updated_at" = (unixepoch() * 1000)
         WHERE "id" = 1;
       END
+    `);
+
+    await db.run(sql`
+      CREATE TABLE IF NOT EXISTS "catalog_documents" (
+        "key" TEXT PRIMARY KEY NOT NULL,
+        "data" TEXT NOT NULL,
+        "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
+      )
     `);
   }
 

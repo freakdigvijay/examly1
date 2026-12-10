@@ -15,9 +15,22 @@ import {
   type BookmarkNoteEntry,
   type UserStats,
 } from "@/db/schema";
-import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { intIdToStaticQuestionId, questionIdToIntId } from "@/lib/question-ids";
 import { ensureCatalogDocumentsTable, getStaticAllQuestions } from "@/lib/static-data";
+import { ensureSeed } from "@/lib/seed";
+
+async function runD1WithSeedRetry<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (isD1Configured()) {
+      await ensureSeed();
+      return await fn();
+    }
+    throw err;
+  }
+}
 
 export type QuestionLike = {
   id: string;
@@ -642,6 +655,66 @@ export async function getNextTopicSeq(topicId: string | null): Promise<number> {
   return (Number(rows[0]?.maxSeq) || 0) + 1;
 }
 
+/**
+ * Batches `topic_seq` max lookups across multiple topicIds in 1-2 queries
+ * instead of querying per-topic inside a loop.
+ */
+export async function getNextTopicSeqBatch(
+  topicIds: Array<string | null>
+): Promise<Map<string, number>> {
+  const result = new Map<string, number>();
+  const uniqueNonNull = Array.from(
+    new Set(topicIds.filter((t): t is string => Boolean(t && t !== "__null__")))
+  );
+  const needsNull = topicIds.some((t) => !t || t === "__null__");
+
+  for (const tid of uniqueNonNull) {
+    result.set(tid, 1);
+  }
+  if (needsNull) {
+    result.set("__null__", 1);
+  }
+
+  const tasks: Array<Promise<void>> = [];
+  for (let i = 0; i < uniqueNonNull.length; i += 80) {
+    const chunk = uniqueNonNull.slice(i, i + 80);
+    tasks.push(
+      db
+        .select({
+          topicId: questions.topicId,
+          maxSeq: sql<number>`COALESCE(MAX(${questions.topicSeq}), 0)`,
+        })
+        .from(questions)
+        .where(inArray(questions.topicId, chunk))
+        .groupBy(questions.topicId)
+        .then((rows) => {
+          for (const r of rows) {
+            if (r.topicId) {
+              result.set(r.topicId, (Number(r.maxSeq) || 0) + 1);
+            }
+          }
+        })
+    );
+  }
+
+  if (needsNull) {
+    tasks.push(
+      db
+        .select({
+          maxSeq: sql<number>`COALESCE(MAX(${questions.topicSeq}), 0)`,
+        })
+        .from(questions)
+        .where(isNull(questions.topicId))
+        .then((rows) => {
+          result.set("__null__", (Number(rows[0]?.maxSeq) || 0) + 1);
+        })
+    );
+  }
+
+  await Promise.all(tasks);
+  return result;
+}
+
 export type RandomQuestionPoolFilter = {
   examId?: string | null;
   subjectId?: string;
@@ -900,10 +973,12 @@ export async function getCachedMatchingQuestionIds(
   }
 
   const conditions = buildQuestionIdPoolWhere(norm);
-  const rows = await db
-    .select({ id: questions.id })
-    .from(questions)
-    .where(and(...conditions));
+  const rows = await runD1WithSeedRetry(() =>
+    db
+      .select({ id: questions.id })
+      .from(questions)
+      .where(and(...conditions))
+  );
 
   const ids = Array.from(new Set(rows.map((r) => r.id).filter(Boolean)));
 
@@ -966,14 +1041,16 @@ export async function getCachedExamLinkMeta(examId: string): Promise<{
     }
   }
 
-  const rows = await db
-    .select({
-      questionId: examQuestions.questionId,
-      deleted: examQuestions.deleted,
-    })
-    .from(examQuestions)
-    .where(eq(examQuestions.examId, cleanExamId))
-    .limit(2000);
+  const rows = await runD1WithSeedRetry(() =>
+    db
+      .select({
+        questionId: examQuestions.questionId,
+        deleted: examQuestions.deleted,
+      })
+      .from(examQuestions)
+      .where(eq(examQuestions.examId, cleanExamId))
+      .limit(2000)
+  );
 
   const activeLinkedIds: string[] = [];
   const tombstonedIds: string[] = [];
@@ -1019,10 +1096,12 @@ export async function fetchQuestionsByIdsExact(
   const rowMap = new Map<string, QuestionLike>();
   for (let i = 0; i < uniqueIds.length; i += 40) {
     const chunk = uniqueIds.slice(i, i + 40);
-    const rows = await db
-      .select()
-      .from(questions)
-      .where(and(inArray(questions.id, chunk), eq(questions.deleted, false), eq(questions.active, true)));
+    const rows = await runD1WithSeedRetry(() =>
+      db
+        .select()
+        .from(questions)
+        .where(and(inArray(questions.id, chunk), eq(questions.deleted, false), eq(questions.active, true)))
+    );
     for (const row of rows) {
       rowMap.set(row.id, rowToQuestionLike(row));
     }
@@ -1361,26 +1440,63 @@ export async function invalidateQuestionIdPoolCache(): Promise<void> {
 async function computeAndStoreQuestionBankStats(
   staticAllInput?: QuestionLike[]
 ): Promise<QuestionBankStatsDoc> {
-  const [staticAll, dbAggRows, dbMappings] = await Promise.all([
-    staticAllInput ? Promise.resolve(staticAllInput) : getStaticAllQuestions(),
-    db
-      .select({
-        examId: questions.examId,
-        subjectId: questions.subjectId,
-        active: questions.active,
-        count: sql<number>`COUNT(*)`,
-      })
-      .from(questions)
-      .where(eq(questions.deleted, false))
-      .groupBy(questions.examId, questions.subjectId, questions.active),
-    db
-      .select({
-        examId: examQuestions.examId,
-        questionId: examQuestions.questionId,
-        deleted: examQuestions.deleted,
-      })
-      .from(examQuestions),
-  ]);
+  const staticAll = staticAllInput ? staticAllInput : await getStaticAllQuestions();
+
+  let dbAggRows: Array<{ examId: string | null; subjectId: string; active: boolean; count: number }> = [];
+  let dbExtraLinks: Array<{ examId: string; count: number }> = [];
+  let dbTombstones: Array<{ examId: string; count: number }> = [];
+  let dbAvailable = true;
+
+  const queryDbAggregates = () =>
+    Promise.all([
+      db
+        .select({
+          examId: questions.examId,
+          subjectId: questions.subjectId,
+          active: questions.active,
+          count: sql<number>`COUNT(*)`,
+        })
+        .from(questions)
+        .where(eq(questions.deleted, false))
+        .groupBy(questions.examId, questions.subjectId, questions.active),
+      db
+        .select({
+          examId: examQuestions.examId,
+          count: sql<number>`COUNT(*)`,
+        })
+        .from(examQuestions)
+        .innerJoin(questions, eq(examQuestions.questionId, questions.id))
+        .where(
+          and(
+            eq(examQuestions.deleted, false),
+            eq(questions.deleted, false),
+            or(isNull(questions.examId), ne(questions.examId, examQuestions.examId))
+          )
+        )
+        .groupBy(examQuestions.examId),
+      db
+        .select({
+          examId: examQuestions.examId,
+          count: sql<number>`COUNT(*)`,
+        })
+        .from(examQuestions)
+        .innerJoin(questions, eq(examQuestions.questionId, questions.id))
+        .where(
+          and(
+            eq(examQuestions.deleted, true),
+            eq(questions.deleted, false),
+            eq(questions.examId, examQuestions.examId)
+          )
+        )
+        .groupBy(examQuestions.examId),
+    ]);
+
+  try {
+    [dbAggRows, dbExtraLinks, dbTombstones] = await runD1WithSeedRetry(queryDbAggregates);
+  } catch (err) {
+    dbAvailable = false;
+    console.warn("[data-service] Falling back to static question bank stats:", err instanceof Error ? err.message : err);
+  }
 
   let totalActive = 0;
   const examQuestionCounts: Record<string, number> = {};
@@ -1398,29 +1514,58 @@ async function computeAndStoreQuestionBankStats(
     }
   }
 
-  // Only inspect static JSON question IDs + explicit exam_questions mappings via indexed PK lookup (zero full table scan)
+  for (const row of dbExtraLinks) {
+    const cnt = Number(row.count) || 0;
+    if (cnt > 0 && row.examId) {
+      examQuestionCounts[row.examId] = (examQuestionCounts[row.examId] ?? 0) + cnt;
+    }
+  }
+  for (const row of dbTombstones) {
+    const cnt = Number(row.count) || 0;
+    if (cnt > 0 && row.examId) {
+      examQuestionCounts[row.examId] = Math.max(0, (examQuestionCounts[row.examId] ?? 0) - cnt);
+    }
+  }
+
+  // Only inspect static JSON question IDs (filtered via inArray) for static overrides / mappings
   const staticById = new Map(staticAll.map((q) => [q.id, q]));
-  const idsToCheck = Array.from(
-    new Set([...staticAll.map((q) => q.id), ...dbMappings.map((m) => m.questionId)].filter(Boolean))
-  );
+  const staticIds = Array.from(new Set(staticAll.map((q) => q.id).filter(Boolean)));
 
   const dbMetaById = new Map<string, { id: string; examId: string | null; deleted: boolean }>();
-  for (let i = 0; i < idsToCheck.length; i += 40) {
-    const chunk = idsToCheck.slice(i, i + 40);
-    const rows = await db
-      .select({
-        id: questions.id,
-        examId: questions.examId,
-        deleted: questions.deleted,
-      })
-      .from(questions)
-      .where(inArray(questions.id, chunk));
-    for (const r of rows) {
-      dbMetaById.set(r.id, {
-        id: r.id,
-        examId: r.examId ?? null,
-        deleted: Boolean(r.deleted),
-      });
+  const staticExamMappings: Array<{ examId: string; questionId: string; deleted: boolean }> = [];
+  if (dbAvailable && staticIds.length > 0) {
+    try {
+      for (let i = 0; i < staticIds.length; i += 80) {
+        const chunk = staticIds.slice(i, i + 80);
+        const [qRows, mRows] = await Promise.all([
+          db
+            .select({
+              id: questions.id,
+              examId: questions.examId,
+              deleted: questions.deleted,
+            })
+            .from(questions)
+            .where(inArray(questions.id, chunk)),
+          db
+            .select({
+              examId: examQuestions.examId,
+              questionId: examQuestions.questionId,
+              deleted: examQuestions.deleted,
+            })
+            .from(examQuestions)
+            .where(inArray(examQuestions.questionId, chunk)),
+        ]);
+        for (const r of qRows) {
+          dbMetaById.set(r.id, {
+            id: r.id,
+            examId: r.examId ?? null,
+            deleted: Boolean(r.deleted),
+          });
+        }
+        staticExamMappings.push(...mRows);
+      }
+    } catch (err) {
+      console.warn("[data-service] Unable to inspect static question overrides in D1:", err instanceof Error ? err.message : err);
     }
   }
 
@@ -1436,17 +1581,17 @@ async function computeAndStoreQuestionBankStats(
   }
 
   const seenMappingKeys = new Set<string>();
-  for (const m of dbMappings) {
+  for (const m of staticExamMappings) {
+    // Rows with a D1 `questions` record were already aggregated via SQL JOIN above
+    if (dbMetaById.has(m.questionId)) continue;
     const key = `${m.examId}:${m.questionId}`;
     if (seenMappingKeys.has(key)) continue;
     seenMappingKeys.add(key);
 
-    const dbMeta = dbMetaById.get(m.questionId);
     const staticQ = staticById.get(m.questionId);
-    const isDeleted = dbMeta ? dbMeta.deleted : !staticQ || Boolean(staticQ.deleted);
-    if (isDeleted) continue;
+    if (!staticQ || Boolean(staticQ.deleted)) continue;
 
-    const baseExamId = dbMeta ? dbMeta.examId : staticQ?.examId ?? null;
+    const baseExamId = staticQ.examId ?? null;
     if (m.deleted) {
       if (baseExamId === m.examId && (examQuestionCounts[m.examId] ?? 0) > 0) {
         examQuestionCounts[m.examId] = examQuestionCounts[m.examId] - 1;
@@ -1489,6 +1634,58 @@ export async function rebuildQuestionBankStats(
   const doc = await computeAndStoreQuestionBankStats(staticAllInput);
   await invalidateQuestionIdPoolCache();
   return doc;
+}
+
+/**
+ * Fast 1-row incremental update to `catalog_documents["question-bank-stats"]` for bulk CSV imports,
+ * avoiding full stats recomputation when the cached summary row already exists.
+ */
+export async function applyQuestionBankStatsDelta(delta: {
+  totalActiveDelta?: number;
+  examDeltas?: Record<string, number>;
+  subjectDeltas?: Record<string, number>;
+}): Promise<QuestionBankStatsDoc> {
+  try {
+    const rows = await db
+      .select({ data: catalogDocuments.data })
+      .from(catalogDocuments)
+      .where(eq(catalogDocuments.key, QUESTION_STATS_DOC_KEY))
+      .limit(1);
+    const raw = rows[0]?.data;
+    if (raw) {
+      const parsed = typeof raw === "string" ? (JSON.parse(raw) as QuestionBankStatsDoc) : (raw as QuestionBankStatsDoc);
+      if (parsed && typeof parsed.totalActive === "number" && parsed.examQuestionCounts && parsed.subjectQuestionCounts) {
+        const nextExamCounts = { ...parsed.examQuestionCounts };
+        const nextSubjectCounts = { ...parsed.subjectQuestionCounts };
+        for (const [examId, d] of Object.entries(delta.examDeltas ?? {})) {
+          if (!examId || !d) continue;
+          nextExamCounts[examId] = Math.max(0, (nextExamCounts[examId] ?? 0) + d);
+        }
+        for (const [subjectId, d] of Object.entries(delta.subjectDeltas ?? {})) {
+          if (!subjectId || !d) continue;
+          nextSubjectCounts[subjectId] = Math.max(0, (nextSubjectCounts[subjectId] ?? 0) + d);
+        }
+        const nextDoc: QuestionBankStatsDoc = {
+          totalActive: Math.max(0, parsed.totalActive + (delta.totalActiveDelta ?? 0)),
+          examQuestionCounts: nextExamCounts,
+          subjectQuestionCounts: nextSubjectCounts,
+          updatedAt: new Date().toISOString(),
+        };
+        await db
+          .insert(catalogDocuments)
+          .values({ key: QUESTION_STATS_DOC_KEY, data: nextDoc, updatedAt: new Date() })
+          .onConflictDoUpdate({
+            target: catalogDocuments.key,
+            set: { data: nextDoc, updatedAt: new Date() },
+          });
+        await invalidateQuestionIdPoolCache();
+        return nextDoc;
+      }
+    }
+  } catch (err) {
+    console.warn("[data-service] Incremental stats delta failed, rebuilding stats:", err instanceof Error ? err.message : err);
+  }
+  return rebuildQuestionBankStats();
 }
 
 const getQuestionBankStatsCached = unstable_cache(
