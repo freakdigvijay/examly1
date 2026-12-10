@@ -202,9 +202,7 @@ export const testAttempts = sqliteTable(
     startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
     completedAt: integer("completed_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   },
-  (table) => [index("test_attempts_user_completed_idx").on(table.userId, table.completedAt),
-              index("idx_test_attempts_user_recent").on(table.userId, table.createdAt),
-              index("idx_test_attempts_user_status").on(table.userId, table.status, table.createdAt),
+  (table) => [index("test_attempts_user_completed_idx").on(table.userId, table.completedAt)
 ]
 );
 
