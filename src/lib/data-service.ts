@@ -1169,28 +1169,154 @@ export async function pickRandomDbQuestionsCachedPool(
 /**
  * Backward-compatible alias routing random selection through the Cached ID Pool + JS Shuffle pattern.
  */
+/**
+ * Optimized custom practice test generation: picks random questions using `topic_seq` with `IN (...)`
+ * ranges against `questions_topic_seq_idx` and `questions_subject_seq_idx` without full-table scans.
+ */
 export async function pickRandomDbQuestionsByTopicSeq(options: {
   examId?: string | null;
   subjectIds?: string[];
+  subjectId?: string;
   topicIds?: string[];
+  topicId?: string;
   difficulty?: string;
   tags?: string[];
   language?: string;
   includeReusableSubjects?: boolean;
   limit?: number;
 }): Promise<QuestionLike[]> {
-  return pickRandomDbQuestionsCachedPool(
-    {
-      examId: options.examId,
-      subjectIds: options.subjectIds,
-      topicIds: options.topicIds,
-      difficulty: options.difficulty,
-      tags: options.tags,
-      language: options.language,
-      includeReusableSubjects: options.includeReusableSubjects,
-    },
-    options.limit ?? 20
-  );
+  const targetCount = Math.min(100, Math.max(1, Math.round(Number(options.limit) || 20)));
+  const topicId = options.topicId ? String(options.topicId).trim() : options.topicIds?.[0] ? String(options.topicIds[0]).trim() : "";
+  const subjectId = options.subjectId ? String(options.subjectId).trim() : options.subjectIds?.[0] ? String(options.subjectIds[0]).trim() : "";
+  const difficulty = options.difficulty && ["Easy", "Medium", "Hard"].includes(options.difficulty) ? options.difficulty : "";
+  const rawLang = options.language ? String(options.language).trim() : "";
+  const language = rawLang && rawLang !== "All" && rawLang !== "Bilingual" ? rawLang : "";
+
+  const pickedMap = new Map<string, QuestionLike>();
+
+  if (topicId) {
+    // 1. Topic-wise random test generation
+    const maxSeqRows = await runD1WithSeedRetry(() =>
+      db
+        .select({ maxSeq: sql<number>`COALESCE(MAX(${questions.topicSeq}), 0)` })
+        .from(questions)
+        .where(
+          and(
+            eq(questions.topicId, topicId),
+            eq(questions.deleted, false),
+            eq(questions.active, true),
+            ...(difficulty ? [eq(questions.difficulty, difficulty)] : [])
+          )
+        )
+    );
+    const maxSeq = Number(maxSeqRows[0]?.maxSeq) || 0;
+    if (maxSeq > 0) {
+      const sampleSize = Math.min(maxSeq, targetCount + 6);
+      const randSeqs: number[] = [];
+      const available = Array.from({ length: maxSeq }, (_, i) => i + 1);
+      for (let i = available.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const temp = available[i];
+        available[i] = available[j];
+        available[j] = temp;
+      }
+      randSeqs.push(...available.slice(0, sampleSize));
+
+      if (randSeqs.length > 0) {
+        for (let i = 0; i < randSeqs.length; i += 30) {
+          const chunk = randSeqs.slice(i, i + 30);
+          const conditions: SQL[] = [
+            eq(questions.topicId, topicId),
+            eq(questions.deleted, false),
+            eq(questions.active, true),
+            inArray(questions.topicSeq, chunk),
+          ];
+          if (difficulty) conditions.push(eq(questions.difficulty, difficulty));
+          if (language) conditions.push(or(eq(questions.language, language), eq(questions.language, "Bilingual"))!);
+
+          const rows = await runD1WithSeedRetry(() =>
+            db.select().from(questions).where(and(...conditions)).limit(targetCount)
+          );
+          for (const r of rows) {
+            pickedMap.set(r.id, rowToQuestionLike(r));
+          }
+          if (pickedMap.size >= targetCount) break;
+        }
+      }
+    }
+  } else if (subjectId) {
+    // 2. Subject-wise random test generation (topic_seq values repeat across topics in a subject)
+    const maxSeqRows = await runD1WithSeedRetry(() =>
+      db
+        .select({ maxSeq: sql<number>`COALESCE(MAX(${questions.topicSeq}), 0)` })
+        .from(questions)
+        .where(
+          and(
+            eq(questions.subjectId, subjectId),
+            eq(questions.deleted, false),
+            eq(questions.active, true),
+            ...(difficulty ? [eq(questions.difficulty, difficulty)] : [])
+          )
+        )
+    );
+    const maxSeq = Number(maxSeqRows[0]?.maxSeq) || 0;
+    if (maxSeq > 0) {
+      const sampleSize = Math.min(maxSeq, targetCount + 4);
+      const available = Array.from({ length: maxSeq }, (_, i) => i + 1);
+      for (let i = available.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const temp = available[i];
+        available[i] = available[j];
+        available[j] = temp;
+      }
+      const randSeqs = available.slice(0, sampleSize);
+
+      if (randSeqs.length > 0) {
+        for (let i = 0; i < randSeqs.length; i += 30) {
+          const chunk = randSeqs.slice(i, i + 30);
+          const conditions: SQL[] = [
+            eq(questions.subjectId, subjectId),
+            eq(questions.deleted, false),
+            eq(questions.active, true),
+            inArray(questions.topicSeq, chunk),
+          ];
+          if (difficulty) conditions.push(eq(questions.difficulty, difficulty));
+          if (language) conditions.push(or(eq(questions.language, language), eq(questions.language, "Bilingual"))!);
+
+          const rows = await runD1WithSeedRetry(() =>
+            db.select().from(questions).where(and(...conditions)).limit(targetCount * 2)
+          );
+          for (const r of rows) {
+            pickedMap.set(r.id, rowToQuestionLike(r));
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Safe Fallback: if fewer than N questions are returned, run a single fallback query excluding already-picked IDs
+  if (pickedMap.size < targetCount) {
+    const deficit = targetCount - pickedMap.size;
+    const excludedIds = Array.from(pickedMap.keys());
+    const conditions: SQL[] = [
+      eq(questions.deleted, false),
+      eq(questions.active, true),
+      ...(topicId ? [eq(questions.topicId, topicId)] : subjectId ? [eq(questions.subjectId, subjectId)] : []),
+      ...(excludedIds.length ? [sql`${questions.id} NOT IN (${sql.join(excludedIds.map((id) => sql`${id}`), sql`, `)})`] : []),
+      ...(difficulty ? [eq(questions.difficulty, difficulty)] : []),
+      ...(language ? [or(eq(questions.language, language), eq(questions.language, "Bilingual"))!] : []),
+    ];
+
+    const fallbackRows = await runD1WithSeedRetry(() =>
+      db.select().from(questions).where(and(...conditions)).limit(deficit + 5)
+    );
+    for (const r of fallbackRows) {
+      pickedMap.set(r.id, rowToQuestionLike(r));
+    }
+  }
+
+  const allPicked = Array.from(pickedMap.values());
+  return fisherYatesShuffle(allPicked).slice(0, targetCount);
 }
 
 /**
