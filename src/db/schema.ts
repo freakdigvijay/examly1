@@ -148,6 +148,7 @@ export const questions = sqliteTable(
     uniqueIndex("questions_numeric_id_idx").on(table.numericId),
     index("idx_questions_numeric_lookup").on(table.numericId, table.deleted, table.active),
     index("idx_questions_id_lookup").on(table.id, table.deleted, table.active),
+    index("idx_questions_deleted_subject_updated").on(table.deleted, table.subjectId, table.updatedAt),
     index("questions_topic_seq_idx").on(table.topicId, table.deleted, table.active, table.topicSeq),
     index("questions_subject_seq_idx").on(table.subjectId, table.deleted, table.active, table.topicSeq),
     index("questions_exam_idx").on(table.examId, table.deleted, table.active),
