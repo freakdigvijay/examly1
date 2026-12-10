@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/db";
+import { db, runWithD1RowBudget, unwrapD1RowLimitError } from "@/db";
 import { users, questions, examQuestions, testAttempts, newsletterSubscribers, mockTests } from "@/db/schema";
 import { eq, and, inArray, desc, or, sql } from "drizzle-orm";
 import { ensureSeed, slugify } from "@/lib/seed";
@@ -968,26 +968,47 @@ async function buildStartedTestSession({
 }
 
 export async function GET() {
-  try {
-    const data = await getWorkspaceData();
-    const res = NextResponse.json(data);
-    res.headers.set(
-      "Cache-Control",
-      data.user
-        ? "private, no-store"
-        : "public, s-maxage=300, stale-while-revalidate=3600"
-    );
-    return res;
-  } catch (e) {
-    console.error("GET /api/app error:", e);
-    return error("Unable to load workspace.", 500);
-  }
+  return runWithD1RowBudget(async () => {
+    try {
+      const data = await getWorkspaceData();
+      const res = NextResponse.json(data);
+      res.headers.set(
+        "Cache-Control",
+        data.user
+          ? "private, no-store"
+          : "public, s-maxage=300, stale-while-revalidate=3600"
+      );
+      return res;
+    } catch (e) {
+      const guardErr = unwrapD1RowLimitError(e);
+      if (guardErr) {
+        return NextResponse.json(
+          {
+            error: guardErr.userWarning,
+            d1SafetyGuard: {
+              stopped: true,
+              reason: guardErr.reason,
+              culprit: guardErr.culprit,
+              rowsRead: guardErr.rowsRead,
+              rowsWritten: guardErr.rowsWritten,
+              limit: guardErr.limit,
+              sqlPreview: guardErr.sqlPreview,
+            },
+          },
+          { status: 429 }
+        );
+      }
+      console.error("GET /api/app error:", e);
+      return error("Unable to load workspace.", 500);
+    }
+  });
 }
 
 export async function POST(request: NextRequest) {
-  try {
-    const body = await request.json();
-    const action = String(body.action ?? "");
+  return runWithD1RowBudget(async () => {
+    try {
+      const body = await request.json();
+      const action = String(body.action ?? "");
     if (action === "logout") {
       await clearSession();
       return NextResponse.json({ ok: true });
@@ -3226,11 +3247,30 @@ export async function POST(request: NextRequest) {
     }
 
     return error("Unknown action.");
-  } catch (e) {
-    if (e instanceof StaticCatalogReadOnlyError) {
-      return NextResponse.json({ error: e.message, readOnlyCatalog: true }, { status: 409 });
+    } catch (e) {
+      const guardErr = unwrapD1RowLimitError(e);
+      if (guardErr) {
+        return NextResponse.json(
+          {
+            error: guardErr.userWarning,
+            d1SafetyGuard: {
+              stopped: true,
+              reason: guardErr.reason,
+              culprit: guardErr.culprit,
+              rowsRead: guardErr.rowsRead,
+              rowsWritten: guardErr.rowsWritten,
+              limit: guardErr.limit,
+              sqlPreview: guardErr.sqlPreview,
+            },
+          },
+          { status: 429 }
+        );
+      }
+      if (e instanceof StaticCatalogReadOnlyError) {
+        return NextResponse.json({ error: e.message, readOnlyCatalog: true }, { status: 409 });
+      }
+      console.error(e);
+      return error("Something went wrong. Please check your input and try again.", 500);
     }
-    console.error(e);
-    return error("Something went wrong. Please check your input and try again.", 500);
-  }
+  });
 }

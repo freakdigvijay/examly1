@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { revalidateTag, unstable_cache } from "next/cache";
-import { db, isD1Configured } from "@/db";
+import { db, isD1Configured, unwrapD1RowLimitError } from "@/db";
 import {
   DEFAULT_USER_STATS,
   appStats,
@@ -20,48 +20,108 @@ import { intIdToStaticQuestionId, questionIdToIntId } from "@/lib/question-ids";
 import { ensureCatalogDocumentsTable, getStaticAllQuestions } from "@/lib/static-data";
 import { ensureSeed } from "@/lib/seed";
 
+const SEQ_BACKFILL_MARKER_KEY = "seq-backfill-v2";
 let sequencesBackfilled = false;
-export async function ensureSequenceColumnsBackfilled() {
-  if (sequencesBackfilled) return;
-  try {
-    await db.run(sql`ALTER TABLE questions ADD COLUMN subject_seq INTEGER NOT NULL DEFAULT 0`).catch(() => {});
-    await db.run(sql`ALTER TABLE questions ADD COLUMN global_seq INTEGER NOT NULL DEFAULT 0`).catch(() => {});
-    await db.run(sql`CREATE INDEX IF NOT EXISTS idx_questions_global_seq ON questions(deleted, active, language, global_seq)`).catch(() => {});
-    await db.run(sql`CREATE INDEX IF NOT EXISTS idx_questions_subject_seq_v2 ON questions(subject_id, deleted, active, language, subject_seq)`).catch(() => {});
-    await db.run(sql`CREATE INDEX IF NOT EXISTS idx_questions_topic_seq_v2 ON questions(topic_id, deleted, active, language, topic_seq)`).catch(() => {});
+let sequenceBackfillPromise: Promise<void> | null = null;
 
-    const checkRow = await db.select({ maxSeq: sql<number>`MAX(${questions.globalSeq})` }).from(questions).limit(1);
-    if (!checkRow[0] || Number(checkRow[0].maxSeq ?? 0) === 0) {
+export async function ensureSequenceColumnsBackfilled(): Promise<void> {
+  if (sequencesBackfilled || !isD1Configured()) return;
+  if (sequenceBackfillPromise) return sequenceBackfillPromise;
+
+  sequenceBackfillPromise = (async () => {
+    try {
+      await ensureCatalogDocumentsTable();
+      // 1-row PK lookup in catalog_documents so cold isolates never scan `questions`
+      const markerRows = await db
+        .select({ key: catalogDocuments.key })
+        .from(catalogDocuments)
+        .where(eq(catalogDocuments.key, SEQ_BACKFILL_MARKER_KEY))
+        .limit(1);
+      if (markerRows.length > 0) {
+        sequencesBackfilled = true;
+        return;
+      }
+
+      const tableCheck = await db.all<{ name: string }>(
+        sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'questions' LIMIT 1`
+      );
+      if (tableCheck.length === 0) {
+        await ensureSeed();
+      }
+
+      await db.run(sql`ALTER TABLE questions ADD COLUMN subject_seq INTEGER NOT NULL DEFAULT 0`).catch(() => {});
+      await db.run(sql`ALTER TABLE questions ADD COLUMN global_seq INTEGER NOT NULL DEFAULT 0`).catch(() => {});
+
+      // Language-agnostic covering indexes so MAX(*_seq) & *_seq IN (...) always perform exact index seeks
+      await db.run(sql`CREATE INDEX IF NOT EXISTS idx_questions_global_seq_all ON questions(deleted, active, global_seq)`).catch(() => {});
+      await db.run(sql`CREATE INDEX IF NOT EXISTS idx_questions_subject_seq_all ON questions(subject_id, deleted, active, subject_seq)`).catch(() => {});
+      await db.run(sql`CREATE INDEX IF NOT EXISTS questions_topic_seq_idx ON questions(topic_id, deleted, active, topic_seq)`).catch(() => {});
+      await db.run(sql`CREATE INDEX IF NOT EXISTS idx_questions_global_seq ON questions(deleted, active, language, global_seq)`).catch(() => {});
+      await db.run(sql`CREATE INDEX IF NOT EXISTS idx_questions_subject_seq_v2 ON questions(subject_id, deleted, active, language, subject_seq)`).catch(() => {});
+      await db.run(sql`CREATE INDEX IF NOT EXISTS idx_questions_topic_seq_v2 ON questions(topic_id, deleted, active, language, topic_seq)`).catch(() => {});
+
+      // Single-pass O(N) ROW_NUMBER() backfill across all active questions (no language partitioning)
       await db.run(sql`
-        UPDATE questions SET global_seq = (
-          SELECT COUNT(*) FROM questions q2 WHERE q2.deleted = 0 AND q2.active = 1 AND q2.language = questions.language AND q2.rowid <= questions.rowid
-        ) WHERE global_seq = 0
-      `).catch(() => {});
-      await db.run(sql`
-        UPDATE questions SET subject_seq = (
-          SELECT COUNT(*) FROM questions q2 WHERE q2.subject_id = questions.subject_id AND q2.deleted = 0 AND q2.active = 1 AND q2.language = questions.language AND q2.rowid <= questions.rowid
-        ) WHERE subject_seq = 0
-      `).catch(() => {});
-      await db.run(sql`
-        UPDATE questions SET topic_seq = (
-          SELECT COUNT(*) FROM questions q2 WHERE q2.topic_id = questions.topic_id AND q2.deleted = 0 AND q2.active = 1 AND q2.language = questions.language AND q2.rowid <= questions.rowid
-        ) WHERE topic_seq = 0
-      `).catch(() => {});
+        WITH numbered AS (
+          SELECT
+            id,
+            ROW_NUMBER() OVER (ORDER BY rowid) AS g_seq,
+            ROW_NUMBER() OVER (PARTITION BY subject_id ORDER BY rowid) AS s_seq,
+            ROW_NUMBER() OVER (PARTITION BY topic_id ORDER BY rowid) AS t_seq
+          FROM questions
+          WHERE deleted = 0 AND active = 1
+        )
+        UPDATE questions
+        SET
+          global_seq = numbered.g_seq,
+          subject_seq = numbered.s_seq,
+          topic_seq = numbered.t_seq
+        FROM numbered
+        WHERE questions.id = numbered.id
+      `);
+
+      await db
+        .insert(catalogDocuments)
+        .values({
+          key: SEQ_BACKFILL_MARKER_KEY,
+          data: { version: 2, backfilledAt: new Date().toISOString() },
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: catalogDocuments.key,
+          set: {
+            data: { version: 2, backfilledAt: new Date().toISOString() },
+            updatedAt: new Date(),
+          },
+        });
+
+      sequencesBackfilled = true;
+    } catch (err) {
+      sequenceBackfillPromise = null;
+      console.error("ensureSequenceColumnsBackfilled error:", err);
+      throw err;
     }
-    sequencesBackfilled = true;
-  } catch (err) {
-    console.error("ensureSequenceColumnsBackfilled error:", err);
-  }
+  })();
+
+  return sequenceBackfillPromise;
 }
 
 async function runD1WithSeedRetry<T>(fn: () => Promise<T>): Promise<T> {
-  await ensureSequenceColumnsBackfilled().catch(() => {});
+  await ensureSequenceColumnsBackfilled().catch((err) => {
+    const guardErr = unwrapD1RowLimitError(err);
+    if (guardErr) throw guardErr;
+  });
   try {
     return await fn();
   } catch (err) {
+    const guardErr = unwrapD1RowLimitError(err);
+    if (guardErr) throw guardErr;
     if (isD1Configured()) {
       await ensureSeed();
-      await ensureSequenceColumnsBackfilled().catch(() => {});
+      await ensureSequenceColumnsBackfilled().catch((seedErr) => {
+        const innerGuardErr = unwrapD1RowLimitError(seedErr);
+        if (innerGuardErr) throw innerGuardErr;
+      });
       return await fn();
     }
     throw err;
@@ -1025,23 +1085,18 @@ export async function getCachedMatchingQuestionIds(
 
   const pickedIds = new Set<string>();
 
+  const hasSelectiveFilter = Boolean(difficulty || language);
+
   if (topicId) {
     const maxSeqRows = await runD1WithSeedRetry(() =>
       db
         .select({ maxSeq: sql<number>`COALESCE(MAX(${questions.topicSeq}), 0)` })
         .from(questions)
-        .where(
-          and(
-            eq(questions.topicId, topicId),
-            eq(questions.deleted, false),
-            eq(questions.active, true),
-            ...(difficulty ? [eq(questions.difficulty, difficulty)] : []),
-            ...(language ? [or(eq(questions.language, language), eq(questions.language, "Bilingual"))!] : [])
-          )
-        )
+        .where(and(eq(questions.topicId, topicId), eq(questions.deleted, false), eq(questions.active, true)))
     );
     const maxSeq = Number(maxSeqRows[0]?.maxSeq) || 0;
-    const randSeqs = sampleUniqueRandomInts(maxSeq, targetCount + 2);
+    const sampleCount = hasSelectiveFilter ? Math.min(40, Math.max((targetCount + 2) * 3, 24)) : targetCount + 2;
+    const randSeqs = sampleUniqueRandomInts(maxSeq, sampleCount);
     if (randSeqs.length > 0) {
       const conditions: SQL[] = [
         eq(questions.topicId, topicId),
@@ -1062,24 +1117,17 @@ export async function getCachedMatchingQuestionIds(
   } else if (subjectIds.length > 0) {
     const selectedSubjects = subjectIds.slice(0, 4);
     const perSubCount = Math.ceil(targetCount / selectedSubjects.length) + 2;
+    const sampleCount = hasSelectiveFilter ? Math.min(40, Math.max(perSubCount * 3, 18)) : perSubCount;
     const subjectResults = await Promise.all(
       selectedSubjects.map(async (subId) => {
         const maxSeqRows = await runD1WithSeedRetry(() =>
           db
             .select({ maxSeq: sql<number>`COALESCE(MAX(${questions.subjectSeq}), 0)` })
             .from(questions)
-            .where(
-              and(
-                eq(questions.subjectId, subId),
-                eq(questions.deleted, false),
-                eq(questions.active, true),
-                ...(difficulty ? [eq(questions.difficulty, difficulty)] : []),
-                ...(language ? [or(eq(questions.language, language), eq(questions.language, "Bilingual"))!] : [])
-              )
-            )
+            .where(and(eq(questions.subjectId, subId), eq(questions.deleted, false), eq(questions.active, true)))
         );
         const maxSeq = Number(maxSeqRows[0]?.maxSeq) || 0;
-        const randSeqs = sampleUniqueRandomInts(maxSeq, perSubCount);
+        const randSeqs = sampleUniqueRandomInts(maxSeq, sampleCount);
         if (!randSeqs.length) return [] as string[];
 
         const conditions: SQL[] = [
@@ -1105,17 +1153,11 @@ export async function getCachedMatchingQuestionIds(
       db
         .select({ maxSeq: sql<number>`COALESCE(MAX(${questions.globalSeq}), 0)` })
         .from(questions)
-        .where(
-          and(
-            eq(questions.deleted, false),
-            eq(questions.active, true),
-            ...(difficulty ? [eq(questions.difficulty, difficulty)] : []),
-            ...(language ? [or(eq(questions.language, language), eq(questions.language, "Bilingual"))!] : [])
-          )
-        )
+        .where(and(eq(questions.deleted, false), eq(questions.active, true)))
     );
     const maxSeq = Number(maxSeqRows[0]?.maxSeq) || 0;
-    const randSeqs = sampleUniqueRandomInts(maxSeq, targetCount + 2);
+    const sampleCount = hasSelectiveFilter ? Math.min(40, Math.max((targetCount + 2) * 3, 24)) : targetCount + 2;
+    const randSeqs = sampleUniqueRandomInts(maxSeq, sampleCount);
     if (randSeqs.length > 0) {
       const conditions: SQL[] = [
         eq(questions.deleted, false),
@@ -1411,19 +1453,22 @@ export async function pickRandomDbQuestionsByTopicSeq(options: {
     }
   };
 
+  const hasSelectiveFilter = sharedConds.length > 0;
+
   if (topicIds.length > 0) {
     const selectedTopics = topicIds.slice(0, 4);
     const perTopicCount = Math.ceil(targetCount / selectedTopics.length) + 2;
+    const sampleCount = hasSelectiveFilter ? Math.min(40, Math.max(perTopicCount * 3, 18)) : perTopicCount;
     const topicBatches = await Promise.all(
       selectedTopics.map(async (tid) => {
         const maxSeqRows = await runD1WithSeedRetry(() =>
           db
             .select({ maxSeq: sql<number>`COALESCE(MAX(${questions.topicSeq}), 0)` })
             .from(questions)
-            .where(and(eq(questions.topicId, tid), eq(questions.deleted, false), eq(questions.active, true), ...sharedConds))
+            .where(and(eq(questions.topicId, tid), eq(questions.deleted, false), eq(questions.active, true)))
         );
         const maxSeq = Number(maxSeqRows[0]?.maxSeq) || 0;
-        const randSeqs = sampleUniqueRandomInts(maxSeq, perTopicCount);
+        const randSeqs = sampleUniqueRandomInts(maxSeq, sampleCount);
         if (!randSeqs.length) return [] as Array<typeof questions.$inferSelect>;
 
         return runD1WithSeedRetry(() =>
@@ -1447,18 +1492,17 @@ export async function pickRandomDbQuestionsByTopicSeq(options: {
   } else if (subjectIds.length > 0) {
     const selectedSubjects = subjectIds.slice(0, 4);
     const perSubCount = Math.ceil(targetCount / selectedSubjects.length) + 2;
+    const sampleCount = hasSelectiveFilter ? Math.min(40, Math.max(perSubCount * 3, 18)) : perSubCount;
     const subjectBatches = await Promise.all(
       selectedSubjects.map(async (subId) => {
         const maxSeqRows = await runD1WithSeedRetry(() =>
           db
             .select({ maxSeq: sql<number>`COALESCE(MAX(${questions.subjectSeq}), 0)` })
             .from(questions)
-            .where(
-              and(eq(questions.subjectId, subId), eq(questions.deleted, false), eq(questions.active, true), ...sharedConds)
-            )
+            .where(and(eq(questions.subjectId, subId), eq(questions.deleted, false), eq(questions.active, true)))
         );
         const maxSeq = Number(maxSeqRows[0]?.maxSeq) || 0;
-        const randSeqs = sampleUniqueRandomInts(maxSeq, perSubCount);
+        const randSeqs = sampleUniqueRandomInts(maxSeq, sampleCount);
         if (!randSeqs.length) return [] as Array<typeof questions.$inferSelect>;
 
         return runD1WithSeedRetry(() =>
@@ -1487,10 +1531,12 @@ export async function pickRandomDbQuestionsByTopicSeq(options: {
       db
         .select({ maxSeq: sql<number>`COALESCE(MAX(${questions.globalSeq}), 0)` })
         .from(questions)
-        .where(and(eq(questions.deleted, false), eq(questions.active, true), ...examGlobalConds, ...sharedConds))
+        .where(and(eq(questions.deleted, false), eq(questions.active, true)))
     );
     const maxSeq = Number(maxSeqRows[0]?.maxSeq) || 0;
-    const randSeqs = sampleUniqueRandomInts(maxSeq, targetCount + 2);
+    const sampleCount =
+      hasSelectiveFilter || cleanExamId ? Math.min(40, Math.max((targetCount + 2) * 3, 24)) : targetCount + 2;
+    const randSeqs = sampleUniqueRandomInts(maxSeq, sampleCount);
     if (randSeqs.length > 0) {
       const rows = await runD1WithSeedRetry(() =>
         db
@@ -1881,6 +1927,8 @@ async function computeAndStoreQuestionBankStats(
   try {
     [dbAggRows, dbExtraLinks, dbTombstones] = await runD1WithSeedRetry(queryDbAggregates);
   } catch (err) {
+    const guardErr = unwrapD1RowLimitError(err);
+    if (guardErr) throw guardErr;
     dbAvailable = false;
     console.warn("[data-service] Falling back to static question bank stats:", err instanceof Error ? err.message : err);
   }
@@ -1952,6 +2000,8 @@ async function computeAndStoreQuestionBankStats(
         staticExamMappings.push(...mRows);
       }
     } catch (err) {
+      const guardErr = unwrapD1RowLimitError(err);
+      if (guardErr) throw guardErr;
       console.warn("[data-service] Unable to inspect static question overrides in D1:", err instanceof Error ? err.message : err);
     }
   }

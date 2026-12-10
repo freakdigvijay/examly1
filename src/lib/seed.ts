@@ -8,17 +8,20 @@ import { questionIdToIntId } from "@/lib/question-ids";
 export { slugify };
 
 let pending: Promise<void> | null = null;
+let pendingWithD1 = false;
 let seededWithD1 = false;
 
 export function ensureSeed() {
   const d1Ready = isD1Configured();
-  if (!pending || (d1Ready && !seededWithD1)) {
+  if (!pending || (d1Ready && !seededWithD1 && !pendingWithD1)) {
+    pendingWithD1 = d1Ready;
     pending = seed(d1Ready)
       .then(() => {
         if (d1Ready) seededWithD1 = true;
       })
       .catch((e) => {
         pending = null;
+        pendingWithD1 = false;
         throw e;
       });
   }
@@ -95,6 +98,8 @@ async function seed(useD1 = isD1Configured()) {
         "id" TEXT PRIMARY KEY NOT NULL,
         "numeric_id" INTEGER,
         "topic_seq" INTEGER NOT NULL DEFAULT 0,
+        "subject_seq" INTEGER NOT NULL DEFAULT 0,
+        "global_seq" INTEGER NOT NULL DEFAULT 0,
         "exam_id" TEXT,
         "question_code" TEXT,
         "subject_id" TEXT NOT NULL,
@@ -123,6 +128,8 @@ async function seed(useD1 = isD1Configured()) {
     await db.run(sql`CREATE UNIQUE INDEX IF NOT EXISTS "questions_numeric_id_idx" ON "questions" ("numeric_id")`);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_topic_seq_idx" ON "questions" ("topic_id", "deleted", "active", "topic_seq")`);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_subject_seq_idx" ON "questions" ("subject_id", "deleted", "active", "topic_seq")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "idx_questions_global_seq_all" ON "questions" ("deleted", "active", "global_seq")`);
+    await db.run(sql`CREATE INDEX IF NOT EXISTS "idx_questions_subject_seq_all" ON "questions" ("subject_id", "deleted", "active", "subject_seq")`);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_seq_idx" ON "questions" ("topic_seq")`);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_exam_idx" ON "questions" ("exam_id", "deleted", "active")`);
     await db.run(sql`CREATE INDEX IF NOT EXISTS "questions_subject_idx" ON "questions" ("subject_id")`);
@@ -470,21 +477,25 @@ async function seed(useD1 = isD1Configured()) {
         mistakeIds: Array.from(seededMistakes),
         bookmarkNotes: {},
       })
+      .onConflictDoNothing({ target: users.email })
       .returning();
 
-    await db.insert(users).values({
-      name: "Platform Admin",
-      email: "admin@examly.com",
-      mobile: "9000000000",
-      passwordHash: hashPassword("Admin@123"),
-      role: "admin",
-      stats: { ...DEFAULT_USER_STATS },
-      bookmarkIds: [],
-      mistakeIds: [],
-      bookmarkNotes: {},
-    });
+    await db
+      .insert(users)
+      .values({
+        name: "Platform Admin",
+        email: "admin@examly.com",
+        mobile: "9000000000",
+        passwordHash: hashPassword("Admin@123"),
+        role: "admin",
+        stats: { ...DEFAULT_USER_STATS },
+        bookmarkIds: [],
+        mistakeIds: [],
+        bookmarkNotes: {},
+      })
+      .onConflictDoNothing({ target: users.email });
 
-    if (seededRows.length) {
+    if (demo && seededRows.length) {
       // Chunk inserts by 4 rows to stay under D1's 100 bound-parameter limit per statement
       const rowsWithUser = seededRows.map((row) => ({ ...row, userId: demo.id }));
       for (let i = 0; i < rowsWithUser.length; i += 4) {

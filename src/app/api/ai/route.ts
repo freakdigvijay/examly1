@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/db";
+import { db, runWithD1RowBudget, unwrapD1RowLimitError } from "@/db";
 import { questions } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { ensureSeed } from "@/lib/seed";
@@ -23,8 +23,9 @@ export const dynamic = "force-dynamic";
 const err = (message: string, status = 400) => NextResponse.json({ error: message }, { status });
 
 export async function POST(request: NextRequest) {
-  try {
-    await ensureSeed();
+  return runWithD1RowBudget(async () => {
+    try {
+      await ensureSeed();
     const user = await getUser();
     if (!user) return err("Please sign in to access AI Mentor features.", 401);
 
@@ -191,10 +192,29 @@ export async function POST(request: NextRequest) {
     }
 
     return err("Unsupported AI action.", 400);
-  } catch (e) {
-    console.error(e);
-    const msg = e instanceof Error ? e.message : "AI service unavailable.";
-    const status = msg.includes("fair-usage limit") ? 429 : msg.includes("GEMINI_API_KEY") ? 503 : 500;
-    return err(msg, status);
-  }
+    } catch (e) {
+      const guardErr = unwrapD1RowLimitError(e);
+      if (guardErr) {
+        return NextResponse.json(
+          {
+            error: guardErr.userWarning,
+            d1SafetyGuard: {
+              stopped: true,
+              reason: guardErr.reason,
+              culprit: guardErr.culprit,
+              rowsRead: guardErr.rowsRead,
+              rowsWritten: guardErr.rowsWritten,
+              limit: guardErr.limit,
+              sqlPreview: guardErr.sqlPreview,
+            },
+          },
+          { status: 429 }
+        );
+      }
+      console.error(e);
+      const msg = e instanceof Error ? e.message : "AI service unavailable.";
+      const status = msg.includes("fair-usage limit") ? 429 : msg.includes("GEMINI_API_KEY") ? 503 : 500;
+      return err(msg, status);
+    }
+  });
 }

@@ -3,12 +3,31 @@ import { Column, getTableColumns, getTableName, is, Param, SQL, StringChunk, Tab
 import { drizzle, type AnyD1Database, type DrizzleD1Database } from "drizzle-orm/d1";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import * as schema from "./schema";
+import {
+  D1RowLimitExceededError,
+  MAX_D1_QUERY_ROWS,
+  getRecentD1GuardAlerts,
+  recordAndCheckMemoryScan,
+  runWithD1RowBudget,
+  unwrapD1RowLimitError,
+  wrapD1BindingWithGuard,
+  wrapDrizzleWithCallerTracking,
+} from "./query-guard";
+
+export {
+  D1RowLimitExceededError,
+  MAX_D1_QUERY_ROWS,
+  getRecentD1GuardAlerts,
+  runWithD1RowBudget,
+  unwrapD1RowLimitError,
+};
 
 export type Database = DrizzleD1Database;
 type Row = Record<string, unknown>;
 type ColumnWithTable = Column & { table?: Table };
 
 const d1DbCache = new WeakMap<object, Database>();
+const guardedBindingCache = new WeakMap<object, AnyD1Database>();
 
 const globalForDb = globalThis as typeof globalThis & {
   __examlyMemoryDb?: Database;
@@ -371,11 +390,18 @@ function createMemoryDb(): Database {
       const execSelect = async () => {
         if (!baseTable) return [];
         const baseName = getTableName(baseTable);
-        let rowMaps: Array<Record<string, Row>> = getRows(baseTable).map((r) => ({ [baseName]: r }));
+        const baseRows = getRows(baseTable);
+        let scannedRows = baseRows.length;
+        let rowMaps: Array<Record<string, Row>> = baseRows.map((r) => ({ [baseName]: r }));
 
         for (const j of joins) {
           const joinName = getTableName(j.table);
           const joinRows = getRows(j.table);
+          scannedRows += rowMaps.length * joinRows.length;
+          recordAndCheckMemoryScan({
+            rowsScanned: scannedRows,
+            sqlPreview: `SELECT FROM ${baseName} JOIN ${joinName}`,
+          });
           const nextMaps: Array<Record<string, Row>> = [];
           for (const map of rowMaps) {
             for (const jr of joinRows) {
@@ -387,6 +413,11 @@ function createMemoryDb(): Database {
           }
           rowMaps = nextMaps;
         }
+
+        recordAndCheckMemoryScan({
+          rowsScanned: scannedRows,
+          sqlPreview: `SELECT FROM ${baseName}`,
+        });
 
         if (whereExpr) {
           rowMaps = rowMaps.filter((m) => evaluateCondition(whereExpr, m));
@@ -553,6 +584,10 @@ function createMemoryDb(): Database {
       const execUpdate = async () => {
         const tName = getTableName(table);
         const rows = getRows(table);
+        recordAndCheckMemoryScan({
+          rowsScanned: rows.length,
+          sqlPreview: `UPDATE ${tName}`,
+        });
         const updated: Row[] = [];
         for (const row of rows) {
           if (evaluateCondition(whereExpr, { [tName]: row })) {
@@ -594,6 +629,10 @@ function createMemoryDb(): Database {
       const execDelete = async () => {
         const tName = getTableName(table);
         const rows = getRows(table);
+        recordAndCheckMemoryScan({
+          rowsScanned: rows.length,
+          sqlPreview: `DELETE FROM ${tName}`,
+        });
         const kept = rows.filter((row) => !evaluateCondition(whereExpr, { [tName]: row }));
         store.set(tName, kept);
         return [];
@@ -619,11 +658,19 @@ function createMemoryDb(): Database {
   return api as unknown as Database;
 }
 
+function wrapCachedBinding(rawBinding: AnyD1Database): AnyD1Database {
+  const cached = guardedBindingCache.get(rawBinding as unknown as object);
+  if (cached) return cached;
+  const wrapped = wrapD1BindingWithGuard(rawBinding);
+  guardedBindingCache.set(rawBinding as unknown as object, wrapped);
+  return wrapped;
+}
+
 export function getD1Binding(): AnyD1Database | null {
   try {
     const ctx = getCloudflareContext();
     const binding = (ctx?.env as { DB?: AnyD1Database } | undefined)?.DB;
-    return binding ?? null;
+    return binding ? wrapCachedBinding(binding) : null;
   } catch {
     return null;
   }
@@ -638,14 +685,14 @@ export function getDb(): Database {
   if (binding) {
     const cached = d1DbCache.get(binding as unknown as object);
     if (cached) return cached;
-    const instance = drizzle(binding);
+    const instance = wrapDrizzleWithCallerTracking(drizzle(binding));
     d1DbCache.set(binding as unknown as object, instance);
     return instance;
   }
 
   if (!globalForDb.__examlyMemoryDb) {
     console.warn("[AllIndiamocktest] Cloudflare D1 binding `DB` unavailable — using in-memory AllIndiamocktest store");
-    globalForDb.__examlyMemoryDb = createMemoryDb();
+    globalForDb.__examlyMemoryDb = wrapDrizzleWithCallerTracking(createMemoryDb());
   }
   return globalForDb.__examlyMemoryDb;
 }
@@ -653,11 +700,12 @@ export function getDb(): Database {
 export async function getDbAsync(): Promise<Database> {
   try {
     const ctx = await getCloudflareContext({ async: true });
-    const binding = (ctx?.env as { DB?: AnyD1Database } | undefined)?.DB;
-    if (binding) {
+    const rawBinding = (ctx?.env as { DB?: AnyD1Database } | undefined)?.DB;
+    if (rawBinding) {
+      const binding = wrapCachedBinding(rawBinding);
       const cached = d1DbCache.get(binding as unknown as object);
       if (cached) return cached;
-      const instance = drizzle(binding);
+      const instance = wrapDrizzleWithCallerTracking(drizzle(binding));
       d1DbCache.set(binding as unknown as object, instance);
       return instance;
     }
