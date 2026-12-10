@@ -939,68 +939,131 @@ export async function getCachedMatchingQuestionIds(
   filter: RandomQuestionPoolFilter
 ): Promise<string[]> {
   const norm = normalizeRandomPoolFilter(filter);
-  const version = await getActiveQuestionPoolVersion();
-  const params = new URLSearchParams({
-    v: version,
-    exam: norm.examId,
-    reusable: norm.allowReusableNullExam ? "1" : "0",
-    subjects: norm.subjectIds.join(","),
-    topics: norm.topicIds.join(","),
-    diff: norm.difficulty,
-    tags: norm.tags.join(","),
-    lang: norm.language,
-  });
-  const cacheUrl = `https://cache.internal/d1-question-id-pool?${params.toString()}`;
+  const targetCount = 100;
+  const topicId = norm.topicIds[0] || "";
+  const subjectId = norm.subjectIds[0] || "";
+  const difficulty = norm.difficulty || "";
+  const language = norm.language || "";
 
-  const cfCache = getCloudflareDefaultCache();
-  if (cfCache) {
-    try {
-      const hit = await cfCache.match(new Request(cacheUrl));
-      if (hit) {
-        const parsed = (await hit.json()) as { ids?: unknown };
-        if (Array.isArray(parsed?.ids)) {
-          return parsed.ids.map((id) => String(id));
+  const pickedIds = new Set<string>();
+
+  if (topicId) {
+    const maxSeqRows = await runD1WithSeedRetry(() =>
+      db
+        .select({ maxSeq: sql<number>`COALESCE(MAX(${questions.topicSeq}), 0)` })
+        .from(questions)
+        .where(
+          and(
+            eq(questions.topicId, topicId),
+            eq(questions.deleted, false),
+            eq(questions.active, true),
+            ...(difficulty ? [eq(questions.difficulty, difficulty)] : [])
+          )
+        )
+    );
+    const maxSeq = Number(maxSeqRows[0]?.maxSeq) || 0;
+    if (maxSeq > 0) {
+      const sampleSize = Math.min(maxSeq, targetCount + 6);
+      const available = Array.from({ length: maxSeq }, (_, i) => i + 1);
+      for (let i = available.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const temp = available[i];
+        available[i] = available[j];
+        available[j] = temp;
+      }
+      const randSeqs = available.slice(0, sampleSize);
+
+      if (randSeqs.length > 0) {
+        for (let i = 0; i < randSeqs.length; i += 30) {
+          const chunk = randSeqs.slice(i, i + 30);
+          const conditions: SQL[] = [
+            eq(questions.topicId, topicId),
+            eq(questions.deleted, false),
+            eq(questions.active, true),
+            inArray(questions.topicSeq, chunk),
+          ];
+          if (difficulty) conditions.push(eq(questions.difficulty, difficulty));
+          if (language) conditions.push(or(eq(questions.language, language), eq(questions.language, "Bilingual"))!);
+
+          const rows = await runD1WithSeedRetry(() =>
+            db.select({ id: questions.id }).from(questions).where(and(...conditions)).limit(targetCount * 2)
+          );
+          for (const r of rows) {
+            if (r.id) pickedIds.add(r.id);
+          }
         }
       }
-    } catch {
-      // Fall through to query D1 if edge cache read fails
     }
-  } else {
-    const localHit = localIdPoolFallback.get(cacheUrl);
-    if (localHit && localHit.expiresAt > Date.now() && Array.isArray(localHit.data)) {
-      return [...(localHit.data as string[])];
+  } else if (subjectId) {
+    const maxSeqRows = await runD1WithSeedRetry(() =>
+      db
+        .select({ maxSeq: sql<number>`COALESCE(MAX(${questions.topicSeq}), 0)` })
+        .from(questions)
+        .where(
+          and(
+            eq(questions.subjectId, subjectId),
+            eq(questions.deleted, false),
+            eq(questions.active, true),
+            ...(difficulty ? [eq(questions.difficulty, difficulty)] : [])
+          )
+        )
+    );
+    const maxSeq = Number(maxSeqRows[0]?.maxSeq) || 0;
+    if (maxSeq > 0) {
+      const sampleSize = Math.min(maxSeq, targetCount + 6);
+      const available = Array.from({ length: maxSeq }, (_, i) => i + 1);
+      for (let i = available.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const temp = available[i];
+        available[i] = available[j];
+        available[j] = temp;
+      }
+      const randSeqs = available.slice(0, sampleSize);
+
+      if (randSeqs.length > 0) {
+        for (let i = 0; i < randSeqs.length; i += 30) {
+          const chunk = randSeqs.slice(i, i + 30);
+          const conditions: SQL[] = [
+            eq(questions.subjectId, subjectId),
+            eq(questions.deleted, false),
+            eq(questions.active, true),
+            inArray(questions.topicSeq, chunk),
+          ];
+          if (difficulty) conditions.push(eq(questions.difficulty, difficulty));
+          if (language) conditions.push(or(eq(questions.language, language), eq(questions.language, "Bilingual"))!);
+
+          const rows = await runD1WithSeedRetry(() =>
+            db.select({ id: questions.id }).from(questions).where(and(...conditions)).limit(targetCount * 2)
+          );
+          for (const r of rows) {
+            if (r.id) pickedIds.add(r.id);
+          }
+        }
+      }
     }
   }
 
-  const conditions = buildQuestionIdPoolWhere(norm);
-  const rows = await runD1WithSeedRetry(() =>
-    db
-      .select({ id: questions.id })
-      .from(questions)
-      .where(and(...conditions))
-  );
+  // Safe fallback with limit(100) excluding already picked IDs
+  if (pickedIds.size < targetCount) {
+    const excludedIds = Array.from(pickedIds);
+    const conditions: SQL[] = [
+      eq(questions.deleted, false),
+      eq(questions.active, true),
+      ...(topicId ? [eq(questions.topicId, topicId)] : subjectId ? [eq(questions.subjectId, subjectId)] : []),
+      ...(excludedIds.length ? [sql`${questions.id} NOT IN (${sql.join(excludedIds.map((id) => sql`${id}`), sql`, `)})`] : []),
+      ...(difficulty ? [eq(questions.difficulty, difficulty)] : []),
+      ...(language ? [or(eq(questions.language, language), eq(questions.language, "Bilingual"))!] : []),
+    ];
 
-  const ids = Array.from(new Set(rows.map((r) => r.id).filter(Boolean)));
-
-  if (cfCache) {
-    try {
-      await cfCache.put(
-        new Request(cacheUrl),
-        new Response(JSON.stringify({ ids }), {
-          headers: {
-            "Content-Type": "application/json",
-            "Cache-Control": `public, max-age=${QUESTION_ID_POOL_TTL_SECONDS}`,
-          },
-        })
-      );
-    } catch {
-      // Cache write failure is non-fatal
+    const fallbackRows = await runD1WithSeedRetry(() =>
+      db.select({ id: questions.id }).from(questions).where(and(...conditions)).limit(100)
+    );
+    for (const r of fallbackRows) {
+      if (r.id) pickedIds.add(r.id);
     }
-  } else {
-    setLocalFallbackCache(cacheUrl, ids);
   }
 
-  return ids;
+  return Array.from(pickedIds);
 }
 
 /**
