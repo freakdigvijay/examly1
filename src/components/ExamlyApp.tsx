@@ -171,6 +171,7 @@ const modes = [
 ];
 
 const ACTIVE_TEST_STORAGE_KEY = "aimt_active_test_v1";
+const ACTIVE_TEST_QUESTIONS_SESSION_KEY = "aimt_active_test_questions_v1";
 const DEMO_WORKSPACE_STORAGE_KEY = "aimt_demo_workspace_v1";
 const GUEST_USED_STORAGE_KEY = "aimt_guest_attempted_v1";
 
@@ -388,6 +389,15 @@ export default function ExamlyApp({
   const removeStorage = (key: string) => {
     try { localStorage.removeItem(key); } catch {}
   };
+  const readSessionStorage = (key: string) => {
+    try { return sessionStorage.getItem(key); } catch { return null; }
+  };
+  const writeSessionStorage = (key: string, value: string) => {
+    try { sessionStorage.setItem(key, value); } catch {}
+  };
+  const removeSessionStorage = (key: string) => {
+    try { sessionStorage.removeItem(key); } catch {}
+  };
 
   const isDemoClient = false;
 
@@ -512,7 +522,7 @@ export default function ExamlyApp({
       );
       setGuestUsedQuestions(savedGuestUsed);
 
-      // Restore active test session from localStorage (survives page reloads with zero DB reads)
+      // Restore active test session from sessionStorage/localStorage (survives page reloads with zero DB reads)
       if (!restoredActiveTestRef.current) {
         restoredActiveTestRef.current = true;
         const savedTestRaw = readStorage(ACTIVE_TEST_STORAGE_KEY);
@@ -520,7 +530,18 @@ export default function ExamlyApp({
           try {
             const parsed = JSON.parse(savedTestRaw) as PersistedActiveTest;
             const ageMs = Date.now() - Number(parsed.savedAt || 0);
-            if (parsed?.attempt?.id && Array.isArray(parsed.testQuestions) && parsed.testQuestions.length > 0 && ageMs >= 0 && ageMs < 6 * 3600 * 1000) {
+            let sessionQs: Question[] | null = null;
+            const sessionRaw = readSessionStorage(ACTIVE_TEST_QUESTIONS_SESSION_KEY);
+            if (sessionRaw) {
+              try {
+                const sessionParsed = JSON.parse(sessionRaw) as { attemptId?: string; questions?: Question[] };
+                if (sessionParsed?.attemptId === parsed?.attempt?.id && Array.isArray(sessionParsed.questions) && sessionParsed.questions.length > 0) {
+                  sessionQs = sessionParsed.questions;
+                }
+              } catch {}
+            }
+            const restoredQs = sessionQs ?? parsed?.testQuestions;
+            if (parsed?.attempt?.id && Array.isArray(restoredQs) && restoredQs.length > 0 && ageMs >= 0 && ageMs < 6 * 3600 * 1000) {
               const elapsedSec = Math.floor(ageMs / 1000);
               const nextSecondsLeft = parsed.attempt.duration > 0 ? Math.max(1, Number(parsed.secondsLeft || 0) - elapsedSec) : 0;
               const restoredRatio = normalizeNegativeMarkRatio(
@@ -528,24 +549,26 @@ export default function ExamlyApp({
                 0.25
               );
               setActiveAttempt(parsed.attempt);
-              setTestQuestions(parsed.testQuestions);
+              setTestQuestions(restoredQs);
               setResponses(parsed.responses || {});
               setVisitedIds(parsed.visitedIds || {});
-              setQuestionIndex(Math.min(Math.max(0, Number(parsed.questionIndex) || 0), parsed.testQuestions.length - 1));
+              setQuestionIndex(Math.min(Math.max(0, Number(parsed.questionIndex) || 0), restoredQs.length - 1));
               secondsLeftRef.current = nextSecondsLeft;
               sectionSecondsLeftRef.current = parsed.sectionSecondsLeft || {};
               setSecondsLeft(nextSecondsLeft);
               setSectionSecondsLeft(parsed.sectionSecondsLeft || {});
-              setActiveSectionId(parsed.activeSectionId || parsed.testQuestions[0]?.subjectId || "");
+              setActiveSectionId(parsed.activeSectionId || restoredQs[0]?.subjectId || "");
               setActiveNegativeMarkRatio(restoredRatio);
               setTestBilingual(Boolean(parsed.testBilingual));
               if (parsed.testBilingual) void ensureHindiLoaded();
               setNotice(savedLang === "hi" ? "आपका अधूरा टेस्ट पुनः लोड किया गया।" : "Resumed your in-progress test.");
             } else {
               removeStorage(ACTIVE_TEST_STORAGE_KEY);
+              removeSessionStorage(ACTIVE_TEST_QUESTIONS_SESSION_KEY);
             }
           } catch {
             removeStorage(ACTIVE_TEST_STORAGE_KEY);
+            removeSessionStorage(ACTIVE_TEST_QUESTIONS_SESSION_KEY);
           }
         }
       }
@@ -1000,6 +1023,10 @@ export default function ExamlyApp({
       setActiveSectionId(firstSubId);
       setConfigOpen(false);
       setAiQuizOpen(false);
+      writeSessionStorage(
+        ACTIVE_TEST_QUESTIONS_SESSION_KEY,
+        JSON.stringify({ attemptId: attempt.id, questions: qs })
+      );
       persistActiveTest({
         attempt,
         testQuestions: qs,
@@ -1573,7 +1600,7 @@ export default function ExamlyApp({
         if (activeAttempt.id.startsWith("ca-") || activeAttempt.isLocalOnly) {
           submitPayload = gradeAttemptLocally(activeAttempt, hydratedTestQuestions, responses, activeNegativeMarkRatio);
         } else {
-          submitPayload = await post({
+          const j = await post({
             action: "gradeGuest",
             attemptId: activeAttempt.id,
             attemptMeta: {
@@ -1589,6 +1616,11 @@ export default function ExamlyApp({
             negativeMarkRatio: activeNegativeMarkRatio,
             timeSpent: elapsedSec,
           });
+          submitPayload = {
+            attempt: j.attempt,
+            negativePenalty: j.negativePenalty,
+            questions: Array.isArray(j.questions) && j.questions.length ? j.questions : hydratedTestQuestions,
+          };
         }
 
         const solvedInRun = Object.values(submitPayload.attempt.responses || {}).filter(
@@ -1599,6 +1631,7 @@ export default function ExamlyApp({
         writeStorage(GUEST_USED_STORAGE_KEY, String(nextGuestUsed));
 
         removeStorage(ACTIVE_TEST_STORAGE_KEY);
+        removeSessionStorage(ACTIVE_TEST_QUESTIONS_SESSION_KEY);
         latestActiveTestRef.current = null;
         setResult(submitPayload);
         setActiveAttempt(null);
@@ -1631,7 +1664,12 @@ export default function ExamlyApp({
         negativeMarkRatio: activeNegativeMarkRatio,
         timeSpent: elapsedSec,
       });
-      submitPayload = j;
+      submitPayload = {
+        attempt: j.attempt,
+        negativePenalty: j.negativePenalty,
+        summary: j.summary,
+        questions: Array.isArray(j.questions) && j.questions.length ? j.questions : hydratedTestQuestions,
+      };
       if (j.summary || j.attempt) {
         setData((prev) =>
           prev
@@ -1639,11 +1677,18 @@ export default function ExamlyApp({
                 ...prev,
                 attempts: j.attempt ? [j.attempt, ...prev.attempts.filter((a) => a.id !== j.attempt.id)].slice(0, 20) : prev.attempts,
                 summary: j.summary ?? prev.summary,
+                todayTopicCount:
+                  activeAttempt.mode === "practice" || activeAttempt.mode === "speed" || activeAttempt.mode === "subject"
+                    ? (prev.todayTopicCount ?? 0) + activeAttempt.questionIds.length
+                    : prev.todayTopicCount,
+                weeklyMockUsedCount:
+                  activeAttempt.mode === "mock" || activeAttempt.mode === "weekly_mock"
+                    ? (prev.weeklyMockUsedCount ?? 0) + 1
+                    : prev.weeklyMockUsedCount,
               }
             : prev
         );
       }
-      void load(true);
 
       if (activeAttempt.mode === "practice" || activeAttempt.mode === "speed" || activeAttempt.mode === "subject") {
         const nextDelta = localTopicDelta + activeAttempt.questionIds.length;
@@ -1661,6 +1706,7 @@ export default function ExamlyApp({
       }
 
       removeStorage(ACTIVE_TEST_STORAGE_KEY);
+      removeSessionStorage(ACTIVE_TEST_QUESTIONS_SESSION_KEY);
       latestActiveTestRef.current = null;
       setResult(submitPayload);
       setActiveAttempt(null);
@@ -1678,7 +1724,6 @@ export default function ExamlyApp({
     guestUsedQuestions,
     hydratedTestQuestions,
     lang,
-    load,
     localTopicDelta,
     localWeeklyMocks,
     promptGuestLogin,

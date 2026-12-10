@@ -83,6 +83,16 @@ export function safeQuestion(q: QuestionLike) {
   };
 }
 
+export function fullTestQuestion(q: QuestionLike) {
+  return {
+    ...safeQuestion(q),
+    correctAnswers: q.correctAnswers,
+    explanation: q.explanation,
+    explanationHi: q.explanationHi ?? null,
+    solutionImage: q.solutionImage ?? null,
+  };
+}
+
 export function buildGuestWorkspaceData(
   staticAllQuestionsCount: number,
   staticDailyCaCount: number,

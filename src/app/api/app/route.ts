@@ -5,7 +5,7 @@ import { users, questions, examQuestions, testAttempts, newsletterSubscribers, m
 import { eq, and, inArray, desc, or, sql } from "drizzle-orm";
 import { ensureSeed, slugify } from "@/lib/seed";
 import { getUser, createSession, clearSession, hashPassword, verifyPassword, createPasswordReset, resetPassword } from "@/lib/auth";
-import { getWorkspaceData, safeUser, safeQuestion, type QuestionLike } from "@/lib/workspace";
+import { getWorkspaceData, safeUser, fullTestQuestion, type QuestionLike } from "@/lib/workspace";
 import { savePaymentSettings, validateCustomQrInput, validateUpiVpa, isUserAdFree, getSystemSettings, saveSystemSettings } from "@/lib/youpi";
 import {
   getStaticAllQuestions,
@@ -23,18 +23,17 @@ import {
 } from "@/lib/static-data";
 import {
   applyQuestionBankStatsDelta,
-  fetchQuestionsByIdsExact,
   fisherYatesShuffle,
   getAdminExamAssignedDetail,
   getAppStats,
   getCachedExamLinkMeta,
-  getCachedMatchingQuestionIds,
+  getDbGradingOverridesByIds,
   getDbQuestionOverridesByIds,
   getNextTopicSeq,
   getNextTopicSeqBatch,
   gradeQuestionsInMemory,
   invalidateQuestionStatsCache,
-  pickRandomDbQuestionsCachedPool,
+  pickRandomDbQuestionsByTopicSeq,
   queryAdminDbQuestionSummaries,
   questionInputToJsonbColumns,
   rebuildQuestionBankStats,
@@ -46,6 +45,7 @@ import {
   toggleUserBookmark,
   updateUserBookmarkNote,
   type AdminQuestionSummaryRow,
+  type GradingQuestionInput,
 } from "@/lib/data-service";
 import { questionIdToIntId } from "@/lib/question-ids";
 import {
@@ -236,27 +236,62 @@ function findExamsUsingQuestionFromMappings(
   return Array.from(activeExamIds).map((id) => ({ id, name: examNameById.get(id) ?? id }));
 }
 
-async function resolveQuestionsForSubmission(
+async function resolveQuestionsForGrading(
   questionIds: string[],
   cleanExamId: string | null
-): Promise<QuestionLike[]> {
-  const [staticAll, dbOverrides, examMappings] = await Promise.all([
-    getStaticAllQuestions(),
-    getDbQuestionOverridesByIds(questionIds),
-    cleanExamId ? db.select().from(examQuestions).where(eq(examQuestions.examId, cleanExamId)).limit(500) : Promise.resolve([]),
-  ]);
+): Promise<GradingQuestionInput[]> {
+  const uniqueIds = Array.from(new Set(questionIds.map((id) => String(id || "").trim()).filter(Boolean))).slice(0, 100);
+  if (!uniqueIds.length) return [];
+  const idSet = new Set(uniqueIds);
 
-  const mappingByQ = new Map(examMappings.filter((m) => !m.deleted).map((m) => [m.questionId, m]));
-  const qMap = new Map<string, QuestionLike>();
+  const staticAll = await getStaticAllQuestions();
+  const qMap = new Map<string, GradingQuestionInput>();
   for (const q of staticAll) {
-    if (q.active !== false) {
-      qMap.set(q.id, { ...q, numericId: questionIdToIntId(q.id) });
+    if (q.active !== false && idSet.has(q.id)) {
+      qMap.set(q.id, {
+        id: q.id,
+        numericId: questionIdToIntId(q.id),
+        options: q.options,
+        correctAnswers: q.correctAnswers,
+        marks: q.marks,
+        negativeMarks: q.negativeMarks,
+        active: q.active,
+        deleted: q.deleted,
+      });
     }
   }
+
+  const dbOverrides = await getDbGradingOverridesByIds(uniqueIds);
   for (const [id, q] of dbOverrides.entries()) {
     if (q.active !== false && !q.deleted) qMap.set(id, q);
     else qMap.delete(id);
   }
+
+  const mappingByQ = new Map<string, { marksOverride: number | null; negativeMarksOverride: number | null }>();
+  if (cleanExamId && qMap.size > 0) {
+    const activeIds = Array.from(qMap.keys());
+    for (let i = 0; i < activeIds.length; i += 40) {
+      const chunk = activeIds.slice(i, i + 40);
+      const examMappings = await db
+        .select({
+          questionId: examQuestions.questionId,
+          marksOverride: examQuestions.marksOverride,
+          negativeMarksOverride: examQuestions.negativeMarksOverride,
+          deleted: examQuestions.deleted,
+        })
+        .from(examQuestions)
+        .where(and(eq(examQuestions.examId, cleanExamId), inArray(examQuestions.questionId, chunk)));
+      for (const m of examMappings) {
+        if (!m.deleted) {
+          mappingByQ.set(m.questionId, {
+            marksOverride: m.marksOverride,
+            negativeMarksOverride: m.negativeMarksOverride,
+          });
+        }
+      }
+    }
+  }
+
   return questionIds
     .map((id) => {
       const base = qMap.get(id);
@@ -265,10 +300,13 @@ async function resolveQuestionsForSubmission(
       return {
         ...base,
         marks: m?.marksOverride !== null && m?.marksOverride !== undefined ? m.marksOverride : base.marks,
-        negativeMarks: m?.negativeMarksOverride !== null && m?.negativeMarksOverride !== undefined ? m.negativeMarksOverride : base.negativeMarks,
+        negativeMarks:
+          m?.negativeMarksOverride !== null && m?.negativeMarksOverride !== undefined
+            ? m.negativeMarksOverride
+            : base.negativeMarks,
       };
     })
-    .filter((q): q is QuestionLike => Boolean(q));
+    .filter((q): q is GradingQuestionInput => Boolean(q));
 }
 
 async function buildStartedTestSession({
@@ -393,7 +431,9 @@ async function buildStartedTestSession({
 
     const pickFromCachedPool = async (opts: {
       examId: string;
+      primarySubIds?: string[];
       subIds: string[];
+      primaryTopIds?: string[];
       topIds: string[];
       difficulty?: string;
       language?: string;
@@ -403,78 +443,119 @@ async function buildStartedTestSession({
       excludeIds?: Set<string>;
     }): Promise<QuestionLike[]> => {
       if (opts.count <= 0) return [];
-      const [staticAll, linkMeta, dbCandidateIds] = await Promise.all([
-        getStaticAllQuestions(),
-        opts.examId
-          ? getCachedExamLinkMeta(opts.examId)
-          : Promise.resolve({ activeLinkedIds: [] as string[], tombstonedIds: [] as string[] }),
-        getCachedMatchingQuestionIds({
-          examId: opts.examId || null,
-          subjectIds: opts.subIds.length ? opts.subIds : undefined,
-          topicIds: opts.topIds.length ? opts.topIds : undefined,
-          difficulty: opts.difficulty,
-          tags: opts.tags,
-          language: opts.language,
-          includeReusableSubjects: opts.includeReusable,
-        }),
-      ]);
+      const effectiveSubIds = opts.primarySubIds?.length ? opts.primarySubIds : opts.subIds;
+      const effectiveTopIds = opts.primaryTopIds?.length ? opts.primaryTopIds : opts.topIds;
 
-      const excluded = opts.excludeIds ?? new Set<string>();
-      const filteredDbIds = excluded.size ? dbCandidateIds.filter((id) => !excluded.has(id)) : dbCandidateIds;
-      const selectedDbIds = fisherYatesShuffle(filteredDbIds).slice(0, opts.count);
-
-      const activeLinkSet = new Set(linkMeta.activeLinkedIds);
-      const tombstonedSet = new Set(linkMeta.tombstonedIds);
-      const allowReusableStatic = opts.includeReusable ?? (opts.subIds.length > 0 || opts.topIds.length > 0);
-
-      const staticMatching = staticAll.filter((q) => {
-        if (q.deleted || q.active === false || excluded.has(q.id) || tombstonedSet.has(q.id)) return false;
-        if (opts.examId) {
-          const examMatches =
-            q.examId === opts.examId ||
-            activeLinkSet.has(q.id) ||
-            (allowReusableStatic && !q.examId);
-          if (!examMatches) return false;
-        }
-        if (opts.subIds.length && !opts.subIds.includes(q.subjectId)) return false;
-        if (opts.topIds.length && (!q.topicId || !opts.topIds.includes(q.topicId))) return false;
-        if (opts.difficulty && opts.difficulty !== "Mixed" && q.difficulty !== opts.difficulty) return false;
-        if (
-          opts.language &&
-          opts.language !== "All" &&
-          opts.language !== "Bilingual" &&
-          q.language !== "Bilingual" &&
-          q.language !== opts.language
-        ) {
-          return false;
-        }
-        if (opts.tags?.length) {
-          const qTags = (q.tags ?? []).map((t) => t.trim().toLowerCase());
-          if (!opts.tags.some((t) => qTags.includes(t))) return false;
-        }
-        return true;
+      const dbRows = await pickRandomDbQuestionsByTopicSeq({
+        examId: opts.examId || null,
+        subjectIds: effectiveSubIds.length ? effectiveSubIds : undefined,
+        fallbackSubjectIds: opts.subIds.length ? opts.subIds : undefined,
+        topicIds: effectiveTopIds.length ? effectiveTopIds : undefined,
+        difficulty: opts.difficulty,
+        tags: opts.tags,
+        language: opts.language,
+        excludeIds: opts.excludeIds,
+        includeReusableSubjects: opts.includeReusable,
+        limit: opts.count,
       });
 
-      const sampledStatic = fisherYatesShuffle(staticMatching).slice(0, opts.count);
-
-      const [dbRows, staticOverrides] = await Promise.all([
-        selectedDbIds.length ? fetchQuestionsByIdsExact(selectedDbIds, opts.examId || null) : Promise.resolve([]),
-        sampledStatic.length
-          ? getDbQuestionOverridesByIds(sampledStatic.map((q) => q.id))
-          : Promise.resolve(new Map<string, QuestionLike>()),
-      ]);
-
       const poolMap = new Map<string, QuestionLike>();
-      for (const sq of sampledStatic) {
-        const ov = staticOverrides.get(sq.id);
-        if (ov) {
-          if (ov.active !== false && !ov.deleted) poolMap.set(ov.id, ov);
+      if (dbRows.length > 0) {
+        if (opts.examId) {
+          const pickedIds = dbRows.map((q) => q.id);
+          const examOverrides: Array<{
+            questionId: string;
+            marksOverride: number | null;
+            negativeMarksOverride: number | null;
+            deleted: boolean;
+          }> = [];
+          for (let i = 0; i < pickedIds.length; i += 40) {
+            const chunk = pickedIds.slice(i, i + 40);
+            const part = await db
+              .select({
+                questionId: examQuestions.questionId,
+                marksOverride: examQuestions.marksOverride,
+                negativeMarksOverride: examQuestions.negativeMarksOverride,
+                deleted: examQuestions.deleted,
+              })
+              .from(examQuestions)
+              .where(and(eq(examQuestions.examId, opts.examId), inArray(examQuestions.questionId, chunk)));
+            examOverrides.push(...part);
+          }
+          const ovMap = new Map(examOverrides.map((m) => [m.questionId, m]));
+          for (const dq of dbRows) {
+            const ov = ovMap.get(dq.id);
+            if (ov?.deleted) continue;
+            poolMap.set(dq.id, {
+              ...dq,
+              marks: ov?.marksOverride !== null && ov?.marksOverride !== undefined ? ov.marksOverride : dq.marks,
+              negativeMarks:
+                ov?.negativeMarksOverride !== null && ov?.negativeMarksOverride !== undefined
+                  ? ov.negativeMarksOverride
+                  : dq.negativeMarks,
+            });
+          }
         } else {
-          poolMap.set(sq.id, { ...sq, numericId: questionIdToIntId(sq.id) });
+          for (const dq of dbRows) {
+            poolMap.set(dq.id, dq);
+          }
         }
       }
-      for (const dq of dbRows) {
-        poolMap.set(dq.id, dq);
+
+      if (poolMap.size < opts.count) {
+        const deficit = opts.count - poolMap.size;
+        const excluded = new Set([...(opts.excludeIds ?? []), ...poolMap.keys()]);
+        const [staticAll, linkMeta] = await Promise.all([
+          getStaticAllQuestions(),
+          opts.examId
+            ? getCachedExamLinkMeta(opts.examId)
+            : Promise.resolve({ activeLinkedIds: [] as string[], tombstonedIds: [] as string[] }),
+        ]);
+
+        const activeLinkSet = new Set(linkMeta.activeLinkedIds);
+        const tombstonedSet = new Set(linkMeta.tombstonedIds);
+        const allowReusableStatic = opts.includeReusable ?? (opts.subIds.length > 0 || opts.topIds.length > 0);
+
+        const staticMatching = staticAll.filter((q) => {
+          if (q.deleted || q.active === false || excluded.has(q.id) || tombstonedSet.has(q.id)) return false;
+          if (opts.examId) {
+            const examMatches =
+              q.examId === opts.examId ||
+              activeLinkSet.has(q.id) ||
+              (allowReusableStatic && !q.examId);
+            if (!examMatches) return false;
+          }
+          if (opts.subIds.length && !opts.subIds.includes(q.subjectId)) return false;
+          if (opts.topIds.length && (!q.topicId || !opts.topIds.includes(q.topicId))) return false;
+          if (opts.difficulty && opts.difficulty !== "Mixed" && q.difficulty !== opts.difficulty) return false;
+          if (
+            opts.language &&
+            opts.language !== "All" &&
+            opts.language !== "Bilingual" &&
+            q.language !== "Bilingual" &&
+            q.language !== opts.language
+          ) {
+            return false;
+          }
+          if (opts.tags?.length) {
+            const qTags = (q.tags ?? []).map((t) => t.trim().toLowerCase());
+            if (!opts.tags.some((t) => qTags.includes(t))) return false;
+          }
+          return true;
+        });
+
+        const sampledStatic = fisherYatesShuffle(staticMatching).slice(0, deficit);
+        if (sampledStatic.length > 0) {
+          const staticOverrides = await getDbQuestionOverridesByIds(sampledStatic.map((q) => q.id));
+          for (const sq of sampledStatic) {
+            const ov = staticOverrides.get(sq.id);
+            if (ov) {
+              if (ov.active !== false && !ov.deleted && !excluded.has(ov.id)) poolMap.set(ov.id, ov);
+            } else {
+              poolMap.set(sq.id, { ...sq, numericId: questionIdToIntId(sq.id) });
+            }
+          }
+        }
       }
 
       return fisherYatesShuffle(Array.from(poolMap.values())).slice(0, opts.count);
@@ -487,7 +568,9 @@ async function buildStartedTestSession({
       const [easyList, mediumList, hardList] = await Promise.all([
         pickFromCachedPool({
           examId: examIdStr,
+          primarySubIds: subjectIds,
           subIds: expandedSubjectIds,
+          primaryTopIds: topicIds,
           topIds: expandedTopicIds,
           difficulty: "Easy",
           language: langFilter,
@@ -498,7 +581,9 @@ async function buildStartedTestSession({
         }),
         pickFromCachedPool({
           examId: examIdStr,
+          primarySubIds: subjectIds,
           subIds: expandedSubjectIds,
+          primaryTopIds: topicIds,
           topIds: expandedTopicIds,
           difficulty: "Medium",
           language: langFilter,
@@ -509,7 +594,9 @@ async function buildStartedTestSession({
         }),
         pickFromCachedPool({
           examId: examIdStr,
+          primarySubIds: subjectIds,
           subIds: expandedSubjectIds,
+          primaryTopIds: topicIds,
           topIds: expandedTopicIds,
           difficulty: "Hard",
           language: langFilter,
@@ -531,7 +618,9 @@ async function buildStartedTestSession({
         const excludeSet = new Set([...attemptedIds, ...pickedMap.keys()]);
         const topUp = await pickFromCachedPool({
           examId: examIdStr,
+          primarySubIds: subjectIds,
           subIds: expandedSubjectIds,
+          primaryTopIds: topicIds,
           topIds: expandedTopicIds,
           difficulty: "Mixed",
           language: langFilter,
@@ -550,7 +639,9 @@ async function buildStartedTestSession({
       const pickedMap = new Map<string, QuestionLike>();
       const primary = await pickFromCachedPool({
         examId: examIdStr,
+        primarySubIds: subjectIds,
         subIds: expandedSubjectIds,
+        primaryTopIds: topicIds,
         topIds: expandedTopicIds,
         difficulty: diffFilter,
         language: langFilter,
@@ -566,6 +657,7 @@ async function buildStartedTestSession({
         if (examDirectSubIds.length > 0) {
           const fallbackPool = await pickFromCachedPool({
             examId: examIdStr,
+            primarySubIds: examDirectSubIds,
             subIds: examDirectSubIds,
             topIds: [],
             difficulty: diffFilter,
@@ -583,6 +675,7 @@ async function buildStartedTestSession({
         const excludeSet = new Set([...attemptedIds, ...pickedMap.keys()]);
         const extra = await pickFromCachedPool({
           examId: examIdStr,
+          primarySubIds: subjectIds,
           subIds: expandedSubjectIds,
           topIds: [],
           includeReusable: true,
@@ -698,31 +791,35 @@ async function buildStartedTestSession({
     } else if (examIdStr) {
       basePool = await resolveExamPoolByExamId(examIdStr, staticAll);
     } else {
-      const seqIds = await getCachedMatchingQuestionIds({
-        subjectIds: expandedSubjectIds.length ? expandedSubjectIds : undefined,
-        topicIds: expandedTopicIds.length ? expandedTopicIds : undefined,
+      const seqDbRows = await pickRandomDbQuestionsByTopicSeq({
+        subjectIds: subjectIds.length ? subjectIds : expandedSubjectIds.length ? expandedSubjectIds : undefined,
+        fallbackSubjectIds: expandedSubjectIds.length ? expandedSubjectIds : undefined,
+        topicIds: topicIds.length ? topicIds : expandedTopicIds.length ? expandedTopicIds : undefined,
         difficulty: hasQuestionMix ? undefined : body.difficulty ? String(body.difficulty) : undefined,
         tags: filterTags,
         language: body.language ? String(body.language) : undefined,
         includeReusableSubjects: true,
+        limit: requestedCount,
       });
-      const seqDbRows = await fetchQuestionsByIdsExact(seqIds.slice(0, requestedCount));
-      const staticCandidates = staticAll
-        .filter((q) => (!expandedSubjectIds.length || expandedSubjectIds.includes(q.subjectId)) && matchesBaseFilters(q, hasQuestionMix))
-        .slice(0, requestedCount);
-      const staticOverrides = staticCandidates.length
-        ? await getDbQuestionOverridesByIds(staticCandidates.map((q) => q.id))
-        : new Map<string, QuestionLike>();
       const poolMap = new Map<string, QuestionLike>();
-      for (const sq of staticCandidates) {
-        const ov = staticOverrides.get(sq.id);
-        if (ov) {
-          if (ov.active !== false && !ov.deleted) poolMap.set(ov.id, ov);
-        } else if (sq.active !== false) {
-          poolMap.set(sq.id, { ...sq, numericId: questionIdToIntId(sq.id) });
+      for (const q of seqDbRows) poolMap.set(q.id, q);
+      if (poolMap.size < requestedCount) {
+        const deficit = requestedCount - poolMap.size;
+        const staticCandidates = staticAll
+          .filter((q) => (!expandedSubjectIds.length || expandedSubjectIds.includes(q.subjectId)) && matchesBaseFilters(q, hasQuestionMix) && !poolMap.has(q.id))
+          .slice(0, deficit);
+        const staticOverrides = staticCandidates.length
+          ? await getDbQuestionOverridesByIds(staticCandidates.map((q) => q.id))
+          : new Map<string, QuestionLike>();
+        for (const sq of staticCandidates) {
+          const ov = staticOverrides.get(sq.id);
+          if (ov) {
+            if (ov.active !== false && !ov.deleted) poolMap.set(ov.id, ov);
+          } else if (sq.active !== false) {
+            poolMap.set(sq.id, { ...sq, numericId: questionIdToIntId(sq.id) });
+          }
         }
       }
-      for (const q of seqDbRows) poolMap.set(q.id, q);
       if (body.includeBookmarked && !isGuest) {
         for (const q of bookmarkedQuestions) {
           if (!poolMap.has(q.id)) poolMap.set(q.id, q);
@@ -961,7 +1058,7 @@ export async function POST(request: NextRequest) {
       }
       return NextResponse.json({
         attempt: started.attempt,
-        questions: started.picked.map(safeQuestion),
+        questions: started.picked.map(fullTestQuestion),
       });
     }
 
@@ -989,7 +1086,7 @@ export async function POST(request: NextRequest) {
 
       const rawExamId = meta.examId ? String(meta.examId).trim() : body.examId ? String(body.examId).trim() : null;
       const cleanExamId = rawExamId && UUID_RE.test(rawExamId) ? rawExamId : null;
-      const selectedQuestions = await resolveQuestionsForSubmission(questionIds, cleanExamId);
+      const selectedQuestions = await resolveQuestionsForGrading(questionIds, cleanExamId);
       if (!selectedQuestions.length) {
         return error("No valid questions found for this guest submission.", 400);
       }
@@ -1049,14 +1146,6 @@ export async function POST(request: NextRequest) {
           isLocalOnly: true,
         },
         negativePenalty: graded.negativePenalty,
-        questions: selectedQuestions.map((q) => ({
-          ...safeQuestion(q),
-          correctAnswers: q.correctAnswers,
-          explanation: q.explanation,
-          explanationHi: q.explanationHi,
-          subjectName: "",
-          topicName: "",
-        })),
       });
     }
 
@@ -1149,7 +1238,7 @@ export async function POST(request: NextRequest) {
         startedAt: new Date().toISOString(),
         completedAt: null,
       };
-      return NextResponse.json({ attempt, questions: picked.map(safeQuestion) });
+      return NextResponse.json({ attempt, questions: picked.map(fullTestQuestion) });
     }
 
     if (action === "startWeeklyMock") {
@@ -1163,23 +1252,26 @@ export async function POST(request: NextRequest) {
         sysSettings.defaultNegativeMarkRatio ?? (sysSettings.defaultNegativeMarking ? 0.25 : 0)
       );
       const reqCount = Math.min(100, Math.max(1, Number(body.count) || sysSettings.defaultQuestionCount || 25));
-      const [staticAll, dbPicked] = await Promise.all([
-        getStaticAllQuestions(),
-        pickRandomDbQuestionsCachedPool({}, reqCount),
-      ]);
-      const staticSample = fisherYatesShuffle(staticAll).slice(0, reqCount);
-      const staticOverrides = await getDbQuestionOverridesByIds(staticSample.map((q) => q.id));
+      const dbPicked = await pickRandomDbQuestionsByTopicSeq({ limit: reqCount });
       const pool = new Map<string, QuestionLike>();
-      for (const q of staticSample) {
-        const ov = staticOverrides.get(q.id);
-        if (ov) {
-          if (ov.active !== false && !ov.deleted) pool.set(ov.id, ov);
-        } else if (q.active !== false) {
-          pool.set(q.id, { ...q, numericId: questionIdToIntId(q.id) });
-        }
-      }
       for (const q of dbPicked) {
         pool.set(q.id, q);
+      }
+      if (pool.size < reqCount) {
+        const deficit = reqCount - pool.size;
+        const staticAll = await getStaticAllQuestions();
+        const staticSample = fisherYatesShuffle(staticAll.filter((q) => !pool.has(q.id))).slice(0, deficit);
+        const staticOverrides = staticSample.length
+          ? await getDbQuestionOverridesByIds(staticSample.map((q) => q.id))
+          : new Map<string, QuestionLike>();
+        for (const q of staticSample) {
+          const ov = staticOverrides.get(q.id);
+          if (ov) {
+            if (ov.active !== false && !ov.deleted) pool.set(ov.id, ov);
+          } else if (q.active !== false) {
+            pool.set(q.id, { ...q, numericId: questionIdToIntId(q.id) });
+          }
+        }
       }
       const picked = fisherYatesShuffle(Array.from(pool.values())).slice(0, reqCount);
       if (!picked.length) return error("Weekly mock questions are unavailable.");
@@ -1203,7 +1295,7 @@ export async function POST(request: NextRequest) {
         startedAt: new Date().toISOString(),
         completedAt: null,
       };
-      return NextResponse.json({ attempt, questions: picked.map(safeQuestion) });
+      return NextResponse.json({ attempt, questions: picked.map(fullTestQuestion) });
     }
 
     if (action === "startWrongQuestions") {
@@ -1271,7 +1363,7 @@ export async function POST(request: NextRequest) {
         startedAt: new Date().toISOString(),
         completedAt: null,
       };
-      return NextResponse.json({ attempt, questions: sliced.map(safeQuestion) });
+      return NextResponse.json({ attempt, questions: sliced.map(fullTestQuestion) });
     }
 
     if (action === "start") {
@@ -1292,7 +1384,7 @@ export async function POST(request: NextRequest) {
       if ("errorMessage" in started) {
         return error(started.errorMessage, started.status ?? 400);
       }
-      return NextResponse.json({ attempt: started.attempt, questions: started.picked.map(safeQuestion) });
+      return NextResponse.json({ attempt: started.attempt, questions: started.picked.map(fullTestQuestion) });
     }
 
     if (action === "submit") {
@@ -1318,7 +1410,7 @@ export async function POST(request: NextRequest) {
 
       const rawExamId = meta.examId ? String(meta.examId).trim() : body.examId ? String(body.examId).trim() : null;
       const cleanExamId = rawExamId && UUID_RE.test(rawExamId) ? rawExamId : null;
-      const selectedQuestions = await resolveQuestionsForSubmission(questionIds, cleanExamId);
+      const selectedQuestions = await resolveQuestionsForGrading(questionIds, cleanExamId);
 
       if (!selectedQuestions.length) {
         return error("No valid questions found for this submission.", 400);
@@ -1353,6 +1445,10 @@ export async function POST(request: NextRequest) {
         timeSpentSeconds,
         selectedQuestions,
         incomingResponses: incoming,
+        existingUser: {
+          stats: user.stats,
+          mistakeIds: Array.isArray(user.mistakeIds) ? user.mistakeIds : [],
+        },
       });
 
       return NextResponse.json({
@@ -1361,14 +1457,6 @@ export async function POST(request: NextRequest) {
         summary: result.summary,
         mistakeIds: result.mistakeIds,
         negativePenalty: result.negativePenalty,
-        questions: selectedQuestions.map((q) => ({
-          ...safeQuestion(q),
-          correctAnswers: q.correctAnswers,
-          explanation: q.explanation,
-          explanationHi: q.explanationHi,
-          subjectName: "",
-          topicName: "",
-        })),
       });
     }
 

@@ -5,7 +5,7 @@ import { questions } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { ensureSeed } from "@/lib/seed";
 import { getUser } from "@/lib/auth";
-import { safeQuestion } from "@/lib/workspace";
+import { fullTestQuestion } from "@/lib/workspace";
 import { isUserAdFree } from "@/lib/youpi";
 import { getStaticAllQuestions, getStaticCatalog } from "@/lib/static-data";
 import { getNextTopicSeq, questionInputToJsonbColumns, rebuildQuestionBankStats, rowToQuestionLike } from "@/lib/data-service";
@@ -159,7 +159,7 @@ export async function POST(request: NextRequest) {
 
       return NextResponse.json({
         attempt,
-        questions: inserted.map(safeQuestion),
+        questions: inserted.map(fullTestQuestion),
         quota,
       });
     }
