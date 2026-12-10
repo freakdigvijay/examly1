@@ -204,7 +204,7 @@ export const testAttempts = sqliteTable(
   },
   (table) => [index("test_attempts_user_completed_idx").on(table.userId, table.completedAt),
               index("idx_test_attempts_user_recent").on(table.userId, table.createdAt),
-              index("idx_test_attempts_user_status").on(table.userId, table.status, table.createdAt)
+              index("idx_test_attempts_user_status").on(table.userId, table.status, table.createdAt),
 ]
 );
 
