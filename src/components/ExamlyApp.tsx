@@ -165,7 +165,6 @@ const modes = [
   { name: "Subject-Wise Test" as const, icon: BookOpen, color: "teal" },
   { name: "Full Mock Test" as const, icon: ClipboardList, color: "purple" },
   { name: "Daily Quiz" as const, icon: Zap, color: "orange" },
-  { name: "Speed Test" as const, icon: Clock3, color: "indigo" },
   { name: "Bookmarked" as const, icon: Bookmark, color: "rose" },
   { name: "Incorrect Questions" as const, icon: RotateCcw, color: "indigo" },
 ];
@@ -2986,7 +2985,7 @@ export default function ExamlyApp({
                         if (m.name === "Daily Quiz") { void startDailyCAQuiz(); return; }
                         if (m.name === "Incorrect Questions") { void startWrongQuestionsDrill(); return; }
                         if (m.name === "Subject-Wise Test") { openConfig("", "subject"); return; }
-                        openConfig("", m.name === "Full Mock Test" ? "mock" : m.name === "Speed Test" ? "speed" : "practice", m.name === "Bookmarked" ? "bookmarked" : "all");
+                        openConfig("", m.name === "Full Mock Test" ? "mock" : "practice", m.name === "Bookmarked" ? "bookmarked" : "all");
                       }}
                     >
                       <span className={`mode-icon ${m.color}`}><m.icon size={24} /></span>
@@ -3718,7 +3717,6 @@ export default function ExamlyApp({
                     { id: "practice", label: lang === "hi" ? "टॉपिक अभ्यास" : "Topic Practice", defaultCount: 10, defaultDuration: 0, defaultNeg: 0 },
                     { id: "subject", label: lang === "hi" ? "विषयवार टेस्ट" : "Subject Test (25 Qs)", defaultCount: 25, defaultDuration: 20, defaultNeg: 0.25 },
                     { id: "mock", label: lang === "hi" ? "पूर्ण मॉक टेस्ट" : "Full Mock Test", defaultCount: 25, defaultDuration: 45, defaultNeg: 0.25 },
-                    { id: "speed", label: lang === "hi" ? "स्पीड ड्रिल" : "Speed Drill", defaultCount: 15, defaultDuration: 10, defaultNeg: 0.25 },
                   ].map((m) => (
                     <button
                       key={m.id}
