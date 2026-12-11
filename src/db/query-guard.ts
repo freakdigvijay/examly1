@@ -58,21 +58,9 @@ const GUARDED_DRIZZLE = Symbol("d1GuardedDrizzle");
 const requestBudgetStorage = new AsyncLocalStorage<RequestRowBudget>();
 const callerContextStorage = new AsyncLocalStorage<{ culprit: string; stackFrames: string[] }>();
 const blockedSqlSignatures = new Map<string, { culprit: string; reason: D1GuardFailureReason; detail: string }>();
-const explainPlanCache = new Map<string, { correlatedSubquery: boolean; fullScanTable: string | null; details: string[] }>();
 const recentAlerts: D1GuardAlert[] = [];
 
 const MAX_RECENT_ALERTS = 30;
-const MAX_EXPLAIN_CACHE = 400;
-const OPERATIONAL_TABLES = new Set([
-  "questions",
-  "exam_questions",
-  "test_attempts",
-  "users",
-  "sessions",
-  "ai_usage_logs",
-  "payment_orders",
-  "support_messages",
-]);
 
 export class D1RowLimitExceededError extends Error {
   readonly reason: D1GuardFailureReason;
@@ -349,81 +337,35 @@ function tripAndThrow(params: {
   });
 }
 
-function isDdlOrMetaQuery(sqlText: string): boolean {
-  return /^\s*(create|alter|drop|pragma|explain|begin|commit|rollback|savepoint|release|vacuum|analyze)\b/i.test(
-    sqlText
-  );
+function stripSqlStringLiterals(sqlText: string): string {
+  return sqlText.replace(/'(?:''|[^'])*'/g, "''");
 }
 
-function extractNumericLimit(sqlText: string): number | null {
-  const match = /\blimit\s+(\d+)\b/i.exec(sqlText);
-  if (!match) return null;
-  const n = Number(match[1]);
-  return Number.isFinite(n) ? n : null;
-}
-
-function extractNumericOffset(sqlText: string): number | null {
-  const match = /\boffset\s+(\d+)\b/i.exec(sqlText);
-  if (!match) return null;
-  const n = Number(match[1]);
-  return Number.isFinite(n) ? n : null;
-}
-
-async function inspectQueryPlanOnce(
-  rawBinding: AnyD1Database,
-  sqlText: string,
-  sqlSignature: string,
-  boundParams: unknown[]
-): Promise<{ correlatedSubquery: boolean; fullScanTable: string | null; details: string[] } | null> {
-  const cached = explainPlanCache.get(sqlSignature);
-  if (cached) return cached;
-
-  const trimmed = sqlText.trim();
-  if (!/^(select|with|update|delete)\b/i.test(trimmed)) return null;
-  if (trimmed === "SELECT 1" || /^select\s+1\s*;?$/i.test(trimmed)) return null;
-
-  try {
-    const rawPrep = (rawBinding as unknown as { prepare: (q: string) => RawD1PreparedStatement }).prepare(
-      `EXPLAIN QUERY PLAN ${trimmed}`
-    );
-    const explainStmt = boundParams.length > 0 ? rawPrep.bind(...boundParams) : rawPrep;
-    const res = await explainStmt.all<{ detail?: string }>();
-    const explainRows = (res?.results ?? []) as Array<{ detail?: string }>;
-    const details = explainRows.map((r) => String(r?.detail ?? "")).filter(Boolean);
-
-    const correlatedSubquery = details.some((d) => /CORRELATED\s+(SCALAR|LIST)\s+SUBQUERY/i.test(d));
-    let fullScanTable: string | null = null;
-    for (const d of details) {
-      const scanMatch = /^SCAN\s+([a-zA-Z0-9_]+)(?:\s|$)/i.exec(d);
-      if (scanMatch && !/USING\s+(?:COVERING\s+)?INDEX/i.test(d)) {
-        const tbl = scanMatch[1];
-        if (OPERATIONAL_TABLES.has(tbl.toLowerCase())) {
-          fullScanTable = tbl;
-          break;
-        }
-      }
-    }
-
-    const verdict = { correlatedSubquery, fullScanTable, details };
-    if (explainPlanCache.size >= MAX_EXPLAIN_CACHE) {
-      const oldestKey = explainPlanCache.keys().next().value;
-      if (oldestKey) explainPlanCache.delete(oldestKey);
-    }
-    explainPlanCache.set(sqlSignature, verdict);
-    return verdict;
-  } catch {
-    return null;
+function extractClauseNumericValue(sqlText: string, boundParams: unknown[], keyword: "limit" | "offset"): number | null {
+  const cleaned = stripSqlStringLiterals(sqlText);
+  const literalMatch = new RegExp(`\\b${keyword}\\s+(\\d+)\\b`, "i").exec(cleaned);
+  if (literalMatch) {
+    const n = Number(literalMatch[1]);
+    return Number.isFinite(n) ? n : null;
   }
+  const paramMatch = new RegExp(`\\b${keyword}\\s+\\?`, "i").exec(cleaned);
+  if (paramMatch && boundParams.length > 0) {
+    const prefix = cleaned.slice(0, paramMatch.index);
+    const paramIndex = (prefix.match(/\?/g) ?? []).length;
+    const rawVal = boundParams[paramIndex];
+    if (typeof rawVal === "number" && Number.isFinite(rawVal)) return rawVal;
+    if (typeof rawVal === "string" && /^\d+$/.test(rawVal)) return Number(rawVal);
+  }
+  return null;
 }
 
-async function runPreflightGuard(params: {
-  rawBinding: AnyD1Database;
+function runPreflightGuard(params: {
   sqlText: string;
-  boundParams: unknown[];
+  boundParams?: unknown[];
   culprit: string;
   stackFrames: string[];
-}): Promise<void> {
-  const { rawBinding, sqlText, boundParams, culprit, stackFrames } = params;
+}): void {
+  const { sqlText, boundParams = [], culprit, stackFrames } = params;
   const sqlPreview = sanitizeSqlPreview(sqlText);
   const sqlSignature = normalizeSqlSignature(sqlText);
 
@@ -442,8 +384,6 @@ async function runPreflightGuard(params: {
     });
   }
 
-  if (isDdlOrMetaQuery(sqlText)) return;
-
   const budget = requestBudgetStorage.getStore();
   if (budget && budget.totalRowsRead > budget.limit) {
     const culpritLabel = budget.topCulprit ? `${culprit} (heaviest earlier: ${budget.topCulprit.culprit})` : culprit;
@@ -461,7 +401,7 @@ async function runPreflightGuard(params: {
     });
   }
 
-  const limitVal = extractNumericLimit(sqlText);
+  const limitVal = extractClauseNumericValue(sqlText, boundParams, "limit");
   if (limitVal !== null && limitVal > MAX_D1_QUERY_ROWS) {
     tripAndThrow({
       reason: "PREFLIGHT_BLOCKED",
@@ -475,7 +415,7 @@ async function runPreflightGuard(params: {
     });
   }
 
-  const offsetVal = extractNumericOffset(sqlText);
+  const offsetVal = extractClauseNumericValue(sqlText, boundParams, "offset");
   if (offsetVal !== null && offsetVal > MAX_D1_QUERY_ROWS) {
     tripAndThrow({
       reason: "PREFLIGHT_BLOCKED",
@@ -486,31 +426,6 @@ async function runPreflightGuard(params: {
       rowsRead: 0,
       rowsWritten: 0,
       detail: `SQL OFFSET ${offsetVal.toLocaleString()} exceeds max safe row scan limit (${MAX_D1_QUERY_ROWS.toLocaleString()}).`,
-    });
-  }
-
-  const plan = await inspectQueryPlanOnce(rawBinding, sqlText, sqlSignature, boundParams);
-  if (plan?.correlatedSubquery) {
-    tripAndThrow({
-      reason: "PREFLIGHT_BLOCKED",
-      sqlSignature,
-      sqlPreview,
-      culprit,
-      stackFrames,
-      rowsRead: 0,
-      rowsWritten: 0,
-      detail: `Detected O(N^2) correlated subquery in query plan [${plan.details.join(" | ")}]. Stopped before execution.`,
-    });
-  }
-
-  if (plan?.fullScanTable && limitVal === null && !/\b(group\s+by|count\(|max\(|min\(|sum\()\b/i.test(sqlText)) {
-    logSoftWarning({
-      label: "SCAN-WARNING",
-      culprit,
-      rowsRead: 0,
-      rowsWritten: 0,
-      sqlPreview,
-      detail: `Unindexed full table SCAN on "${plan.fullScanTable}" without LIMIT (plan: ${plan.details.join(" | ")})`,
     });
   }
 }
@@ -643,7 +558,6 @@ interface TrackedStmtMeta {
 }
 
 function wrapPreparedStatement(
-  rawBinding: AnyD1Database,
   rawStmt: RawD1PreparedStatement,
   meta: TrackedStmtMeta
 ): RawD1PreparedStatement {
@@ -653,7 +567,7 @@ function wrapPreparedStatement(
     bind(...values: unknown[]) {
       const { culprit, stackFrames } = captureCallerCulprit(meta.prepCulprit, meta.prepFrames);
       const nextRaw = rawStmt.bind(...values);
-      return wrapPreparedStatement(rawBinding, nextRaw, {
+      return wrapPreparedStatement(nextRaw, {
         sqlText: meta.sqlText,
         boundParams: values,
         prepCulprit: culprit,
@@ -662,8 +576,7 @@ function wrapPreparedStatement(
     },
     async first<T = unknown>(colName?: string): Promise<T | null> {
       const { culprit, stackFrames } = captureCallerCulprit(meta.prepCulprit, meta.prepFrames);
-      await runPreflightGuard({
-        rawBinding,
+      runPreflightGuard({
         sqlText: meta.sqlText,
         boundParams: meta.boundParams,
         culprit,
@@ -681,8 +594,7 @@ function wrapPreparedStatement(
     },
     async run(): Promise<RawD1Result> {
       const { culprit, stackFrames } = captureCallerCulprit(meta.prepCulprit, meta.prepFrames);
-      await runPreflightGuard({
-        rawBinding,
+      runPreflightGuard({
         sqlText: meta.sqlText,
         boundParams: meta.boundParams,
         culprit,
@@ -700,8 +612,7 @@ function wrapPreparedStatement(
     },
     async all<T = unknown>(): Promise<RawD1Result & { results: T[] }> {
       const { culprit, stackFrames } = captureCallerCulprit(meta.prepCulprit, meta.prepFrames);
-      await runPreflightGuard({
-        rawBinding,
+      runPreflightGuard({
         sqlText: meta.sqlText,
         boundParams: meta.boundParams,
         culprit,
@@ -720,8 +631,7 @@ function wrapPreparedStatement(
     },
     async raw<T = unknown>(options?: { columnNames?: boolean }): Promise<T[]> {
       const { culprit, stackFrames } = captureCallerCulprit(meta.prepCulprit, meta.prepFrames);
-      await runPreflightGuard({
-        rawBinding,
+      runPreflightGuard({
         sqlText: meta.sqlText,
         boundParams: meta.boundParams,
         culprit,
@@ -791,7 +701,7 @@ export function wrapD1BindingWithGuard<T extends AnyD1Database>(binding: T): T {
         return (sqlText: string) => {
           const { culprit, stackFrames } = captureCallerCulprit();
           const rawStmt = rawPrepare(sqlText);
-          return wrapPreparedStatement(binding, rawStmt, {
+          return wrapPreparedStatement(rawStmt, {
             sqlText,
             boundParams: [],
             prepCulprit: culprit,
@@ -811,8 +721,7 @@ export function wrapD1BindingWithGuard<T extends AnyD1Database>(binding: T): T {
             metas.push(meta);
             nativeStmts.push(stmt && typeof stmt === "object" && RAW_STMT in stmt && stmt[RAW_STMT] ? stmt[RAW_STMT]! : stmt);
             if (meta) {
-              await runPreflightGuard({
-                rawBinding: binding,
+              runPreflightGuard({
                 sqlText: meta.sqlText,
                 boundParams: meta.boundParams,
                 culprit: meta.prepCulprit || culprit,
@@ -872,10 +781,8 @@ export function wrapD1BindingWithGuard<T extends AnyD1Database>(binding: T): T {
       if (prop === "exec" && rawExec) {
         return async (sqlText: string) => {
           const { culprit, stackFrames } = captureCallerCulprit();
-          await runPreflightGuard({
-            rawBinding: binding,
+          runPreflightGuard({
             sqlText,
-            boundParams: [],
             culprit,
             stackFrames,
           });

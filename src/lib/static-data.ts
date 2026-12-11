@@ -3,7 +3,7 @@ import path from "node:path";
 import { cache as reactCache } from "react";
 import { revalidateTag, unstable_cache } from "next/cache";
 import { eq } from "drizzle-orm";
-import { db, getD1Binding } from "@/db";
+import { db } from "@/db";
 import { catalogDocuments, type ExamDateItem, type VacancyRow, type SyllabusSection } from "@/db/schema";
 import categoriesBundle from "../../public/data/categories.json";
 import examsEnBundle from "../../public/data/exams-en.json";
@@ -204,7 +204,6 @@ const CATALOG_DOC_KEYS: Record<string, string> = {
 };
 
 const cache = new Map<string, unknown>();
-const ensuredBindingSet = new WeakSet<object>();
 
 export class StaticCatalogReadOnlyError extends Error {
   constructor(message = "Static JSON catalog (/public/data/*.json) is read-only in Cloudflare Workers runtime.") {
@@ -222,23 +221,6 @@ function resolveStaticDataFile(filename: string): string {
   return resolved;
 }
 
-export async function ensureCatalogDocumentsTable(): Promise<void> {
-  const binding = getD1Binding() as (ReturnType<typeof getD1Binding> & {
-    prepare?: (sql: string) => { run: () => Promise<unknown> };
-  }) | null;
-  if (!binding || typeof binding.prepare !== "function") return;
-  if (ensuredBindingSet.has(binding as unknown as object)) return;
-  try {
-    await binding
-      .prepare(
-        `CREATE TABLE IF NOT EXISTS "catalog_documents" ("key" TEXT PRIMARY KEY NOT NULL, "data" TEXT NOT NULL, "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000))`
-      )
-      .run();
-    ensuredBindingSet.add(binding as unknown as object);
-  } catch (err) {
-    console.warn("[static-data] Unable to ensure catalog_documents table:", err instanceof Error ? err.message : err);
-  }
-}
 
 function readBundleFallback<T>(filename: string, fallback: T, useMemoryCache = true): T {
   if (useMemoryCache && cache.has(filename)) return cache.get(filename) as T;
@@ -305,7 +287,6 @@ async function writeCatalogDoc<T>(filename: string, payload: T): Promise<void> {
     throw new Error(`Missing catalog key for: ${filename}`);
   }
 
-  await ensureCatalogDocumentsTable();
   await db
     .insert(catalogDocuments)
     .values({ key: docKey, data: payload, updatedAt: new Date() })

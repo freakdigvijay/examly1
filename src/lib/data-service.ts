@@ -17,100 +17,10 @@ import {
 } from "@/db/schema";
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { intIdToStaticQuestionId, questionIdToIntId } from "@/lib/question-ids";
-import { ensureCatalogDocumentsTable, getStaticAllQuestions } from "@/lib/static-data";
+import { getStaticAllQuestions } from "@/lib/static-data";
 import { ensureSeed } from "@/lib/seed";
 
-const SEQ_BACKFILL_MARKER_KEY = "seq-backfill-v2";
-let sequencesBackfilled = false;
-let sequenceBackfillPromise: Promise<void> | null = null;
-
-export async function ensureSequenceColumnsBackfilled(): Promise<void> {
-  if (sequencesBackfilled || !isD1Configured()) return;
-  if (sequenceBackfillPromise) return sequenceBackfillPromise;
-
-  sequenceBackfillPromise = (async () => {
-    try {
-      await ensureCatalogDocumentsTable();
-      // 1-row PK lookup in catalog_documents so cold isolates never scan `questions`
-      const markerRows = await db
-        .select({ key: catalogDocuments.key })
-        .from(catalogDocuments)
-        .where(eq(catalogDocuments.key, SEQ_BACKFILL_MARKER_KEY))
-        .limit(1);
-      if (markerRows.length > 0) {
-        sequencesBackfilled = true;
-        return;
-      }
-
-      const tableCheck = await db.all<{ name: string }>(
-        sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'questions' LIMIT 1`
-      );
-      if (tableCheck.length === 0) {
-        await ensureSeed();
-      }
-
-      await db.run(sql`ALTER TABLE questions ADD COLUMN subject_seq INTEGER NOT NULL DEFAULT 0`).catch(() => {});
-      await db.run(sql`ALTER TABLE questions ADD COLUMN global_seq INTEGER NOT NULL DEFAULT 0`).catch(() => {});
-
-      // Language-agnostic covering indexes so MAX(*_seq) & *_seq IN (...) always perform exact index seeks
-      await db.run(sql`CREATE INDEX IF NOT EXISTS idx_questions_global_seq_all ON questions(deleted, active, global_seq)`).catch(() => {});
-      await db.run(sql`CREATE INDEX IF NOT EXISTS idx_questions_subject_seq_all ON questions(subject_id, deleted, active, subject_seq)`).catch(() => {});
-      await db.run(sql`CREATE INDEX IF NOT EXISTS questions_topic_seq_idx ON questions(topic_id, deleted, active, topic_seq)`).catch(() => {});
-      await db.run(sql`CREATE INDEX IF NOT EXISTS idx_questions_global_seq ON questions(deleted, active, language, global_seq)`).catch(() => {});
-      await db.run(sql`CREATE INDEX IF NOT EXISTS idx_questions_subject_seq_v2 ON questions(subject_id, deleted, active, language, subject_seq)`).catch(() => {});
-      await db.run(sql`CREATE INDEX IF NOT EXISTS idx_questions_topic_seq_v2 ON questions(topic_id, deleted, active, language, topic_seq)`).catch(() => {});
-
-      // Single-pass O(N) ROW_NUMBER() backfill across all active questions (no language partitioning)
-      await db.run(sql`
-        WITH numbered AS (
-          SELECT
-            id,
-            ROW_NUMBER() OVER (ORDER BY rowid) AS g_seq,
-            ROW_NUMBER() OVER (PARTITION BY subject_id ORDER BY rowid) AS s_seq,
-            ROW_NUMBER() OVER (PARTITION BY topic_id ORDER BY rowid) AS t_seq
-          FROM questions
-          WHERE deleted = 0 AND active = 1
-        )
-        UPDATE questions
-        SET
-          global_seq = numbered.g_seq,
-          subject_seq = numbered.s_seq,
-          topic_seq = numbered.t_seq
-        FROM numbered
-        WHERE questions.id = numbered.id
-      `);
-
-      await db
-        .insert(catalogDocuments)
-        .values({
-          key: SEQ_BACKFILL_MARKER_KEY,
-          data: { version: 2, backfilledAt: new Date().toISOString() },
-          updatedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: catalogDocuments.key,
-          set: {
-            data: { version: 2, backfilledAt: new Date().toISOString() },
-            updatedAt: new Date(),
-          },
-        });
-
-      sequencesBackfilled = true;
-    } catch (err) {
-      sequenceBackfillPromise = null;
-      console.error("ensureSequenceColumnsBackfilled error:", err);
-      throw err;
-    }
-  })();
-
-  return sequenceBackfillPromise;
-}
-
 async function runD1WithSeedRetry<T>(fn: () => Promise<T>): Promise<T> {
-  await ensureSequenceColumnsBackfilled().catch((err) => {
-    const guardErr = unwrapD1RowLimitError(err);
-    if (guardErr) throw guardErr;
-  });
   try {
     return await fn();
   } catch (err) {
@@ -118,10 +28,6 @@ async function runD1WithSeedRetry<T>(fn: () => Promise<T>): Promise<T> {
     if (guardErr) throw guardErr;
     if (isD1Configured()) {
       await ensureSeed();
-      await ensureSequenceColumnsBackfilled().catch((seedErr) => {
-        const innerGuardErr = unwrapD1RowLimitError(seedErr);
-        if (innerGuardErr) throw innerGuardErr;
-      });
       return await fn();
     }
     throw err;
@@ -1849,7 +1755,6 @@ export async function invalidateQuestionIdPoolCache(): Promise<void> {
   localIdPoolFallback.clear();
 
   try {
-    await ensureCatalogDocumentsTable();
     await db
       .insert(catalogDocuments)
       .values({ key: QUESTION_ID_POOL_VERSION_KEY, data: { version: nextVersion }, updatedAt: new Date() })
@@ -2046,7 +1951,6 @@ async function computeAndStoreQuestionBankStats(
   };
 
   try {
-    await ensureCatalogDocumentsTable();
     await db
       .insert(catalogDocuments)
       .values({ key: QUESTION_STATS_DOC_KEY, data: doc, updatedAt: new Date() })
@@ -2228,101 +2132,6 @@ export function toQuestionSummaryDto(q: QuestionLike): AdminQuestionSummaryRow {
   };
 }
 
-let appStatsReadyPromise: Promise<void> | null = null;
-
-async function ensureAppStatsReady(): Promise<void> {
-  if (!isD1Configured()) return;
-  if (!appStatsReadyPromise) {
-    appStatsReadyPromise = (async () => {
-      await db.run(sql`
-        CREATE TABLE IF NOT EXISTS "app_stats" (
-          "id" INTEGER PRIMARY KEY NOT NULL CHECK ("id" = 1),
-          "total_questions" INTEGER NOT NULL DEFAULT 0,
-          "total_users" INTEGER NOT NULL DEFAULT 0,
-          "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
-        )
-      `);
-      await db.run(sql`
-        INSERT OR IGNORE INTO "app_stats" ("id", "total_questions", "total_users", "updated_at")
-        VALUES (
-          1,
-          (SELECT COUNT(*) FROM "questions" WHERE "deleted" = 0),
-          (SELECT COUNT(*) FROM "users"),
-          (unixepoch() * 1000)
-        )
-      `);
-      await db.run(sql`
-        CREATE TRIGGER IF NOT EXISTS "trg_questions_after_insert"
-        AFTER INSERT ON "questions"
-        WHEN NEW."deleted" = 0
-        BEGIN
-          UPDATE "app_stats"
-          SET "total_questions" = "total_questions" + 1,
-              "updated_at" = (unixepoch() * 1000)
-          WHERE "id" = 1;
-        END
-      `);
-      await db.run(sql`
-        CREATE TRIGGER IF NOT EXISTS "trg_questions_after_delete"
-        AFTER DELETE ON "questions"
-        WHEN OLD."deleted" = 0
-        BEGIN
-          UPDATE "app_stats"
-          SET "total_questions" = MAX(0, "total_questions" - 1),
-              "updated_at" = (unixepoch() * 1000)
-          WHERE "id" = 1;
-        END
-      `);
-      await db.run(sql`
-        CREATE TRIGGER IF NOT EXISTS "trg_questions_after_soft_delete"
-        AFTER UPDATE OF "deleted" ON "questions"
-        WHEN OLD."deleted" = 0 AND NEW."deleted" = 1
-        BEGIN
-          UPDATE "app_stats"
-          SET "total_questions" = MAX(0, "total_questions" - 1),
-              "updated_at" = (unixepoch() * 1000)
-          WHERE "id" = 1;
-        END
-      `);
-      await db.run(sql`
-        CREATE TRIGGER IF NOT EXISTS "trg_questions_after_restore"
-        AFTER UPDATE OF "deleted" ON "questions"
-        WHEN OLD."deleted" = 1 AND NEW."deleted" = 0
-        BEGIN
-          UPDATE "app_stats"
-          SET "total_questions" = "total_questions" + 1,
-              "updated_at" = (unixepoch() * 1000)
-          WHERE "id" = 1;
-        END
-      `);
-      await db.run(sql`
-        CREATE TRIGGER IF NOT EXISTS "trg_users_after_insert"
-        AFTER INSERT ON "users"
-        BEGIN
-          UPDATE "app_stats"
-          SET "total_users" = "total_users" + 1,
-              "updated_at" = (unixepoch() * 1000)
-          WHERE "id" = 1;
-        END
-      `);
-      await db.run(sql`
-        CREATE TRIGGER IF NOT EXISTS "trg_users_after_delete"
-        AFTER DELETE ON "users"
-        BEGIN
-          UPDATE "app_stats"
-          SET "total_users" = MAX(0, "total_users" - 1),
-              "updated_at" = (unixepoch() * 1000)
-          WHERE "id" = 1;
-        END
-      `);
-    })().catch((err) => {
-      appStatsReadyPromise = null;
-      throw err;
-    });
-  }
-  return appStatsReadyPromise;
-}
-
 /**
  * Single-row lookup on `app_stats WHERE id = 1` (costs 1 D1 row read).
  * Falls back to in-memory counting only when D1 binding is absent (local dev memory fallback).
@@ -2355,29 +2164,8 @@ export async function getAppStats(): Promise<{ totalQuestions: number; totalUser
         totalUsers: Number(rows[0].totalUsers ?? 0),
       };
     }
-  } catch {
-    // Table may not exist yet on an unmigrated D1 database; bootstrap once below
-  }
-
-  try {
-    await ensureAppStatsReady();
-    const rows = await db
-      .select({
-        totalQuestions: appStats.totalQuestions,
-        totalUsers: appStats.totalUsers,
-      })
-      .from(appStats)
-      .where(eq(appStats.id, 1))
-      .limit(1);
-
-    if (rows[0]) {
-      return {
-        totalQuestions: Number(rows[0].totalQuestions ?? 0),
-        totalUsers: Number(rows[0].totalUsers ?? 0),
-      };
-    }
   } catch (err) {
-    console.warn("[data-service] Failed to read/initialize app_stats:", err instanceof Error ? err.message : err);
+    console.warn("[data-service] Failed to read app_stats:", err instanceof Error ? err.message : err);
   }
 
   return { totalQuestions: 0, totalUsers: 0 };
