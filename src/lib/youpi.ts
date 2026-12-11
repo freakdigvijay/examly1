@@ -117,7 +117,7 @@ export function getDefaultPaymentSettings(): UpiSettings {
   return { upiVpa: fallbackVpa, payeeName: fallbackPayee, customQrDataUrl: null };
 }
 
-const SETTINGS_CACHE_TTL_MS = 60_000;
+const SETTINGS_CACHE_TTL_MS = 10 * 60_000; // 10 minutes
 let paymentSettingsCache: { value: UpiSettings; expiresAt: number } | null = null;
 let systemSettingsCache: { value: SystemSettings; expiresAt: number } | null = null;
 

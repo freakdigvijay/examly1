@@ -188,12 +188,12 @@ const CSV_MAPPING_FIELDS: Array<{
   required?: boolean;
   aliases: string[];
 }> = [
-  { key: "text", label: "Question Text (EN)", required: true, aliases: ["question", "question_en", "text", "question_text", "q", "title"] },
-  { key: "option_a", label: "Option A", required: true, aliases: ["option_a", "opt_a", "option1", "option_1", "a", "opt1"] },
-  { key: "option_b", label: "Option B", required: true, aliases: ["option_b", "opt_b", "option2", "option_2", "b", "opt2"] },
-  { key: "option_c", label: "Option C", required: true, aliases: ["option_c", "opt_c", "option3", "option_3", "c", "opt3"] },
-  { key: "option_d", label: "Option D", required: true, aliases: ["option_d", "opt_d", "option4", "option_4", "d", "opt4"] },
-  { key: "correct_answer", label: "Correct Answer", required: true, aliases: ["correct_answer", "correct", "answer", "ans", "correct_answers", "correct_option", "solution_key"] },
+  { key: "text", label: "Question Text (EN)", required: true, aliases: ["question", "question_en", "text", "question_text", "q", "title", "question_statement"] },
+  { key: "option_a", label: "Option A", required: true, aliases: ["option_a", "opt_a", "option1", "option_1", "opt_1", "a", "opt1"] },
+  { key: "option_b", label: "Option B", required: true, aliases: ["option_b", "opt_b", "option2", "option_2", "opt_2", "b", "opt2"] },
+  { key: "option_c", label: "Option C", required: true, aliases: ["option_c", "opt_c", "option3", "option_3", "opt_3", "c", "opt3"] },
+  { key: "option_d", label: "Option D", required: true, aliases: ["option_d", "opt_d", "option4", "option_4", "opt_4", "d", "opt4"] },
+  { key: "correct_answer", label: "Correct Answer", required: true, aliases: ["correct_answer", "correct", "answer", "ans", "correct_answers", "correct_option", "solution_key", "answer_key", "correct_ans", "key"] },
   { key: "subject", label: "Subject", aliases: ["subject", "subject_name", "category", "subject_title"] },
   { key: "topic", label: "Topic", aliases: ["topic", "topic_name", "chapter", "module"] },
   { key: "subtopic", label: "Subtopic", aliases: ["subtopic", "sub_topic"] },
@@ -207,10 +207,10 @@ const CSV_MAPPING_FIELDS: Array<{
   { key: "exam", label: "Exam (Optional)", aliases: ["exam", "exam_name", "examination"] },
   { key: "textHi", label: "Question Text (HI)", aliases: ["question_hi", "text_hi", "hindi_question"] },
   { key: "explanationHi", label: "Explanation (HI)", aliases: ["explanation_hi", "solution_hi"] },
-  { key: "option_a_hi", label: "Option A (HI)", aliases: ["option_a_hi", "opt_a_hi", "option1_hi"] },
-  { key: "option_b_hi", label: "Option B (HI)", aliases: ["option_b_hi", "opt_b_hi", "option2_hi"] },
-  { key: "option_c_hi", label: "Option C (HI)", aliases: ["option_c_hi", "opt_c_hi", "option3_hi"] },
-  { key: "option_d_hi", label: "Option D (HI)", aliases: ["option_d_hi", "opt_d_hi", "option4_hi"] },
+  { key: "option_a_hi", label: "Option A (HI)", aliases: ["option_a_hi", "opt_a_hi", "option1_hi", "opt_1_hi"] },
+  { key: "option_b_hi", label: "Option B (HI)", aliases: ["option_b_hi", "opt_b_hi", "option2_hi", "opt_2_hi"] },
+  { key: "option_c_hi", label: "Option C (HI)", aliases: ["option_c_hi", "opt_c_hi", "option3_hi", "opt_3_hi"] },
+  { key: "option_d_hi", label: "Option D (HI)", aliases: ["option_d_hi", "opt_d_hi", "option4_hi", "opt_4_hi"] },
   { key: "image", label: "Question Image URL", aliases: ["image", "question_image", "image_url"] },
   { key: "solutionImage", label: "Explanation Image URL", aliases: ["solution_image", "explanation_image"] },
 ];
@@ -380,7 +380,12 @@ function parseMappedCsvRows(
       get("option_d_hi"),
     ].filter(Boolean);
     const correctRaw = get("correct_answer");
-    const correctAnswers = parseAnswerIndices(correctRaw, options.length);
+    let correctAnswers = parseAnswerIndices(correctRaw, options.length);
+    if (!correctAnswers.length && correctRaw) {
+      const trimmedAns = correctRaw.trim().toLowerCase();
+      const matchIdx = options.findIndex((opt) => opt && opt.trim().toLowerCase() === trimmedAns);
+      if (matchIdx >= 0) correctAnswers = [matchIdx];
+    }
     const explanation = get("explanation") || "See solution key.";
     const explanationHi = get("explanationHi");
     const diffRaw = get("difficulty").toLowerCase();

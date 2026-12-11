@@ -225,6 +225,30 @@ export async function getGuestWorkspaceData() {
   };
 }
 
+const MOCK_TESTS_CACHE_TTL_MS = 5 * 60_000;
+let activeMockTestsCache: { value: Array<typeof mockTests.$inferSelect>; expiresAt: number } | null = null;
+
+export function invalidateActiveMockTestsCache() {
+  activeMockTestsCache = null;
+}
+
+export async function getCachedMockTests(isAdmin = false): Promise<Array<typeof mockTests.$inferSelect>> {
+  if (isAdmin) {
+    return db.select().from(mockTests).orderBy(desc(mockTests.createdAt)).limit(100);
+  }
+  if (activeMockTestsCache && Date.now() < activeMockTestsCache.expiresAt) {
+    return activeMockTestsCache.value;
+  }
+  const rows = await db
+    .select()
+    .from(mockTests)
+    .where(eq(mockTests.active, true))
+    .orderBy(desc(mockTests.createdAt))
+    .limit(100);
+  activeMockTestsCache = { value: rows, expiresAt: Date.now() + MOCK_TESTS_CACHE_TTL_MS };
+  return rows;
+}
+
 export async function getWorkspaceData() {
   // Check session first so anonymous guests reuse unstable_cache and never trigger per-request D1 reads
   const actual = await getUser();
@@ -267,9 +291,7 @@ export async function getWorkspaceData() {
       getSystemSettings({ allowCache: true }),
       getAiQuotaStatus(actual.id),
       db.select({ id: newsletterSubscribers.id }).from(newsletterSubscribers).where(eq(newsletterSubscribers.email, actual.email)).limit(1),
-      isAdmin
-        ? db.select().from(mockTests).orderBy(desc(mockTests.createdAt)).limit(100)
-        : db.select().from(mockTests).where(eq(mockTests.active, true)).orderBy(desc(mockTests.createdAt)).limit(100),
+      getCachedMockTests(isAdmin),
       isAdmin ? getAppStats() : Promise.resolve({ totalQuestions: 0, totalUsers: 0 }),
       getQuestionBankStats(staticAllQuestions),
       isAdmin ? getStaticUpdates() : Promise.resolve([]),

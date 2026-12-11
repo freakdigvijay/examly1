@@ -1581,9 +1581,22 @@ export async function resolveQuestionsByIds(
   return result;
 }
 
+const resolvedQuestionCache = new Map<number, { question: QuestionLike; cachedAt: number }>();
+const QUESTION_INT_CACHE_MAX_SIZE = 1000;
+const QUESTION_INT_CACHE_TTL_MS = 10 * 60_000; // 10 minutes
+
+export function invalidateQuestionIntCache(intId?: number) {
+  if (intId) {
+    resolvedQuestionCache.delete(intId);
+  } else {
+    resolvedQuestionCache.clear();
+  }
+}
+
 /**
  * Resolves integer bookmark/mistake IDs using deterministic static IDs + indexed `numeric_id` lookups.
  * Falls back to `WHERE numeric_id IS NULL` only if legacy un-numbered DB rows remain unresolved.
+ * Caches resolved question objects in-memory with TTL to eliminate redundant D1 reads across requests.
  */
 export async function resolveQuestionsByIntIds(
   intIds: number[],
@@ -1593,6 +1606,22 @@ export async function resolveQuestionsByIntIds(
   const resolved = new Map<number, QuestionLike>();
   if (!cleanInts.length) return resolved;
 
+  const now = Date.now();
+  const unCachedInts: number[] = [];
+
+  for (const intId of cleanInts) {
+    const cached = resolvedQuestionCache.get(intId);
+    if (cached && now - cached.cachedAt < QUESTION_INT_CACHE_TTL_MS) {
+      resolved.set(intId, cached.question);
+    } else {
+      unCachedInts.push(intId);
+    }
+  }
+
+  if (!unCachedInts.length) {
+    return resolved;
+  }
+
   const staticAll = staticAllInput ?? (await getStaticAllQuestions());
   const staticById = new Map(staticAll.map((q) => [q.id, q]));
 
@@ -1600,7 +1629,7 @@ export async function resolveQuestionsByIntIds(
   const staticIntPairs: Array<{ intId: number; qId: string }> = [];
   const nonStaticInts: number[] = [];
 
-  for (const intId of cleanInts) {
+  for (const intId of unCachedInts) {
     const staticId = intIdToStaticQuestionId(intId);
     if (staticId && staticById.has(staticId)) {
       staticCandidateIds.push(staticId);
@@ -1644,7 +1673,7 @@ export async function resolveQuestionsByIntIds(
     if (!resolved.has(num)) resolved.set(num, qLike);
   }
 
-  const stillMissing = cleanInts.filter((n) => !resolved.has(n));
+  const stillMissing = unCachedInts.filter((n) => !resolved.has(n));
   if (stillMissing.length > 0) {
     const legacyNullIds = await db
       .select({ id: questions.id })
@@ -1666,6 +1695,14 @@ export async function resolveQuestionsByIntIds(
         if (!resolved.has(hashed)) resolved.set(hashed, qLike);
       }
     }
+  }
+
+  for (const [intId, q] of resolved.entries()) {
+    if (resolvedQuestionCache.size > QUESTION_INT_CACHE_MAX_SIZE) {
+      const oldestKey = resolvedQuestionCache.keys().next().value;
+      if (oldestKey !== undefined) resolvedQuestionCache.delete(oldestKey);
+    }
+    resolvedQuestionCache.set(intId, { question: q, cachedAt: now });
   }
 
   return resolved;

@@ -5,7 +5,7 @@ import { users, questions, examQuestions, testAttempts, newsletterSubscribers, m
 import { eq, and, inArray, desc, or, sql } from "drizzle-orm";
 import { ensureSeed, slugify } from "@/lib/seed";
 import { getUser, createSession, clearSession, hashPassword, verifyPassword, createPasswordReset, resetPassword } from "@/lib/auth";
-import { getWorkspaceData, safeUser, fullTestQuestion, type QuestionLike } from "@/lib/workspace";
+import { getWorkspaceData, safeUser, fullTestQuestion, invalidateActiveMockTestsCache, type QuestionLike } from "@/lib/workspace";
 import { savePaymentSettings, validateCustomQrInput, validateUpiVpa, isUserAdFree, getSystemSettings, saveSystemSettings } from "@/lib/youpi";
 import {
   getStaticAllQuestions,
@@ -964,7 +964,46 @@ async function buildStartedTestSession({
     ...(isGuest ? { isLocalOnly: true } : {}),
   };
 
+  cacheAttemptForGrading(attempt.id, picked);
+
   return { attempt, picked };
+}
+
+const attemptGradingCache = new Map<string, { questions: GradingQuestionInput[]; expiresAt: number }>();
+const ATTEMPT_GRADING_CACHE_MAX_SIZE = 500;
+const ATTEMPT_GRADING_CACHE_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+
+function cacheAttemptForGrading(attemptId: string, picked: QuestionLike[]) {
+  if (!attemptId || !picked.length) return;
+  if (attemptGradingCache.size > ATTEMPT_GRADING_CACHE_MAX_SIZE) {
+    const oldestKey = attemptGradingCache.keys().next().value;
+    if (oldestKey !== undefined) attemptGradingCache.delete(oldestKey);
+  }
+  const gradingList: GradingQuestionInput[] = picked.map((q) => ({
+    id: q.id,
+    numericId: q.numericId,
+    options: q.options,
+    correctAnswers: q.correctAnswers,
+    marks: q.marks,
+    negativeMarks: q.negativeMarks,
+    active: q.active,
+    deleted: q.deleted,
+  }));
+  attemptGradingCache.set(attemptId, {
+    questions: gradingList,
+    expiresAt: Date.now() + ATTEMPT_GRADING_CACHE_TTL_MS,
+  });
+}
+
+function getCachedAttemptForGrading(attemptId: string): GradingQuestionInput[] | null {
+  if (!attemptId) return null;
+  const entry = attemptGradingCache.get(attemptId);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    attemptGradingCache.delete(attemptId);
+    return null;
+  }
+  return entry.questions;
 }
 
 export async function GET() {
@@ -1107,7 +1146,10 @@ export async function POST(request: NextRequest) {
 
       const rawExamId = meta.examId ? String(meta.examId).trim() : body.examId ? String(body.examId).trim() : null;
       const cleanExamId = rawExamId && UUID_RE.test(rawExamId) ? rawExamId : null;
-      const selectedQuestions = await resolveQuestionsForGrading(questionIds, cleanExamId);
+      const cleanAttemptId = body.attemptId ? String(body.attemptId).trim() : "";
+      const cachedGrading = cleanAttemptId ? getCachedAttemptForGrading(cleanAttemptId) : null;
+      const selectedQuestions = cachedGrading || (await resolveQuestionsForGrading(questionIds, cleanExamId));
+      if (cleanAttemptId) attemptGradingCache.delete(cleanAttemptId);
       if (!selectedQuestions.length) {
         return error("No valid questions found for this guest submission.", 400);
       }
@@ -1431,7 +1473,10 @@ export async function POST(request: NextRequest) {
 
       const rawExamId = meta.examId ? String(meta.examId).trim() : body.examId ? String(body.examId).trim() : null;
       const cleanExamId = rawExamId && UUID_RE.test(rawExamId) ? rawExamId : null;
-      const selectedQuestions = await resolveQuestionsForGrading(questionIds, cleanExamId);
+      const cleanAttemptId = body.attemptId ? String(body.attemptId).trim() : "";
+      const cachedGrading = cleanAttemptId ? getCachedAttemptForGrading(cleanAttemptId) : null;
+      const selectedQuestions = cachedGrading || (await resolveQuestionsForGrading(questionIds, cleanExamId));
+      if (cleanAttemptId) attemptGradingCache.delete(cleanAttemptId);
 
       if (!selectedQuestions.length) {
         return error("No valid questions found for this submission.", 400);
@@ -2741,11 +2786,12 @@ export async function POST(request: NextRequest) {
           await saveStaticCatalog(updatedCatalogForPatch);
         }
 
-        // Batched pre-insert lookups (once before insert loops) for topic_seq and existing exam_questions order
+        // Batched pre-insert lookups (once before insert loops) for topic_seq, subject_seq, global_seq, and existing exam_questions order
         const uniqueTopics = Array.from(new Set(prepared.map((p) => p.insertRow.topicId ?? null)));
+        const uniqueSubjects = Array.from(new Set(prepared.map((p) => p.insertRow.subjectId).filter(Boolean)));
         const linkExamIds = Array.from(new Set(prepared.map((p) => p.linkExamId).filter((id): id is string => Boolean(id))));
 
-        const [nextSeqByTopic, maxOrderRows] = await Promise.all([
+        const [nextSeqByTopic, maxOrderRows, maxSubRows, maxGlobRows] = await Promise.all([
           getNextTopicSeqBatch(uniqueTopics),
           linkExamIds.length > 0
             ? (async () => {
@@ -2765,6 +2811,27 @@ export async function POST(request: NextRequest) {
                 return collected;
               })()
             : Promise.resolve([] as Array<{ examId: string; maxOrder: number }>),
+          uniqueSubjects.length > 0
+            ? (async () => {
+                const collected: Array<{ subjectId: string; maxSeq: number }> = [];
+                for (let i = 0; i < uniqueSubjects.length; i += 80) {
+                  const chunk = uniqueSubjects.slice(i, i + 80);
+                  const part = await db
+                    .select({
+                      subjectId: questions.subjectId,
+                      maxSeq: sql<number>`COALESCE(MAX(${questions.subjectSeq}), 0)`,
+                    })
+                    .from(questions)
+                    .where(inArray(questions.subjectId, chunk))
+                    .groupBy(questions.subjectId);
+                  collected.push(...part);
+                }
+                return collected;
+              })()
+            : Promise.resolve([] as Array<{ subjectId: string; maxSeq: number }>),
+          db
+            .select({ maxSeq: sql<number>`COALESCE(MAX(${questions.globalSeq}), 0)` })
+            .from(questions),
         ]);
 
         const maxOrderByExam = new Map<string, number>();
@@ -2772,19 +2839,34 @@ export async function POST(request: NextRequest) {
           maxOrderByExam.set(r.examId, Number(r.maxOrder) || 0);
         }
 
+        const nextSeqBySubject = new Map<string, number>();
+        for (const r of maxSubRows) {
+          nextSeqBySubject.set(r.subjectId, Number(r.maxSeq) || 0);
+        }
+        let nextGlobalSeq = Number(maxGlobRows[0]?.maxSeq) || 0;
+
         for (const item of prepared) {
           const tKey = item.insertRow.topicId ?? "__null__";
           const seq = nextSeqByTopic.get(tKey) ?? 1;
           nextSeqByTopic.set(tKey, seq + 1);
           item.insertRow.topicSeq = seq;
+
+          const sKey = item.insertRow.subjectId;
+          const sSeq = (nextSeqBySubject.get(sKey) ?? 0) + 1;
+          nextSeqBySubject.set(sKey, sSeq);
+          item.insertRow.subjectSeq = sSeq;
+
+          nextGlobalSeq += 1;
+          item.insertRow.globalSeq = nextGlobalSeq;
         }
 
         const insertedQs: Array<typeof questions.$inferSelect> = [];
         const mappingsToCreate: Array<typeof examQuestions.$inferInsert> = [];
         try {
-          // Chunk by 4 rows to stay under Cloudflare D1's 100 bound-parameter limit per statement
-          for (let i = 0; i < prepared.length; i += 4) {
-            const chunk = prepared.slice(i, i + 4);
+          // Chunk by 2 rows to stay strictly under Cloudflare D1's 100 bound-parameter limit per statement
+          // (each question row has 27 bound parameters; 2 * 27 = 54 parameters <= 100, whereas 4 * 27 = 108 exceeds 100)
+          for (let i = 0; i < prepared.length; i += 2) {
+            const chunk = prepared.slice(i, i + 2);
             const rows = await db.insert(questions).values(chunk.map((c) => c.insertRow)).returning();
             insertedQs.push(...rows);
           }
@@ -3202,6 +3284,7 @@ export async function POST(request: NextRequest) {
             .where(eq(mockTests.id, rawId))
             .returning();
           invalidateQuestionStatsCache();
+          invalidateActiveMockTestsCache();
           return NextResponse.json({ ok: true, mockTest: updated });
         }
 
@@ -3225,6 +3308,7 @@ export async function POST(request: NextRequest) {
           })
           .returning();
         invalidateQuestionStatsCache();
+        invalidateActiveMockTestsCache();
         return NextResponse.json({ ok: true, mockTest: created });
       }
 
@@ -3234,6 +3318,7 @@ export async function POST(request: NextRequest) {
         const active = Boolean(body.active);
         await db.update(mockTests).set({ active, updatedAt: new Date() }).where(eq(mockTests.id, rawId));
         invalidateQuestionStatsCache();
+        invalidateActiveMockTestsCache();
         return NextResponse.json({ ok: true });
       }
 
@@ -3242,6 +3327,7 @@ export async function POST(request: NextRequest) {
         if (!UUID_RE.test(rawId)) return error("Invalid Mock Test ID.");
         await db.delete(mockTests).where(eq(mockTests.id, rawId));
         invalidateQuestionStatsCache();
+        invalidateActiveMockTestsCache();
         return NextResponse.json({ ok: true });
       }
     }
