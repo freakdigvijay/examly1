@@ -75,6 +75,12 @@ export function mergeCategoryLists(
   return Array.from(byId.values()).filter((c) => !c.deleted);
 }
 
+export type ExamSubjectWeightage = {
+  subjectId: string;
+  percentage: number;
+  excludedSubtopics?: string[];
+};
+
 export type Exam = {
   id: string;
   name: string;
@@ -84,6 +90,7 @@ export type Exam = {
   icon: string;
   color: string;
   defaultNegativeMark?: number;
+  subjectWeightages?: ExamSubjectWeightage[];
   active: boolean;
   deleted?: boolean;
 };

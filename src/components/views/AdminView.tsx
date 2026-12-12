@@ -52,6 +52,7 @@ import {
   type Exam,
   type ExamPost,
   type ExamQuestionMapping,
+  type ExamSubjectWeightage,
   type Question,
   type Subject,
   type Topic,
@@ -63,6 +64,7 @@ export type AdminFormState = {
   category: string;
   description: string;
   defaultNegativeMark: number;
+  subjectWeightages: ExamSubjectWeightage[];
   examId: string;
   subjectId: string;
   text: string;
@@ -648,6 +650,8 @@ export default function AdminView({
 
   // Examinations + Exam Question Builder
   const [examSearch, setExamSearch] = useState("");
+  const [examSubjectPickId, setExamSubjectPickId] = useState("");
+  const [customExcludedSubtopicDraft, setCustomExcludedSubtopicDraft] = useState<Record<string, string>>({});
   const [builderExamId, setBuilderExamId] = useState("");
   const [builderTab, setBuilderTab] = useState<"assigned" | "pick">("assigned");
   const [pickerSubjectId, setPickerSubjectId] = useState("");
@@ -932,6 +936,45 @@ export default function AdminView({
         `${e.name} ${e.category} ${e.description || ""}`.toLowerCase().includes(examSearch.toLowerCase())
       ),
     [data.exams, examSearch]
+  );
+
+  const subtopicsBySubjectId = useMemo(() => {
+    const map = new Map<string, string[]>();
+    const seenBySub = new Map<string, Set<string>>();
+    const addSubtopic = (subId: string, raw: string | null | undefined) => {
+      const trimmed = String(raw ?? "").trim();
+      if (!trimmed) return;
+      const lower = trimmed.toLowerCase();
+      const seen = seenBySub.get(subId) ?? new Set<string>();
+      if (seen.has(lower)) return;
+      seen.add(lower);
+      seenBySub.set(subId, seen);
+      const list = map.get(subId) ?? [];
+      list.push(trimmed);
+      map.set(subId, list);
+    };
+    for (const tp of data.topics) {
+      for (const st of tp.subtopics ?? []) addSubtopic(tp.subjectId, st);
+    }
+    for (const q of discoveredQuestions) {
+      if (q.subtopic) addSubtopic(q.subjectId, q.subtopic);
+    }
+    return map;
+  }, [data.topics, discoveredQuestions]);
+
+  const examWeightageEligibleSubjects = useMemo(() => {
+    const selectedIds = new Set((adminForm.subjectWeightages ?? []).map((w) => w.subjectId));
+    return data.subjects.filter(
+      (s) => !s.deleted && (!s.examId || s.examId === adminForm.id || selectedIds.has(s.id))
+    );
+  }, [data.subjects, adminForm.id, adminForm.subjectWeightages]);
+
+  const examWeightageTotalPct = useMemo(
+    () =>
+      Math.round(
+        (adminForm.subjectWeightages ?? []).reduce((sum, w) => sum + (Number(w.percentage) || 0), 0) * 100
+      ) / 100,
+    [adminForm.subjectWeightages]
   );
 
   // Subject & Topic Directory groups
@@ -1925,6 +1968,274 @@ export default function AdminView({
                 ))}
               </select>
             </label>
+            <div className="exam-weightage-box">
+              <div className="exam-weightage-head">
+                <strong>Subject-Wise Weightage &amp; Subtopic Filter (Optional)</strong>
+                <div className="exam-weightage-actions">
+                  {adminForm.subjectWeightages.length > 0 && (
+                    <>
+                      <span
+                        className={`tag ${
+                          Math.abs(examWeightageTotalPct - 100) < 0.01
+                            ? "success"
+                            : examWeightageTotalPct > 0
+                              ? "warning"
+                              : "danger"
+                        }`}
+                      >
+                        Total: {examWeightageTotalPct}%
+                      </span>
+                      <button
+                        type="button"
+                        className="text-link-btn"
+                        onClick={() => {
+                          setAdminForm((f) => {
+                            const count = f.subjectWeightages.length;
+                            if (!count) return f;
+                            const base = Math.floor((10000 / count)) / 100;
+                            const remainder = Math.round((100 - base * count) * 100) / 100;
+                            return {
+                              ...f,
+                              subjectWeightages: f.subjectWeightages.map((w, idx) => ({
+                                ...w,
+                                percentage: idx === 0 ? Math.round((base + remainder) * 100) / 100 : base,
+                              })),
+                            };
+                          });
+                        }}
+                      >
+                        Split Evenly (100%)
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="exam-weightage-add">
+                <select
+                  value={examSubjectPickId}
+                  onChange={(e) => setExamSubjectPickId(e.target.value)}
+                >
+                  <option value="">Select subject to add weightage / exclude subtopics...</option>
+                  {examWeightageEligibleSubjects
+                    .filter((s) => !adminForm.subjectWeightages.some((w) => w.subjectId === s.id))
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {subjectDisplayLabel(s)}
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  disabled={!examSubjectPickId}
+                  onClick={() => {
+                    if (!examSubjectPickId) return;
+                    setAdminForm((f) => {
+                      if (f.subjectWeightages.some((w) => w.subjectId === examSubjectPickId)) return f;
+                      const currentSum = f.subjectWeightages.reduce((n, w) => n + (Number(w.percentage) || 0), 0);
+                      const remainingPct = Math.max(0, Math.round((100 - currentSum) * 100) / 100);
+                      return {
+                        ...f,
+                        subjectWeightages: [
+                          ...f.subjectWeightages,
+                          {
+                            subjectId: examSubjectPickId,
+                            percentage: f.subjectWeightages.length === 0 ? 100 : remainingPct,
+                            excludedSubtopics: [],
+                          },
+                        ],
+                      };
+                    });
+                    setExamSubjectPickId("");
+                  }}
+                >
+                  <Plus size={14} /> Add Subject
+                </button>
+              </div>
+
+              {adminForm.subjectWeightages.length > 0 ? (
+                <div className="exam-weightage-list">
+                  {adminForm.subjectWeightages.map((w) => {
+                    const subObj = subjectMap.get(w.subjectId);
+                    const knownSubtopics = subtopicsBySubjectId.get(w.subjectId) ?? [];
+                    const excludedList = w.excludedSubtopics ?? [];
+                    const excludedLower = new Set(excludedList.map((st) => st.trim().toLowerCase()));
+                    const allChipsMap = new Map<string, string>();
+                    for (const st of knownSubtopics) allChipsMap.set(st.trim().toLowerCase(), st);
+                    for (const st of excludedList) {
+                      const k = st.trim().toLowerCase();
+                      if (k && !allChipsMap.has(k)) allChipsMap.set(k, st);
+                    }
+                    const allSubtopicChips = Array.from(allChipsMap.values());
+                    const customDraft = customExcludedSubtopicDraft[w.subjectId] ?? "";
+
+                    const toggleSubtopic = (subtopicLabel: string) => {
+                      const targetLower = subtopicLabel.trim().toLowerCase();
+                      setAdminForm((f) => ({
+                        ...f,
+                        subjectWeightages: f.subjectWeightages.map((item) => {
+                          if (item.subjectId !== w.subjectId) return item;
+                          const prev = item.excludedSubtopics ?? [];
+                          const exists = prev.some((st) => st.trim().toLowerCase() === targetLower);
+                          return {
+                            ...item,
+                            excludedSubtopics: exists
+                              ? prev.filter((st) => st.trim().toLowerCase() !== targetLower)
+                              : [...prev, subtopicLabel.trim()],
+                          };
+                        }),
+                      }));
+                    };
+
+                    const addCustomExcluded = () => {
+                      const items = customDraft
+                        .split(",")
+                        .map((x) => x.trim())
+                        .filter(Boolean);
+                      if (!items.length) return;
+                      setAdminForm((f) => ({
+                        ...f,
+                        subjectWeightages: f.subjectWeightages.map((item) => {
+                          if (item.subjectId !== w.subjectId) return item;
+                          const prev = item.excludedSubtopics ?? [];
+                          const seen = new Set(prev.map((st) => st.trim().toLowerCase()));
+                          const next = [...prev];
+                          for (const st of items) {
+                            if (!seen.has(st.toLowerCase())) {
+                              seen.add(st.toLowerCase());
+                              next.push(st);
+                            }
+                          }
+                          return { ...item, excludedSubtopics: next };
+                        }),
+                      }));
+                      setCustomExcludedSubtopicDraft((d) => ({ ...d, [w.subjectId]: "" }));
+                    };
+
+                    return (
+                      <div className="exam-weightage-card" key={w.subjectId}>
+                        <div className="exam-weightage-row">
+                          <strong>{subObj ? subjectDisplayLabel(subObj) : w.subjectId}</strong>
+                          <label className="exam-weightage-pct">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step="any"
+                              value={w.percentage}
+                              onChange={(e) => {
+                                const val = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+                                setAdminForm((f) => ({
+                                  ...f,
+                                  subjectWeightages: f.subjectWeightages.map((item) =>
+                                    item.subjectId === w.subjectId ? { ...item, percentage: val } : item
+                                  ),
+                                }));
+                              }}
+                            />
+                            <span>%</span>
+                          </label>
+                          <button
+                            type="button"
+                            className="icon-button"
+                            title="Remove subject from weightage"
+                            onClick={() =>
+                              setAdminForm((f) => ({
+                                ...f,
+                                subjectWeightages: f.subjectWeightages.filter((item) => item.subjectId !== w.subjectId),
+                              }))
+                            }
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+
+                        <div className="exam-subtopic-section">
+                          <div className="exam-subtopic-label">
+                            <span>
+                              Subtopics ({Math.max(0, allSubtopicChips.length - excludedList.length)} active
+                              {excludedList.length > 0 ? ` · ${excludedList.length} removed for this exam` : ""})
+                            </span>
+                            {excludedList.length > 0 && (
+                              <button
+                                type="button"
+                                className="text-link-btn"
+                                onClick={() =>
+                                  setAdminForm((f) => ({
+                                    ...f,
+                                    subjectWeightages: f.subjectWeightages.map((item) =>
+                                      item.subjectId === w.subjectId ? { ...item, excludedSubtopics: [] } : item
+                                    ),
+                                  }))
+                                }
+                              >
+                                Restore all
+                              </button>
+                            )}
+                          </div>
+                          {allSubtopicChips.length > 0 && (
+                            <div className="chip-list">
+                              {allSubtopicChips.map((st) => {
+                                const isRemoved = excludedLower.has(st.trim().toLowerCase());
+                                return (
+                                  <button
+                                    type="button"
+                                    key={st}
+                                    className={`filter-chip ${isRemoved ? "excluded" : "chosen"}`}
+                                    title={isRemoved ? "Click to restore subtopic for this exam" : "Click to remove subtopic from this exam"}
+                                    onClick={() => toggleSubtopic(st)}
+                                  >
+                                    {isRemoved ? <X size={12} /> : <Check size={12} />} {st}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                          <div className="exam-subtopic-custom">
+                            <input
+                              placeholder="Type subtopic to remove for this exam (optional)"
+                              value={customDraft}
+                              onChange={(e) =>
+                                setCustomExcludedSubtopicDraft((d) => ({ ...d, [w.subjectId]: e.target.value }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  addCustomExcluded();
+                                }
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              disabled={!customDraft.trim()}
+                              onClick={addCustomExcluded}
+                            >
+                              Remove Subtopic
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="exam-weightage-hint">
+                  Leave empty to use default exam question distribution. Add subjects to control question % ratio and remove specific subtopics for this exam only.
+                </p>
+              )}
+
+              {adminForm.subjectWeightages.length > 0 && (
+                <p className="exam-weightage-hint">
+                  {Math.abs(examWeightageTotalPct - 100) < 0.01
+                    ? "Exact 100% ratio configured — applies only when students take a test for this exam."
+                    : examWeightageTotalPct > 0
+                      ? `Current sum is ${examWeightageTotalPct}% — weights will scale proportionally to 100% when starting a test for this exam.`
+                      : "Assign at least one subject percentage above 0% before saving."}
+                </p>
+              )}
+            </div>
+
             <div className="admin-form-actions">
               <button
                 className="btn btn-primary"
@@ -1932,7 +2243,16 @@ export default function AdminView({
                 onClick={() =>
                   run(async () => {
                     await post({ action: "adminExam", ...adminForm });
-                    setAdminForm((f) => ({ ...f, name: "", description: "", defaultNegativeMark: 0.25, id: "" }));
+                    setAdminForm((f) => ({
+                      ...f,
+                      name: "",
+                      description: "",
+                      defaultNegativeMark: 0.25,
+                      subjectWeightages: [],
+                      id: "",
+                    }));
+                    setCustomExcludedSubtopicDraft({});
+                    setExamSubjectPickId("");
                     await load();
                     setNotice("Examination saved. Click \"Add from Question Bank\" on any exam to assign questions.");
                   })
@@ -1952,7 +2272,18 @@ export default function AdminView({
                   <button
                     type="button"
                     className="btn btn-outline"
-                    onClick={() => setAdminForm((f) => ({ ...f, id: "", name: "", description: "", defaultNegativeMark: 0.25 }))}
+                    onClick={() => {
+                      setAdminForm((f) => ({
+                        ...f,
+                        id: "",
+                        name: "",
+                        description: "",
+                        defaultNegativeMark: 0.25,
+                        subjectWeightages: [],
+                      }));
+                      setCustomExcludedSubtopicDraft({});
+                      setExamSubjectPickId("");
+                    }}
                   >
                     Cancel
                   </button>
@@ -1977,12 +2308,21 @@ export default function AdminView({
               const delKey = `exam:${e.id}`;
               const mappedCount = data.examQuestionCounts?.[e.id] ?? 0;
               const examNegRatio = resolveExamDefaultNegativeMark(e, 0.25);
+              const weightageCount = e.subjectWeightages?.filter((w) => w.percentage > 0).length ?? 0;
+              const excludedSubtopicCount = (e.subjectWeightages ?? []).reduce(
+                (n, w) => n + (w.excludedSubtopics?.length ?? 0),
+                0
+              );
               return (
                 <div className="admin-list-row exam-row-enhanced" key={e.id}>
                   <span className={`exam-icon ${e.color}`}><BookOpen size={18} /></span>
                   <div>
                     <strong>{e.name}</strong>
-                    <small>{e.category} · {mappedCount} question{mappedCount === 1 ? "" : "s"} · {formatNegativeMarkTag(examNegRatio)}</small>
+                    <small>
+                      {e.category} · {mappedCount} question{mappedCount === 1 ? "" : "s"} · {formatNegativeMarkTag(examNegRatio)}
+                      {weightageCount > 0 ? ` · ${weightageCount} weighted subject${weightageCount === 1 ? "" : "s"}` : ""}
+                      {excludedSubtopicCount > 0 ? ` · ${excludedSubtopicCount} subtopic${excludedSubtopicCount === 1 ? "" : "s"} removed` : ""}
+                    </small>
                   </div>
                   <button
                     type="button"
@@ -1995,7 +2335,7 @@ export default function AdminView({
                   <button
                     className="icon-button"
                     title="Edit"
-                    onClick={() =>
+                    onClick={() => {
                       setAdminForm((f) => ({
                         ...f,
                         id: e.id,
@@ -2003,8 +2343,15 @@ export default function AdminView({
                         category: e.category,
                         description: e.description || "",
                         defaultNegativeMark: examNegRatio,
-                      }))
-                    }
+                        subjectWeightages: (e.subjectWeightages ?? []).map((w) => ({
+                          subjectId: w.subjectId,
+                          percentage: w.percentage,
+                          excludedSubtopics: [...(w.excludedSubtopics ?? [])],
+                        })),
+                      }));
+                      setCustomExcludedSubtopicDraft({});
+                      setExamSubjectPickId("");
+                    }}
                   >
                     <Pencil size={16} />
                   </button>

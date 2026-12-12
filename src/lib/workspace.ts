@@ -141,7 +141,7 @@ export function buildGuestWorkspaceData(
     user: null,
     previewUser: null,
     categories: [] as Array<{ id: string; name: string; slug: string; description: string | null; active: boolean; deleted?: boolean }>,
-    exams: [] as Array<{ id: string; name: string; slug: string; category: string; description: string | null; icon: string; color: string; active: boolean; deleted?: boolean; createdAt: string }>,
+    exams: [] as Array<{ id: string; name: string; slug: string; category: string; description: string | null; icon: string; color: string; defaultNegativeMark?: number; subjectWeightages?: Array<{ subjectId: string; percentage: number; excludedSubtopics?: string[] }>; active: boolean; deleted?: boolean; createdAt: string }>,
     subjects: [] as Array<{ id: string; examId: string | null; name: string; deleted?: boolean }>,
     topics: [] as Array<{ id: string; subjectId: string; name: string; subtopics?: string[]; deleted?: boolean }>,
     examQuestions: [] as Array<{ id: string; examId: string; questionId: string; questionOrder: number; marksOverride: number | null; negativeMarksOverride: number | null }>,
@@ -233,20 +233,38 @@ export function invalidateActiveMockTestsCache() {
 }
 
 export async function getCachedMockTests(isAdmin = false): Promise<Array<typeof mockTests.$inferSelect>> {
-  if (isAdmin) {
-    return db.select().from(mockTests).orderBy(desc(mockTests.createdAt)).limit(100);
+  const fetchMockTests = async () => {
+    if (isAdmin) {
+      return db.select().from(mockTests).orderBy(desc(mockTests.createdAt)).limit(100);
+    }
+    if (activeMockTestsCache && Date.now() < activeMockTestsCache.expiresAt) {
+      return activeMockTestsCache.value;
+    }
+    const rows = await db
+      .select()
+      .from(mockTests)
+      .where(eq(mockTests.active, true))
+      .orderBy(desc(mockTests.createdAt))
+      .limit(100);
+    activeMockTestsCache = { value: rows, expiresAt: Date.now() + MOCK_TESTS_CACHE_TTL_MS };
+    return rows;
+  };
+
+  try {
+    return await fetchMockTests();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/no such table/i.test(msg)) {
+      try {
+        await ensureSeed();
+        return await fetchMockTests();
+      } catch {
+        return [];
+      }
+    }
+    console.warn("[workspace] Unable to query mock_tests:", msg);
+    return [];
   }
-  if (activeMockTestsCache && Date.now() < activeMockTestsCache.expiresAt) {
-    return activeMockTestsCache.value;
-  }
-  const rows = await db
-    .select()
-    .from(mockTests)
-    .where(eq(mockTests.active, true))
-    .orderBy(desc(mockTests.createdAt))
-    .limit(100);
-  activeMockTestsCache = { value: rows, expiresAt: Date.now() + MOCK_TESTS_CACHE_TTL_MS };
-  return rows;
 }
 
 export async function getWorkspaceData() {

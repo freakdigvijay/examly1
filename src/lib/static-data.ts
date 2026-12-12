@@ -24,6 +24,12 @@ export type StaticCategory = {
   deleted?: boolean;
 };
 
+export type ExamSubjectWeightage = {
+  subjectId: string;
+  percentage: number;
+  excludedSubtopics?: string[];
+};
+
 export type StaticExam = {
   id: string;
   name: string;
@@ -33,6 +39,7 @@ export type StaticExam = {
   icon: string;
   color: string;
   defaultNegativeMark?: number;
+  subjectWeightages?: ExamSubjectWeightage[];
   active: boolean;
   deleted?: boolean;
   createdAt: string;

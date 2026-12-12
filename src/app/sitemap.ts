@@ -1,12 +1,12 @@
 import type { MetadataRoute } from "next";
+import { ALL_RAJASTHAN_SLUGS, RAJASTHAN_HUB_SLUG } from "@/lib/rajasthan-seo";
+import { getSiteUrl } from "@/lib/seo";
 import { getStaticCatalog, getStaticUpdates, slugify } from "@/lib/static-data";
 
 export const dynamic = "force-dynamic";
 
-const rawSiteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
-const siteUrl = rawSiteUrl && /^https?:\/\//i.test(rawSiteUrl) ? rawSiteUrl.replace(/\/+$/, "") : "https://allindiamocktest.com";
-
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const siteUrl = getSiteUrl();
   const [{ exams: allExams }, allPosts] = await Promise.all([
     getStaticCatalog(),
     getStaticUpdates(),
@@ -20,6 +20,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${siteUrl}/practice`, lastModified: now, changeFrequency: "weekly", priority: 0.85 },
     { url: `${siteUrl}/membership`, lastModified: now, changeFrequency: "monthly", priority: 0.7 },
   ];
+
+  const rajasthanRoutes: MetadataRoute.Sitemap = ALL_RAJASTHAN_SLUGS.map((slug) => ({
+    url: `${siteUrl}/${slug}`,
+    lastModified: now,
+    changeFrequency: "weekly",
+    priority: slug === RAJASTHAN_HUB_SLUG ? 0.95 : 0.88,
+  }));
 
   const examRoutes: MetadataRoute.Sitemap = allExams
     .filter((e) => e.active)
@@ -37,5 +44,5 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.9,
   }));
 
-  return [...staticRoutes, ...examRoutes, ...postRoutes];
+  return [...staticRoutes, ...rajasthanRoutes, ...examRoutes, ...postRoutes];
 }

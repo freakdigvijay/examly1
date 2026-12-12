@@ -18,6 +18,7 @@ import {
   saveStaticCategories,
   saveStaticUpdates,
   StaticCatalogReadOnlyError,
+  type ExamSubjectWeightage,
   type RawPostEn,
   type RawPostHiMap,
 } from "@/lib/static-data";
@@ -118,6 +119,64 @@ function parseTagsInput(raw: unknown): string[] {
     return Array.from(new Set(raw.split(/[,;|]+/).map((t) => t.trim().slice(0, 40)).filter(Boolean))).slice(0, 20);
   }
   return [];
+}
+
+function sanitizeExamSubjectWeightages(
+  raw: unknown,
+  validSubjects: Array<{ id: string }>
+): ExamSubjectWeightage[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const validIds = new Set(validSubjects.map((s) => s.id));
+  const bySubId = new Map<string, ExamSubjectWeightage>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as { subjectId?: unknown; percentage?: unknown; excludedSubtopics?: unknown };
+    const subjectId = String(rec.subjectId ?? "").trim();
+    if (!subjectId || !validIds.has(subjectId)) continue;
+    const rawPct = Number(rec.percentage);
+    const percentage = Number.isFinite(rawPct)
+      ? Math.min(100, Math.max(0, Math.round(rawPct * 100) / 100))
+      : 0;
+    const rawExcluded = Array.isArray(rec.excludedSubtopics) ? rec.excludedSubtopics : [];
+    const seenSub = new Set<string>();
+    const excludedSubtopics: string[] = [];
+    for (const st of rawExcluded) {
+      const trimmed = String(st ?? "").trim().slice(0, 120);
+      if (!trimmed) continue;
+      const lower = trimmed.toLowerCase();
+      if (seenSub.has(lower)) continue;
+      seenSub.add(lower);
+      excludedSubtopics.push(trimmed);
+      if (excludedSubtopics.length >= 100) break;
+    }
+    bySubId.set(subjectId, {
+      subjectId,
+      percentage,
+      ...(excludedSubtopics.length ? { excludedSubtopics } : {}),
+    });
+    if (bySubId.size >= 50) break;
+  }
+  const list = Array.from(bySubId.values());
+  return list.length > 0 ? list : undefined;
+}
+
+function allocateCountsByPercentage(
+  weights: Array<{ subjectId: string; percentage: number }>,
+  totalCount: number
+): number[] {
+  const totalPct = weights.reduce((sum, w) => sum + Math.max(0, w.percentage), 0);
+  if (totalPct <= 0 || totalCount <= 0 || weights.length === 0) return weights.map(() => 0);
+  const exacts = weights.map((w) => (Math.max(0, w.percentage) / totalPct) * totalCount);
+  const floors = exacts.map((v) => Math.floor(v));
+  let remainder = totalCount - floors.reduce((a, b) => a + b, 0);
+  const order = exacts
+    .map((v, idx) => ({ idx, frac: v - floors[idx], pct: weights[idx].percentage }))
+    .sort((a, b) => b.frac - a.frac || b.pct - a.pct);
+  for (let i = 0; i < order.length && remainder > 0; i++) {
+    floors[order[i].idx] += 1;
+    remainder -= 1;
+  }
+  return floors;
 }
 
 async function resolveExamPoolByExamId(
@@ -401,7 +460,51 @@ async function buildStartedTestSession({
   const filterTags = parseTagsInput(body.tags).map((tg) => tg.toLowerCase());
   const examIdStr = body.examId ? String(body.examId).trim() : "";
 
+  const subjectIdsByLowerName = new Map<string, string[]>();
+  for (const s of allSubjects) {
+    const key = s.name.trim().toLowerCase();
+    const list = subjectIdsByLowerName.get(key) ?? [];
+    list.push(s.id);
+    subjectIdsByLowerName.set(key, list);
+  }
+  const getSubjectAliasIds = (subId: string): string[] => {
+    const sub = subjectOverlay.get(subId);
+    if (!sub) return [subId];
+    const aliases = subjectIdsByLowerName.get(sub.name.trim().toLowerCase()) ?? [subId];
+    return aliases.includes(subId) ? aliases : [subId, ...aliases];
+  };
+
+  const selectedExam = examIdStr
+    ? staticCatalog.exams.find((e) => e.id === examIdStr && !e.deleted)
+    : undefined;
+  const examWeightages = (selectedExam?.subjectWeightages ?? []).filter(
+    (w) => subjectOverlay.has(w.subjectId) && !subjectOverlay.get(w.subjectId)?.deleted
+  );
+  const excludedSubtopicsBySubId = new Map<string, Set<string>>();
+  for (const w of examWeightages) {
+    const list = (w.excludedSubtopics ?? []).map((st) => st.trim().toLowerCase()).filter(Boolean);
+    if (!list.length) continue;
+    for (const aliasId of getSubjectAliasIds(w.subjectId)) {
+      const existingSet = excludedSubtopicsBySubId.get(aliasId) ?? new Set<string>();
+      for (const st of list) existingSet.add(st);
+      excludedSubtopicsBySubId.set(aliasId, existingSet);
+    }
+  }
+  const isSubtopicExcludedForExam = (q: Pick<QuestionLike, "subjectId" | "subtopic">): boolean => {
+    if (!examIdStr || excludedSubtopicsBySubId.size === 0) return false;
+    const st = q.subtopic ? q.subtopic.trim().toLowerCase() : "";
+    if (!st) return false;
+    return excludedSubtopicsBySubId.get(q.subjectId)?.has(st) ?? false;
+  };
+  const activeExamWeights = examWeightages.filter((w) => w.percentage > 0);
+  const useExamSubjectWeightage =
+    Boolean(selectedExam) &&
+    activeExamWeights.length > 0 &&
+    subjectIds.length === 0 &&
+    topicIds.length === 0;
+
   const matchesBaseFilters = (q: QuestionLike, ignoreDifficulty = false) =>
+    !isSubtopicExcludedForExam(q) &&
     (!topicIds.length || (q.topicId !== null && (topicIds.includes(q.topicId) || expandedTopicIds.includes(q.topicId)))) &&
     (ignoreDifficulty || !body.difficulty || body.difficulty === "Mixed" || q.difficulty === body.difficulty) &&
     (!body.language || body.language === "All" || body.language === "Bilingual" || q.language === "Bilingual" || q.language === body.language) &&
@@ -438,6 +541,7 @@ async function buildStartedTestSession({
       difficulty?: string;
       language?: string;
       tags?: string[];
+      excludeSubtopics?: string[];
       includeReusable?: boolean;
       count: number;
       excludeIds?: Set<string>;
@@ -453,16 +557,18 @@ async function buildStartedTestSession({
         topicIds: effectiveTopIds.length ? effectiveTopIds : undefined,
         difficulty: opts.difficulty,
         tags: opts.tags,
+        excludeSubtopics: opts.excludeSubtopics,
         language: opts.language,
         excludeIds: opts.excludeIds,
         includeReusableSubjects: opts.includeReusable,
         limit: opts.count,
       });
 
+      const filteredDbRows = dbRows.filter((dq) => !isSubtopicExcludedForExam(dq));
       const poolMap = new Map<string, QuestionLike>();
-      if (dbRows.length > 0) {
+      if (filteredDbRows.length > 0) {
         if (opts.examId) {
-          const pickedIds = dbRows.map((q) => q.id);
+          const pickedIds = filteredDbRows.map((q) => q.id);
           const examOverrides: Array<{
             questionId: string;
             marksOverride: number | null;
@@ -483,7 +589,7 @@ async function buildStartedTestSession({
             examOverrides.push(...part);
           }
           const ovMap = new Map(examOverrides.map((m) => [m.questionId, m]));
-          for (const dq of dbRows) {
+          for (const dq of filteredDbRows) {
             const ov = ovMap.get(dq.id);
             if (ov?.deleted) continue;
             poolMap.set(dq.id, {
@@ -496,7 +602,7 @@ async function buildStartedTestSession({
             });
           }
         } else {
-          for (const dq of dbRows) {
+          for (const dq of filteredDbRows) {
             poolMap.set(dq.id, dq);
           }
         }
@@ -515,9 +621,16 @@ async function buildStartedTestSession({
         const activeLinkSet = new Set(linkMeta.activeLinkedIds);
         const tombstonedSet = new Set(linkMeta.tombstonedIds);
         const allowReusableStatic = opts.includeReusable ?? (opts.subIds.length > 0 || opts.topIds.length > 0);
+        const explicitExcludeSet = new Set(
+          (opts.excludeSubtopics ?? []).map((st) => st.trim().toLowerCase()).filter(Boolean)
+        );
 
         const staticMatching = staticAll.filter((q) => {
           if (q.deleted || q.active === false || excluded.has(q.id) || tombstonedSet.has(q.id)) return false;
+          if (isSubtopicExcludedForExam(q)) return false;
+          if (explicitExcludeSet.size > 0 && q.subtopic && explicitExcludeSet.has(q.subtopic.trim().toLowerCase())) {
+            return false;
+          }
           if (opts.examId) {
             const examMatches =
               q.examId === opts.examId ||
@@ -550,7 +663,9 @@ async function buildStartedTestSession({
           for (const sq of sampledStatic) {
             const ov = staticOverrides.get(sq.id);
             if (ov) {
-              if (ov.active !== false && !ov.deleted && !excluded.has(ov.id)) poolMap.set(ov.id, ov);
+              if (ov.active !== false && !ov.deleted && !excluded.has(ov.id) && !isSubtopicExcludedForExam(ov)) {
+                poolMap.set(ov.id, ov);
+              }
             } else {
               poolMap.set(sq.id, { ...sq, numericId: questionIdToIntId(sq.id) });
             }
@@ -564,7 +679,128 @@ async function buildStartedTestSession({
     const includeReusable =
       expandedSubjectIds.length > 0 || expandedTopicIds.length > 0 ? true : undefined;
 
-    if (hasQuestionMix) {
+    const scopedExcludeSubtopics = (() => {
+      if (!examIdStr || excludedSubtopicsBySubId.size === 0) return undefined;
+      if (subjectIds.length === 1) {
+        const set = excludedSubtopicsBySubId.get(subjectIds[0]);
+        return set && set.size > 0 ? Array.from(set) : undefined;
+      }
+      if (expandedTopicIds.length > 0 && subjectIds.length === 0) {
+        const topicSubs = new Set(
+          expandedTopicIds
+            .map((tid) => topicOverlay.get(tid)?.subjectId)
+            .filter((sid): sid is string => Boolean(sid))
+        );
+        if (topicSubs.size === 1) {
+          const onlySubId = Array.from(topicSubs)[0];
+          const set = excludedSubtopicsBySubId.get(onlySubId);
+          return set && set.size > 0 ? Array.from(set) : undefined;
+        }
+      }
+      return undefined;
+    })();
+
+    if (useExamSubjectWeightage) {
+      const pickedMap = new Map<string, QuestionLike>();
+      if (hasQuestionMix) {
+        const easyCounts = allocateCountsByPercentage(activeExamWeights, mixEasy);
+        const mediumCounts = allocateCountsByPercentage(activeExamWeights, mixMedium);
+        const hardCounts = allocateCountsByPercentage(activeExamWeights, mixHard);
+        const tasks: Array<Promise<QuestionLike[]>> = [];
+        for (let i = 0; i < activeExamWeights.length; i++) {
+          const w = activeExamWeights[i];
+          const subAliases = getSubjectAliasIds(w.subjectId);
+          const tiers: Array<[string, number]> = [
+            ["Easy", easyCounts[i] ?? 0],
+            ["Medium", mediumCounts[i] ?? 0],
+            ["Hard", hardCounts[i] ?? 0],
+          ];
+          for (const [tierDiff, tierCount] of tiers) {
+            if (tierCount <= 0) continue;
+            tasks.push(
+              pickFromCachedPool({
+                examId: examIdStr,
+                primarySubIds: [w.subjectId],
+                subIds: subAliases,
+                topIds: [],
+                difficulty: tierDiff,
+                language: langFilter,
+                tags: filterTags,
+                excludeSubtopics: w.excludedSubtopics,
+                includeReusable: true,
+                count: tierCount,
+                excludeIds: attemptedIds,
+              })
+            );
+          }
+        }
+        const batches = await Promise.all(tasks);
+        for (const batch of batches) {
+          for (const q of batch) {
+            if (!pickedMap.has(q.id) && pickedMap.size < requestedCount) pickedMap.set(q.id, q);
+          }
+        }
+      } else {
+        const counts = allocateCountsByPercentage(activeExamWeights, requestedCount);
+        const batches = await Promise.all(
+          activeExamWeights.map((w, idx) => {
+            const alloc = counts[idx] ?? 0;
+            if (alloc <= 0) return Promise.resolve([] as QuestionLike[]);
+            return pickFromCachedPool({
+              examId: examIdStr,
+              primarySubIds: [w.subjectId],
+              subIds: getSubjectAliasIds(w.subjectId),
+              topIds: [],
+              difficulty: diffFilter,
+              language: langFilter,
+              tags: filterTags,
+              excludeSubtopics: w.excludedSubtopics,
+              includeReusable: true,
+              count: alloc,
+              excludeIds: attemptedIds,
+            });
+          })
+        );
+        for (const batch of batches) {
+          for (const q of batch) {
+            if (!pickedMap.has(q.id) && pickedMap.size < requestedCount) pickedMap.set(q.id, q);
+          }
+        }
+      }
+
+      // If any weighted subject had fewer questions than its target, top up cleanly across the weighted subjects
+      if (pickedMap.size < requestedCount) {
+        const deficit = requestedCount - pickedMap.size;
+        const excludeSet = new Set([...attemptedIds, ...pickedMap.keys()]);
+        const topUpCounts = allocateCountsByPercentage(activeExamWeights, deficit);
+        const topUpBatches = await Promise.all(
+          activeExamWeights.map((w, idx) => {
+            const need = topUpCounts[idx] ?? 0;
+            if (need <= 0) return Promise.resolve([] as QuestionLike[]);
+            return pickFromCachedPool({
+              examId: examIdStr,
+              primarySubIds: [w.subjectId],
+              subIds: getSubjectAliasIds(w.subjectId),
+              topIds: [],
+              difficulty: hasQuestionMix ? "Mixed" : diffFilter,
+              language: langFilter,
+              tags: filterTags,
+              excludeSubtopics: w.excludedSubtopics,
+              includeReusable: true,
+              count: need,
+              excludeIds: excludeSet,
+            });
+          })
+        );
+        for (const batch of topUpBatches) {
+          for (const q of batch) {
+            if (!pickedMap.has(q.id) && pickedMap.size < requestedCount) pickedMap.set(q.id, q);
+          }
+        }
+      }
+
+      picked = fisherYatesShuffle(Array.from(pickedMap.values())).slice(0, requestedCount);
+    } else if (hasQuestionMix) {
       const [easyList, mediumList, hardList] = await Promise.all([
         pickFromCachedPool({
           examId: examIdStr,
@@ -575,6 +811,7 @@ async function buildStartedTestSession({
           difficulty: "Easy",
           language: langFilter,
           tags: filterTags,
+          excludeSubtopics: scopedExcludeSubtopics,
           includeReusable,
           count: mixEasy,
           excludeIds: attemptedIds,
@@ -588,6 +825,7 @@ async function buildStartedTestSession({
           difficulty: "Medium",
           language: langFilter,
           tags: filterTags,
+          excludeSubtopics: scopedExcludeSubtopics,
           includeReusable,
           count: mixMedium,
           excludeIds: attemptedIds,
@@ -601,6 +839,7 @@ async function buildStartedTestSession({
           difficulty: "Hard",
           language: langFilter,
           tags: filterTags,
+          excludeSubtopics: scopedExcludeSubtopics,
           includeReusable,
           count: mixHard,
           excludeIds: attemptedIds,
@@ -625,6 +864,7 @@ async function buildStartedTestSession({
           difficulty: "Mixed",
           language: langFilter,
           tags: filterTags,
+          excludeSubtopics: scopedExcludeSubtopics,
           includeReusable: true,
           count: requestedCount - pickedMap.size,
           excludeIds: excludeSet,
@@ -646,6 +886,7 @@ async function buildStartedTestSession({
         difficulty: diffFilter,
         language: langFilter,
         tags: filterTags,
+        excludeSubtopics: scopedExcludeSubtopics,
         includeReusable,
         count: requestedCount,
         excludeIds: attemptedIds,
@@ -678,6 +919,7 @@ async function buildStartedTestSession({
           primarySubIds: subjectIds,
           subIds: expandedSubjectIds,
           topIds: [],
+          excludeSubtopics: scopedExcludeSubtopics,
           includeReusable: true,
           count: requestedCount - pickedMap.size,
           excludeIds: excludeSet,
@@ -875,6 +1117,32 @@ async function buildStartedTestSession({
       pickTier("Easy", mixEasy);
       pickTier("Medium", mixMedium);
       pickTier("Hard", mixHard);
+      if (picked.length < requestedCount) {
+        for (const q of available) {
+          if (picked.length >= requestedCount) break;
+          if (!pickedIds.has(q.id)) {
+            picked.push(q);
+            pickedIds.add(q.id);
+          }
+        }
+      }
+    } else if (useExamSubjectWeightage && available.length > 0) {
+      const counts = allocateCountsByPercentage(activeExamWeights, Math.min(requestedCount, available.length));
+      const pickedIds = new Set<string>();
+      for (let i = 0; i < activeExamWeights.length; i++) {
+        const want = counts[i] ?? 0;
+        if (want <= 0) continue;
+        const subSet = new Set(getSubjectAliasIds(activeExamWeights[i].subjectId));
+        let taken = 0;
+        for (const q of available) {
+          if (taken >= want) break;
+          if (subSet.has(q.subjectId) && !pickedIds.has(q.id)) {
+            picked.push(q);
+            pickedIds.add(q.id);
+            taken++;
+          }
+        }
+      }
       if (picked.length < requestedCount) {
         for (const q of available) {
           if (picked.length >= requestedCount) break;
@@ -1608,13 +1876,35 @@ export async function POST(request: NextRequest) {
         const slug = slugify(name);
         const rawId = String(body.id ?? "").trim();
         const { catalog } = await getJsonCatalog();
+        const hasWeightagesField = Object.prototype.hasOwnProperty.call(body, "subjectWeightages");
+        const sanitizedWeightages = hasWeightagesField
+          ? sanitizeExamSubjectWeightages(body.subjectWeightages, catalog.subjects)
+          : undefined;
+        if (
+          hasWeightagesField &&
+          sanitizedWeightages &&
+          sanitizedWeightages.length > 0 &&
+          sanitizedWeightages.every((w) => w.percentage <= 0)
+        ) {
+          return error("Please assign a percentage greater than 0% to at least one selected subject.");
+        }
 
         if (rawId) {
           const existing = catalog.exams.find((e) => e.id === rawId);
+          const nextWeightages = hasWeightagesField ? sanitizedWeightages : existing?.subjectWeightages;
           const nextExams = existing
             ? catalog.exams.map((e) =>
                 e.id === rawId
-                  ? { ...e, name, slug, category, description, defaultNegativeMark, active: body.active !== false }
+                  ? {
+                      ...e,
+                      name,
+                      slug,
+                      category,
+                      description,
+                      defaultNegativeMark,
+                      subjectWeightages: nextWeightages,
+                      active: body.active !== false,
+                    }
                   : e
               )
             : [
@@ -1628,6 +1918,7 @@ export async function POST(request: NextRequest) {
                   icon: "book",
                   color: "blue",
                   defaultNegativeMark,
+                  ...(nextWeightages ? { subjectWeightages: nextWeightages } : {}),
                   active: body.active !== false,
                   createdAt: new Date().toISOString(),
                 },
@@ -1651,6 +1942,7 @@ export async function POST(request: NextRequest) {
                 icon: "book",
                 color: "blue",
                 defaultNegativeMark,
+                ...(sanitizedWeightages ? { subjectWeightages: sanitizedWeightages } : {}),
                 active: body.active !== false,
                 createdAt: new Date().toISOString(),
               },

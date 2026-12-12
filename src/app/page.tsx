@@ -21,6 +21,7 @@ export default async function HomePage() {
         </p>
         <nav aria-label="Primary sections">
           <Link href="/exams" prefetch={false}>Explore Government Exams</Link>
+          <Link href="/rajasthan-free-mock-test" prefetch={false}>Rajasthan Free Mock Tests</Link>
           <Link href="/latest-job-updates" prefetch={false}>Latest Job Updates, Admit Cards & Results</Link>
           <Link href="/practice" prefetch={false}>Practice Zone</Link>
           <Link href="/membership" prefetch={false}>Ad-Free Membership via UPI</Link>

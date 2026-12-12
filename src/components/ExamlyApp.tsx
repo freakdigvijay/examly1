@@ -302,6 +302,7 @@ export default function ExamlyApp({
     category: "SSC Exams",
     description: "",
     defaultNegativeMark: 0.25,
+    subjectWeightages: [],
     examId: "",
     subjectId: "",
     text: "",
@@ -373,6 +374,8 @@ export default function ExamlyApp({
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const restoredActiveTestRef = useRef(false);
+  const handledAutoOpenRef = useRef(false);
+  const autoOpenHandlerRef = useRef<(() => void) | null>(null);
   const lastSavedTickAtRef = useRef(0);
   const latestActiveTestRef = useRef<PersistedActiveTest | null>(null);
   const secondsLeftRef = useRef(0);
@@ -1178,6 +1181,53 @@ export default function ExamlyApp({
     setConfigOpen(true);
   };
 
+  useEffect(() => {
+    autoOpenHandlerRef.current = () => {
+      if (handledAutoOpenRef.current || activeAttempt) return;
+      if (typeof window === "undefined") return;
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("autoOpen") !== "1") return;
+      const mockTestId = params.get("mockTestId") || "";
+      const examId = params.get("examId") || "";
+      const subjectId = params.get("subjectId") || "";
+      const modeParam = params.get("mode") || (subjectId ? "subject" : "mock");
+      const langParam = params.get("lang");
+      const validLang = langParam === "Hindi" || langParam === "English" || langParam === "Bilingual" ? langParam : null;
+
+      if (mockTestId) {
+        const preset = activeMockTests.find((mt) => mt.id === mockTestId);
+        if (!preset) return;
+        handledAutoOpenRef.current = true;
+        openMockTestConfig(preset);
+        if (validLang) {
+          setConfig((c) => ({ ...c, language: validLang }));
+        }
+        return;
+      }
+
+      if (examId && mergedExams.length > 0 && !mergedExams.some((e) => e.id === examId)) {
+        return;
+      }
+
+      handledAutoOpenRef.current = true;
+      openConfig(examId, modeParam, "all", subjectId);
+      if (validLang) {
+        setConfig((c) => ({ ...c, language: validLang }));
+      }
+      if (validLang === "Hindi") {
+        void ensureHindiLoaded();
+      }
+    };
+  });
+
+  useEffect(() => {
+    if (handledAutoOpenRef.current || initialPage !== "Practice Zone") return;
+    const timer = setTimeout(() => {
+      autoOpenHandlerRef.current?.();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [initialPage, activeMockTests.length, mergedExams.length]);
+
   const startDailyCAQuiz = async () => {
     if (!data?.user && guestRemaining <= 0) {
       promptGuestLogin();
@@ -1230,7 +1280,19 @@ export default function ExamlyApp({
     source?: string;
   }) => {
     const allStatic = await fetchStaticQuestionsClient();
-    let pool = allStatic;
+    const targetExam = opts.examId ? mergedExams.find((e) => e.id === opts.examId) : undefined;
+    const examWeights = (targetExam?.subjectWeightages ?? []).filter((w) => w.percentage > 0);
+    const excludedMap = new Map<string, Set<string>>();
+    for (const w of targetExam?.subjectWeightages ?? []) {
+      const list = (w.excludedSubtopics ?? []).map((st) => st.trim().toLowerCase()).filter(Boolean);
+      if (list.length) excludedMap.set(w.subjectId, new Set(list));
+    }
+    let pool = allStatic.filter((q) => {
+      if (!opts.examId || excludedMap.size === 0) return true;
+      const st = q.subtopic ? q.subtopic.trim().toLowerCase() : "";
+      if (!st) return true;
+      return !(excludedMap.get(q.subjectId)?.has(st) ?? false);
+    });
     if (opts.questionIds?.length) {
       pool = allStatic.filter((q) => opts.questionIds!.includes(q.id));
     } else {
@@ -1244,7 +1306,7 @@ export default function ExamlyApp({
       if (opts.subjectIds?.length) {
         const subFiltered = pool.filter((q) => opts.subjectIds!.includes(q.subjectId));
         if (subFiltered.length) pool = subFiltered;
-      } else if (opts.examId) {
+      } else if (opts.examId && !examWeights.length) {
         const exFiltered = pool.filter((q) => q.examId === opts.examId);
         if (exFiltered.length) pool = exFiltered;
       }
@@ -1258,7 +1320,28 @@ export default function ExamlyApp({
       }
     }
     const want = Math.min(pool.length, Math.max(1, opts.count ?? 10));
-    const picked = [...pool].sort(() => Math.random() - 0.5).slice(0, want);
+    let picked = [...pool].sort(() => Math.random() - 0.5).slice(0, want);
+    if (!opts.questionIds?.length && !opts.subjectIds?.length && !opts.topicIds?.length && examWeights.length > 0 && pool.length > 0) {
+      const totalPct = examWeights.reduce((n, w) => n + w.percentage, 0);
+      const weightedPicked: Question[] = [];
+      const seenIds = new Set<string>();
+      for (const w of examWeights) {
+        const target = Math.round((w.percentage / totalPct) * want);
+        const subPool = pool.filter((q) => q.subjectId === w.subjectId && !seenIds.has(q.id)).sort(() => Math.random() - 0.5);
+        for (const q of subPool.slice(0, target)) {
+          weightedPicked.push(q);
+          seenIds.add(q.id);
+        }
+      }
+      for (const q of [...pool].sort(() => Math.random() - 0.5)) {
+        if (weightedPicked.length >= want) break;
+        if (!seenIds.has(q.id)) {
+          weightedPicked.push(q);
+          seenIds.add(q.id);
+        }
+      }
+      if (weightedPicked.length) picked = weightedPicked.slice(0, want);
+    }
     if (!picked.length) throw new Error("No matching demo questions found.");
     const negRatio = normalizeNegativeMarkRatio(opts.negativeMarkRatio ?? opts.negativeMarking, 0);
     const attempt: Attempt = {
@@ -1869,6 +1952,10 @@ export default function ExamlyApp({
   );
   const allExams = mergedExams.filter((e) => e.active && !inactiveCategoryNames.has(e.category.toLowerCase()));
   const matchedExamDetail = initialExamSlug ? allExams.find((e) => e.slug === initialExamSlug) : undefined;
+  const selectedExamObj = useMemo(
+    () => (config.examId ? mergedExams.find((e) => e.id === config.examId) : undefined),
+    [config.examId, mergedExams]
+  );
   const selectedExamSubjects = useMemo(() => {
     const ensureSelectedIncluded = (base: Array<{ id: string; examId: string | null; name: string }>) => {
       const seen = new Set(base.map((s) => s.id));
@@ -1878,6 +1965,9 @@ export default function ExamlyApp({
     if (!config.examId) {
       return ensureSelectedIncluded(distinctSubjectCards.map((c) => ({ id: c.id, examId: null, name: c.name })));
     }
+    const weightedSubIds = new Set(
+      (selectedExamObj?.subjectWeightages ?? []).map((w) => w.subjectId)
+    );
     const mappedQuestionIds = new Set(
       (data?.examQuestions ?? []).filter((m) => m.examId === config.examId && !m.deleted).map((m) => m.questionId)
     );
@@ -1886,10 +1976,12 @@ export default function ExamlyApp({
         .filter((q) => mappedQuestionIds.has(q.id))
         .map((q) => q.subjectId)
     );
-    const directOrMapped = mergedSubjects.filter((s) => s.examId === config.examId || mappedSubIds.has(s.id));
+    const directOrMapped = mergedSubjects.filter(
+      (s) => s.examId === config.examId || mappedSubIds.has(s.id) || weightedSubIds.has(s.id)
+    );
     const baseList = directOrMapped.length ? directOrMapped : distinctSubjectCards.map((c) => ({ id: c.id, examId: null, name: c.name }));
     return ensureSelectedIncluded(baseList);
-  }, [mergedSubjects, config.examId, config.subjectIds, data?.examQuestions, data?.admin?.questions, distinctSubjectCards]);
+  }, [mergedSubjects, config.examId, config.subjectIds, selectedExamObj, data?.examQuestions, data?.admin?.questions, distinctSubjectCards]);
   const selectedTopics = mergedTopics.filter((tp) =>
     config.topicIds.includes(tp.id) ||
     (config.subjectIds.length ? config.subjectIds.includes(tp.subjectId) : selectedExamSubjects.some((s) => s.id === tp.subjectId))
@@ -3613,7 +3705,15 @@ export default function ExamlyApp({
             />
           )}
 
-          <footer className="footer">© {new Date().getFullYear()} {t.footerText} <span>{t.footerTagline}</span></footer>
+          <footer className="footer">
+            <span>© {new Date().getFullYear()} {t.footerText}</span>
+            <span className="footer-meta">
+              <Link href="/rajasthan-free-mock-test" prefetch={false} className="footer-seo-link">
+                Rajasthan Free Mock Tests
+              </Link>
+              <span>{t.footerTagline}</span>
+            </span>
+          </footer>
         </main>
         <nav className="mobile-bottom-bar" aria-label="Mobile Navigation">
           <button
@@ -3896,6 +3996,22 @@ export default function ExamlyApp({
                   </label>
                 </div>
               )}
+
+              {selectedExamObj?.subjectWeightages &&
+                selectedExamObj.subjectWeightages.some((w) => w.percentage > 0) &&
+                config.subjectIds.length === 0 &&
+                config.topicIds.length === 0 && (
+                  <div className="exam-weightage-preview">
+                    <strong>{lang === "hi" ? "परीक्षा विषय अनुपात:" : "Exam Question Ratio:"}</strong>
+                    {selectedExamObj.subjectWeightages
+                      .filter((w) => w.percentage > 0)
+                      .map((w) => {
+                        const subName = mergedSubjects.find((s) => s.id === w.subjectId)?.name ?? w.subjectId;
+                        return `${subName} ${w.percentage}%`;
+                      })
+                      .join(" · ")}
+                  </div>
+                )}
 
               <div className="field">
                 <span>{t.subjects} ({config.subjectIds.length === 0 ? (lang === "hi" ? "सभी" : "All") : config.subjectIds.length})</span>

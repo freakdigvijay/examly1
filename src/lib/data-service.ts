@@ -1283,6 +1283,7 @@ export async function pickRandomDbQuestionsByTopicSeq(options: {
   topicId?: string;
   difficulty?: string;
   tags?: string[];
+  excludeSubtopics?: string[];
   language?: string;
   excludeIds?: Set<string>;
   includeReusableSubjects?: boolean;
@@ -1334,6 +1335,15 @@ export async function pickRandomDbQuestionsByTopicSeq(options: {
         .filter(Boolean)
     )
   ).slice(0, 15);
+  const excludeSubtopics = Array.from(
+    new Set(
+      (Array.isArray(options.excludeSubtopics) ? options.excludeSubtopics : [])
+        .map((st) => String(st || "").trim().toLowerCase())
+        .filter(Boolean)
+    )
+  ).slice(0, 80);
+  const excludeSubtopicSet = new Set(excludeSubtopics);
+  const sqlExcludeSubtopics = excludeSubtopics.slice(0, 35);
   const excludeIds = options.excludeIds ?? new Set<string>();
 
   const buildSharedConditions = (): SQL[] => {
@@ -1347,6 +1357,15 @@ export async function pickRandomDbQuestionsByTopicSeq(options: {
       );
       conds.push(sql`EXISTS (SELECT 1 FROM json_each(${questions.tags}) WHERE lower(value) IN (${tagParams}))`);
     }
+    if (sqlExcludeSubtopics.length > 0) {
+      const subParams = sql.join(
+        sqlExcludeSubtopics.map((st) => sql`${st}`),
+        sql`, `
+      );
+      conds.push(
+        sql`(${questions.subtopic} IS NULL OR TRIM(${questions.subtopic}) = '' OR LOWER(TRIM(${questions.subtopic})) NOT IN (${subParams}))`
+      );
+    }
     return conds;
   };
   const sharedConds = buildSharedConditions();
@@ -1355,16 +1374,21 @@ export async function pickRandomDbQuestionsByTopicSeq(options: {
   const addRows = (rows: Array<typeof questions.$inferSelect>) => {
     for (const r of rows) {
       if (!r?.id || excludeIds.has(r.id)) continue;
+      if (excludeSubtopicSet.size > 0) {
+        const st = r.subtopic ? r.subtopic.trim().toLowerCase() : "";
+        if (st && excludeSubtopicSet.has(st)) continue;
+      }
       pickedMap.set(r.id, rowToQuestionLike(r));
     }
   };
 
-  const hasSelectiveFilter = sharedConds.length > 0;
+  const hasSelectiveFilter = sharedConds.length > 0 || excludeSubtopicSet.size > 0;
+  const maxSeqInClause = Math.max(12, 78 - sqlExcludeSubtopics.length - tags.length);
 
   if (topicIds.length > 0) {
     const selectedTopics = topicIds.slice(0, 4);
     const perTopicCount = Math.ceil(targetCount / selectedTopics.length) + 2;
-    const sampleCount = hasSelectiveFilter ? Math.min(40, Math.max(perTopicCount * 3, 18)) : perTopicCount;
+    const sampleCount = hasSelectiveFilter ? Math.min(maxSeqInClause, Math.max(perTopicCount * 3, 18)) : Math.min(maxSeqInClause, perTopicCount);
     const topicBatches = await Promise.all(
       selectedTopics.map(async (tid) => {
         const maxSeqRows = await runD1WithSeedRetry(() =>
@@ -1386,7 +1410,7 @@ export async function pickRandomDbQuestionsByTopicSeq(options: {
                 eq(questions.topicId, tid),
                 eq(questions.deleted, false),
                 eq(questions.active, true),
-                inArray(questions.topicSeq, randSeqs.slice(0, 80)),
+                inArray(questions.topicSeq, randSeqs.slice(0, maxSeqInClause)),
                 ...sharedConds
               )
             )
@@ -1398,7 +1422,7 @@ export async function pickRandomDbQuestionsByTopicSeq(options: {
   } else if (subjectIds.length > 0) {
     const selectedSubjects = subjectIds.slice(0, 4);
     const perSubCount = Math.ceil(targetCount / selectedSubjects.length) + 2;
-    const sampleCount = hasSelectiveFilter ? Math.min(40, Math.max(perSubCount * 3, 18)) : perSubCount;
+    const sampleCount = hasSelectiveFilter ? Math.min(maxSeqInClause, Math.max(perSubCount * 3, 18)) : Math.min(maxSeqInClause, perSubCount);
     const subjectBatches = await Promise.all(
       selectedSubjects.map(async (subId) => {
         const maxSeqRows = await runD1WithSeedRetry(() =>
@@ -1420,7 +1444,7 @@ export async function pickRandomDbQuestionsByTopicSeq(options: {
                 eq(questions.subjectId, subId),
                 eq(questions.deleted, false),
                 eq(questions.active, true),
-                inArray(questions.subjectSeq, randSeqs.slice(0, 80)),
+                inArray(questions.subjectSeq, randSeqs.slice(0, maxSeqInClause)),
                 ...sharedConds
               )
             )
@@ -1441,7 +1465,9 @@ export async function pickRandomDbQuestionsByTopicSeq(options: {
     );
     const maxSeq = Number(maxSeqRows[0]?.maxSeq) || 0;
     const sampleCount =
-      hasSelectiveFilter || cleanExamId ? Math.min(40, Math.max((targetCount + 2) * 3, 24)) : targetCount + 2;
+      hasSelectiveFilter || cleanExamId
+        ? Math.min(maxSeqInClause, Math.max((targetCount + 2) * 3, 24))
+        : Math.min(maxSeqInClause, targetCount + 2);
     const randSeqs = sampleUniqueRandomInts(maxSeq, sampleCount);
     if (randSeqs.length > 0) {
       const rows = await runD1WithSeedRetry(() =>
@@ -1452,7 +1478,7 @@ export async function pickRandomDbQuestionsByTopicSeq(options: {
             and(
               eq(questions.deleted, false),
               eq(questions.active, true),
-              inArray(questions.globalSeq, randSeqs.slice(0, 80)),
+              inArray(questions.globalSeq, randSeqs.slice(0, maxSeqInClause)),
               ...examGlobalConds,
               ...sharedConds
             )
@@ -1466,7 +1492,11 @@ export async function pickRandomDbQuestionsByTopicSeq(options: {
   // Safe fallback: if fewer than targetCount questions were returned, run ONE bounded query with limit(deficit + 2)
   if (pickedMap.size < targetCount) {
     const deficit = targetCount - pickedMap.size;
-    const excludedIds = Array.from(new Set([...excludeIds, ...pickedMap.keys()])).slice(0, 40);
+    const maxExcludedIds = Math.max(
+      8,
+      72 - sqlExcludeSubtopics.length - tags.length - fallbackTopicIds.length - fallbackSubjectIds.length
+    );
+    const excludedIds = Array.from(new Set([...excludeIds, ...pickedMap.keys()])).slice(0, maxExcludedIds);
     const conditions: SQL[] = [
       eq(questions.deleted, false),
       eq(questions.active, true),
@@ -1987,16 +2017,18 @@ async function computeAndStoreQuestionBankStats(
     updatedAt: new Date().toISOString(),
   };
 
-  try {
-    await db
-      .insert(catalogDocuments)
-      .values({ key: QUESTION_STATS_DOC_KEY, data: doc, updatedAt: new Date() })
-      .onConflictDoUpdate({
-        target: catalogDocuments.key,
-        set: { data: doc, updatedAt: new Date() },
-      });
-  } catch (err) {
-    console.warn("[data-service] Unable to cache question bank stats:", err instanceof Error ? err.message : err);
+  if (dbAvailable) {
+    try {
+      await db
+        .insert(catalogDocuments)
+        .values({ key: QUESTION_STATS_DOC_KEY, data: doc, updatedAt: new Date() })
+        .onConflictDoUpdate({
+          target: catalogDocuments.key,
+          set: { data: doc, updatedAt: new Date() },
+        });
+    } catch (err) {
+      console.warn("[data-service] Unable to cache question bank stats:", err instanceof Error ? err.message : err);
+    }
   }
 
   return doc;
