@@ -3137,7 +3137,18 @@ export default function AdminView({
                           questionIds: qbSelectedIds,
                         })) as { addedCount?: number; skippedDuplicates?: number };
                         setQbSelectedIds([]);
-                        await load();
+                        setExamAssignedMappings((prev) => {
+                          if (!prev[qbTargetExamId]) return prev;
+                          const next = { ...prev };
+                          delete next[qbTargetExamId];
+                          return next;
+                        });
+                        setExamAssignedLoadedFull((prev) => {
+                          if (!prev[qbTargetExamId]) return prev;
+                          const next = { ...prev };
+                          delete next[qbTargetExamId];
+                          return next;
+                        });
                         setNotice(
                           `Added ${res.addedCount ?? 0} question(s) to exam` +
                             (res.skippedDuplicates ? ` (${res.skippedDuplicates} already assigned)` : "")
@@ -5375,7 +5386,7 @@ export default function AdminView({
                                       examId: builderExam.id,
                                       questionId: question.id,
                                     });
-                                    await Promise.all([load(), refreshExamAssigned(builderExam.id)]);
+                                    await refreshExamAssigned(builderExam.id);
                                     setNotice("Question removed from exam (preserved in Question Bank)");
                                   })
                                 }
@@ -5725,7 +5736,7 @@ export default function AdminView({
                               negativeMarksOverride: pickerNegOverride || undefined,
                             })) as { addedCount?: number; skippedDuplicates?: number };
                             setPickerSelectedIds([]);
-                            await Promise.all([load(), refreshExamAssigned(builderExam.id)]);
+                            await refreshExamAssigned(builderExam.id);
                             setBuilderTab("assigned");
                             setNotice(
                               `Added ${res.addedCount ?? 0} question(s) to ${builderExam.name}` +

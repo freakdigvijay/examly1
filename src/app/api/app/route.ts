@@ -30,6 +30,7 @@ import {
   getCachedExamLinkMeta,
   getDbGradingOverridesByIds,
   getDbQuestionOverridesByIds,
+  getQuestionBankStats,
   gradeQuestionsInMemory,
   invalidateQuestionStatsCache,
   pickRandomDbQuestionsByTopicSeq,
@@ -1997,37 +1998,68 @@ export async function POST(request: NextRequest) {
         const { mergedExams } = await getJsonCatalog();
         if (!mergedExams.some((e) => e.id === examId)) return error("Examination not found.", 404);
 
+        const uniqueQuestionIds: string[] = Array.from(new Set<string>(rawIds));
         const staticAll = await getStaticAllQuestions();
-        const [qMap, existingMappings, dbLegacyRows] = await Promise.all([
-          resolveQuestionsByIds(rawIds, staticAll),
-          db.select().from(examQuestions).where(eq(examQuestions.examId, examId)).limit(500),
+        const staticById = new Map(staticAll.map((q) => [q.id, q]));
+
+        const dbQMeta = new Map<string, { id: string; examId: string | null; active: boolean; deleted: boolean }>();
+        const existingMappingByQ = new Map<string, { id: string; questionId: string; questionOrder: number; deleted: boolean }>();
+
+        const chunkPromises: Array<Promise<void>> = [];
+        for (let i = 0; i < uniqueQuestionIds.length; i += 80) {
+          const chunk = uniqueQuestionIds.slice(i, i + 80);
+          chunkPromises.push(
+            Promise.all([
+              db
+                .select({
+                  id: questions.id,
+                  examId: questions.examId,
+                  active: questions.active,
+                  deleted: questions.deleted,
+                })
+                .from(questions)
+                .where(inArray(questions.id, chunk)),
+              db
+                .select({
+                  id: examQuestions.id,
+                  questionId: examQuestions.questionId,
+                  questionOrder: examQuestions.questionOrder,
+                  deleted: examQuestions.deleted,
+                })
+                .from(examQuestions)
+                .where(and(eq(examQuestions.examId, examId), inArray(examQuestions.questionId, chunk))),
+            ]).then(([qRows, eqRows]) => {
+              for (const r of qRows) {
+                dbQMeta.set(r.id, {
+                  id: r.id,
+                  examId: r.examId ?? null,
+                  active: r.active !== false,
+                  deleted: Boolean(r.deleted),
+                });
+              }
+              for (const m of eqRows) {
+                existingMappingByQ.set(m.questionId, {
+                  id: m.id,
+                  questionId: m.questionId,
+                  questionOrder: m.questionOrder,
+                  deleted: Boolean(m.deleted),
+                });
+              }
+            })
+          );
+        }
+
+        const [maxOrderRows] = await Promise.all([
           db
-            .select({ id: questions.id })
-            .from(questions)
-            .where(and(eq(questions.examId, examId), eq(questions.deleted, false), eq(questions.active, true)))
-            .limit(500),
+            .select({ questionOrder: examQuestions.questionOrder })
+            .from(examQuestions)
+            .where(and(eq(examQuestions.examId, examId), eq(examQuestions.deleted, false)))
+            .orderBy(desc(examQuestions.questionOrder))
+            .limit(1),
+          ...chunkPromises,
         ]);
 
-        const mappingByQ = new Map(existingMappings.map((m) => [m.questionId, m]));
-        const legacyActiveIds = new Set<string>();
-        for (const r of dbLegacyRows) {
-          if (!mappingByQ.get(r.id)?.deleted) legacyActiveIds.add(r.id);
-        }
-        const staticLegacyIds = staticAll.filter((q) => q.examId === examId && q.active !== false).map((q) => q.id);
-        if (staticLegacyIds.length > 0) {
-          const staticOverrides = await getDbQuestionOverridesByIds(staticLegacyIds);
-          for (const sId of staticLegacyIds) {
-            const ov = staticOverrides.get(sId);
-            if (ov) {
-              if (ov.active !== false && !ov.deleted && ov.examId === examId && !mappingByQ.get(sId)?.deleted) {
-                legacyActiveIds.add(sId);
-              }
-            } else if (!mappingByQ.get(sId)?.deleted) {
-              legacyActiveIds.add(sId);
-            }
-          }
-        }
-        let nextOrder = existingMappings.reduce((max, m) => Math.max(max, m.questionOrder), 0) + legacyActiveIds.size;
+        let nextOrder = Number(maxOrderRows[0]?.questionOrder) || 0;
 
         const marksOverride = body.marksOverride !== undefined && body.marksOverride !== null && body.marksOverride !== ""
           ? Math.min(20, Math.max(1, Math.round(Number(body.marksOverride))))
@@ -2039,27 +2071,42 @@ export async function POST(request: NextRequest) {
         let addedCount = 0;
         let skippedDuplicates = 0;
 
-        const uniqueQuestionIds: string[] = Array.from(new Set<string>(rawIds));
+        const toRestore: Array<{ id: string; questionOrder: number }> = [];
+        const toInsert: Array<{
+          examId: string;
+          questionId: string;
+          questionOrder: number;
+          marksOverride: number | null;
+          negativeMarksOverride: number | null;
+          deleted: boolean;
+        }> = [];
+
         for (const qId of uniqueQuestionIds) {
-          if (!qMap.has(qId)) continue;
-          const existing = mappingByQ.get(qId);
-          if ((existing && !existing.deleted) || (!existing && legacyActiveIds.has(qId))) {
+          const ov = dbQMeta.get(qId);
+          const sq = staticById.get(qId);
+          let isValidActive = false;
+          let directExamId: string | null = null;
+          if (ov) {
+            isValidActive = ov.active && !ov.deleted;
+            directExamId = ov.examId;
+          } else if (sq) {
+            isValidActive = sq.active !== false && !sq.deleted;
+            directExamId = sq.examId ?? null;
+          }
+          if (!isValidActive) continue;
+
+          const existing = existingMappingByQ.get(qId);
+          const alreadyActiveViaDirect = !existing && directExamId === examId;
+          if ((existing && !existing.deleted) || alreadyActiveViaDirect) {
             skippedDuplicates++;
             continue;
           }
+
           nextOrder++;
           if (existing && existing.deleted) {
-            await db
-              .update(examQuestions)
-              .set({
-                deleted: false,
-                questionOrder: nextOrder,
-                marksOverride,
-                negativeMarksOverride,
-              })
-              .where(eq(examQuestions.id, existing.id));
+            toRestore.push({ id: existing.id, questionOrder: nextOrder });
           } else {
-            await db.insert(examQuestions).values({
+            toInsert.push({
               examId,
               questionId: qId,
               questionOrder: nextOrder,
@@ -2071,10 +2118,54 @@ export async function POST(request: NextRequest) {
           addedCount++;
         }
 
-        if (addedCount > 0) {
-          await rebuildQuestionBankStats(staticAll);
+        if (toRestore.length > 0) {
+          const updateStatements = toRestore.map((upd) =>
+            db
+              .update(examQuestions)
+              .set({
+                deleted: false,
+                questionOrder: upd.questionOrder,
+                marksOverride,
+                negativeMarksOverride,
+              })
+              .where(eq(examQuestions.id, upd.id))
+          );
+          for (let i = 0; i < updateStatements.length; i += 25) {
+            const batchSlice = updateStatements.slice(i, i + 25);
+            if (batchSlice.length === 1) {
+              await batchSlice[0];
+            } else if (batchSlice.length > 1) {
+              await db.batch(batchSlice as [typeof batchSlice[0], ...typeof batchSlice]);
+            }
+          }
         }
-        return NextResponse.json({ ok: true, addedCount, skippedDuplicates });
+
+        if (toInsert.length > 0) {
+          // Each row binds up to 8 columns -> 10 rows = 80 params (<= 100 D1 bound-parameter limit)
+          const insertStatements = [];
+          for (let i = 0; i < toInsert.length; i += 10) {
+            insertStatements.push(db.insert(examQuestions).values(toInsert.slice(i, i + 10)));
+          }
+          for (let i = 0; i < insertStatements.length; i += 25) {
+            const batchSlice = insertStatements.slice(i, i + 25);
+            if (batchSlice.length === 1) {
+              await batchSlice[0];
+            } else if (batchSlice.length > 1) {
+              await db.batch(batchSlice as [typeof batchSlice[0], ...typeof batchSlice]);
+            }
+          }
+        }
+
+        const statsDoc = addedCount > 0
+          ? await applyQuestionBankStatsDelta({ examDeltas: { [examId]: addedCount } })
+          : await getQuestionBankStats(staticAll);
+
+        return NextResponse.json({
+          ok: true,
+          addedCount,
+          skippedDuplicates,
+          questionBankStats: statsDoc,
+        });
       }
 
       if (action === "adminExamUpdateQuestion") {
@@ -2120,6 +2211,9 @@ export async function POST(request: NextRequest) {
         ]);
         const existing = existingRow[0];
         const targetQ = resolvedMap.get(questionId);
+        const wasActiveInExam = Boolean(
+          (existing && !existing.deleted) || (!existing && targetQ && targetQ.examId === examId)
+        );
 
         if (targetQ && targetQ.examId === examId) {
           if (existing) {
@@ -2142,8 +2236,10 @@ export async function POST(request: NextRequest) {
         } else if (existing) {
           await db.delete(examQuestions).where(eq(examQuestions.id, existing.id));
         }
-        await rebuildQuestionBankStats();
-        return NextResponse.json({ ok: true });
+        const statsDoc = wasActiveInExam
+          ? await applyQuestionBankStatsDelta({ examDeltas: { [examId]: -1 } })
+          : await getQuestionBankStats();
+        return NextResponse.json({ ok: true, questionBankStats: statsDoc });
       }
 
       if (action === "adminExamGetAssigned") {
@@ -2177,7 +2273,7 @@ export async function POST(request: NextRequest) {
 
         const staticAll = await getStaticAllQuestions();
         const [assignedDetail, dbRes] = await Promise.all([
-          examId ? getAdminExamAssignedDetail(examId, staticAll) : Promise.resolve({ mappings: [], questions: [] }),
+          examId ? getAdminExamAssignedDetail(examId, staticAll, true) : Promise.resolve({ mappings: [], questions: [] }),
           queryAdminDbQuestionSummaries({
             subjectId,
             topicId,

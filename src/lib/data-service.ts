@@ -669,6 +669,7 @@ interface QuestionSeqCountersDoc {
   subjectSeqs: Record<string, number>;
   topicSeqs: Record<string, number>;
   indexesCompactedV3?: boolean;
+  indexesCompactedV4?: boolean;
   updatedAt: string;
 }
 
@@ -677,8 +678,10 @@ const COMPACT_QUESTION_INDEX_DDL: string[] = [
   `DROP INDEX IF EXISTS "idx_questions_id_lookup"`,
   `DROP INDEX IF EXISTS "questions_subject_seq_idx"`,
   `DROP INDEX IF EXISTS "idx_questions_subject_seq_v2"`,
+  `DROP INDEX IF EXISTS "questions_subject_seq_v3_idx"`,
   `DROP INDEX IF EXISTS "idx_questions_topic_seq_v2"`,
   `DROP INDEX IF EXISTS "idx_questions_global_seq"`,
+  `DROP INDEX IF EXISTS "questions_global_seq_v2_idx"`,
   `DROP INDEX IF EXISTS "questions_active_deleted_seq_idx"`,
   `DROP INDEX IF EXISTS "questions_updated_at_idx"`,
   `DROP INDEX IF EXISTS "questions_seq_idx"`,
@@ -687,8 +690,8 @@ const COMPACT_QUESTION_INDEX_DDL: string[] = [
   `DROP INDEX IF EXISTS "questions_active_deleted_idx"`,
   `DROP INDEX IF EXISTS "questions_deleted_idx"`,
   `DROP INDEX IF EXISTS "questions_deleted_updated_idx"`,
-  `CREATE INDEX IF NOT EXISTS "questions_subject_seq_v3_idx" ON "questions" ("subject_id", "deleted", "active", "subject_seq")`,
-  `CREATE INDEX IF NOT EXISTS "questions_global_seq_v2_idx" ON "questions" ("deleted", "active", "global_seq")`,
+  `CREATE INDEX IF NOT EXISTS "idx_questions_subject_seq_all" ON "questions" ("subject_id", "deleted", "active", "subject_seq")`,
+  `CREATE INDEX IF NOT EXISTS "idx_questions_global_seq_all" ON "questions" ("deleted", "active", "global_seq")`,
 ];
 
 let compactIndexesDoneInIsolate = false;
@@ -800,6 +803,7 @@ export async function reserveQuestionSequences(
     subjectSeqs: {},
     topicSeqs: {},
     indexesCompactedV3: false,
+    indexesCompactedV4: false,
     updatedAt: new Date().toISOString(),
   };
   let hasPersistedDoc = false;
@@ -819,6 +823,7 @@ export async function reserveQuestionSequences(
           subjectSeqs: { ...(parsed.subjectSeqs ?? {}) },
           topicSeqs: { ...(parsed.topicSeqs ?? {}) },
           indexesCompactedV3: Boolean(parsed.indexesCompactedV3),
+          indexesCompactedV4: Boolean(parsed.indexesCompactedV4),
           updatedAt: parsed.updatedAt ?? new Date().toISOString(),
         };
         hasPersistedDoc = true;
@@ -828,9 +833,12 @@ export async function reserveQuestionSequences(
     // Missing table or cold store; initialize below
   }
 
-  if (!doc.indexesCompactedV3) {
+  if (!doc.indexesCompactedV4) {
     const ok = await ensureCompactQuestionIndexes();
-    if (ok) doc.indexesCompactedV3 = true;
+    if (ok) {
+      doc.indexesCompactedV3 = true;
+      doc.indexesCompactedV4 = true;
+    }
   } else {
     compactIndexesDoneInIsolate = true;
   }
@@ -1868,7 +1876,7 @@ export async function resolveQuestionsByIntIds(
         const rows = await db
           .select()
           .from(questions)
-          .where(and(inArray(questions.numericId, chunk), eq(questions.deleted, false), eq(questions.active, true)));
+          .where(inArray(questions.numericId, chunk));
         found.push(...rows);
       }
       return found;
@@ -1887,22 +1895,28 @@ export async function resolveQuestionsByIntIds(
     }
   }
 
+  const seenDbNumericIds = new Set<number>();
   for (const row of numericDbRows) {
+    if (typeof row.numericId === "number") {
+      seenDbNumericIds.add(row.numericId);
+    }
+    if (row.deleted || row.active === false) continue;
     const qLike = rowToQuestionLike(row);
     const num = questionIdToIntId(qLike.id, qLike.numericId);
     if (!resolved.has(num)) resolved.set(num, qLike);
   }
 
-  const stillMissing = unCachedInts.filter((n) => !resolved.has(n));
+  const stillMissing = unCachedInts.filter((n) => !resolved.has(n) && !seenDbNumericIds.has(n));
   if (stillMissing.length > 0) {
-    const legacyNullIds = await db
-      .select({ id: questions.id })
+    const legacyNullRows = await db
+      .select({ id: questions.id, active: questions.active, deleted: questions.deleted })
       .from(questions)
-      .where(and(isNull(questions.numericId), eq(questions.deleted, false), eq(questions.active, true)))
+      .where(isNull(questions.numericId))
       .limit(200);
     const missingSet = new Set(stillMissing);
     const matchedIds: string[] = [];
-    for (const row of legacyNullIds) {
+    for (const row of legacyNullRows) {
+      if (row.deleted || row.active === false) continue;
       const hashed = questionIdToIntId(row.id, null);
       if (missingSet.has(hashed)) {
         matchedIds.push(row.id);
@@ -1911,6 +1925,7 @@ export async function resolveQuestionsByIntIds(
     if (matchedIds.length > 0) {
       const fetched = await getDbQuestionOverridesByIds(matchedIds);
       for (const qLike of fetched.values()) {
+        if (qLike.deleted || qLike.active === false) continue;
         const hashed = questionIdToIntId(qLike.id, null);
         if (!resolved.has(hashed)) resolved.set(hashed, qLike);
       }

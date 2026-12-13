@@ -146,6 +146,8 @@ const STATIC_MUTATING_ACTIONS = new Set([
   "adminPost",
   "adminDeletePost",
   "adminBulkQuestions",
+  "adminExamAddQuestions",
+  "adminExamRemoveQuestion",
 ]);
 
 const nav = [
