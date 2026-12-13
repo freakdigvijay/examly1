@@ -295,6 +295,7 @@ export type WorkspaceData = {
   examQuestions?: ExamQuestionMapping[];
   examQuestionCounts?: Record<string, number>;
   subjectQuestionCounts?: Record<string, number>;
+  examSubjectCounts?: Record<string, Record<string, number>>;
   posts: ExamPost[];
   newsletter?: { subscribers: number; subscribed: boolean };
   paymentOrders?: PaymentOrder[];

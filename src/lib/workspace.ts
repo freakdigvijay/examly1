@@ -147,6 +147,7 @@ export function buildGuestWorkspaceData(
     examQuestions: [] as Array<{ id: string; examId: string; questionId: string; questionOrder: number; marksOverride: number | null; negativeMarksOverride: number | null }>,
     examQuestionCounts: {} as Record<string, number>,
     subjectQuestionCounts: {} as Record<string, number>,
+    examSubjectCounts: {} as Record<string, Record<string, number>>,
     posts: [] as Array<{
       id: string;
       slug: string;
@@ -204,6 +205,7 @@ const cachedGuestWorkspaceBase = unstable_cache(
       ...base,
       examQuestionCounts: statsDoc.examQuestionCounts,
       subjectQuestionCounts: statsDoc.subjectQuestionCounts,
+      examSubjectCounts: statsDoc.examSubjectCounts ?? {},
       counts: {
         ...base.counts,
         questions: statsDoc.totalActive,
@@ -329,6 +331,7 @@ export async function getWorkspaceData() {
 
     const examQuestionCounts: Record<string, number> = cachedStatsDoc?.examQuestionCounts ?? {};
     const subjectQuestionCounts: Record<string, number> = cachedStatsDoc?.subjectQuestionCounts ?? {};
+    const examSubjectCounts: Record<string, Record<string, number>> = cachedStatsDoc?.examSubjectCounts ?? {};
     const totalActiveQuestionCount = cachedStatsDoc?.totalActive ?? staticAllQuestions.length;
 
     // Question rows & exam_questions mappings are loaded on-demand via filter-first admin queries
@@ -481,6 +484,7 @@ export async function getWorkspaceData() {
       examQuestions: resolvedExamQuestions,
       examQuestionCounts,
       subjectQuestionCounts,
+      examSubjectCounts,
       posts: isAdmin ? adminPosts : ([] as typeof adminPosts),
       newsletter: { subscribers: 0, subscribed: userSub.length > 0 },
       paymentOrders: userOrders.map((o) => ({

@@ -369,20 +369,64 @@ async function resolveQuestionsForGrading(
     .filter((q): q is GradingQuestionInput => Boolean(q));
 }
 
-async function buildStartedTestSession({
+function scaleDifficultyMix(
+  easy: number,
+  medium: number,
+  hard: number,
+  target: number
+): { easy: number; medium: number; hard: number } {
+  const total = easy + medium + hard;
+  if (total <= 0 || target <= 0) return { easy: 0, medium: 0, hard: 0 };
+  if (target >= total) return { easy, medium, hard };
+  const exact = [
+    { key: "easy" as const, raw: (easy * target) / total },
+    { key: "medium" as const, raw: (medium * target) / total },
+    { key: "hard" as const, raw: (hard * target) / total },
+  ];
+  const counts = {
+    easy: Math.floor(exact[0].raw),
+    medium: Math.floor(exact[1].raw),
+    hard: Math.floor(exact[2].raw),
+  };
+  let rem = target - (counts.easy + counts.medium + counts.hard);
+  const byRemainder = [...exact].sort((a, b) => (b.raw - Math.floor(b.raw)) - (a.raw - Math.floor(a.raw)));
+  for (const item of byRemainder) {
+    if (rem <= 0) break;
+    counts[item.key] += 1;
+    rem -= 1;
+  }
+  return counts;
+}
+
+async function selectSessionQuestions({
   body,
   user,
   isGuest,
   sysSettings,
+  requestedCountOverride,
+  batchSizeOverride,
+  isBatchAppend = false,
 }: {
   body: Record<string, unknown>;
   user: typeof users.$inferSelect | null;
   isGuest: boolean;
   sysSettings: Awaited<ReturnType<typeof getSystemSettings>>;
-}): Promise<
-  | { errorMessage: string; status?: number }
-  | { attempt: Record<string, unknown>; picked: QuestionLike[] }
-> {
+  requestedCountOverride?: number;
+  batchSizeOverride?: number | null;
+  isBatchAppend?: boolean;
+}): Promise<{
+  picked: QuestionLike[];
+  requestedCount: number;
+  effectiveFetchCount: number;
+  hasMorePool: boolean;
+  resetSeenScope: boolean;
+  isWeeklyMock: boolean;
+  isSubjectMode: boolean;
+  staticCatalog: Awaited<ReturnType<typeof getStaticCatalog>>;
+  allSubjects: Array<{ id: string; examId: string | null; name: string; deleted?: boolean }>;
+  subjectOverlay: Map<string, { id: string; examId: string | null; name: string; deleted?: boolean }>;
+  subjectIds: string[];
+}> {
   const requestedSource = isGuest ? "all" : String(body.source ?? "all");
   const isWeeklyMock = body.mode === "weekly_mock";
   const isSubjectMode = body.mode === "subject";
@@ -436,27 +480,51 @@ async function buildStartedTestSession({
   const rawMix = body.questionMix && typeof body.questionMix === "object"
     ? (body.questionMix as { easy?: unknown; medium?: unknown; hard?: unknown })
     : null;
-  let mixEasy = rawMix ? Math.min(100, Math.max(0, Math.round(Number(rawMix.easy) || 0))) : 0;
-  let mixMedium = rawMix ? Math.min(100, Math.max(0, Math.round(Number(rawMix.medium) || 0))) : 0;
-  let mixHard = rawMix ? Math.min(100, Math.max(0, Math.round(Number(rawMix.hard) || 0))) : 0;
-  let mixTotal = mixEasy + mixMedium + mixHard;
+  let fullMixEasy = rawMix ? Math.min(100, Math.max(0, Math.round(Number(rawMix.easy) || 0))) : 0;
+  let fullMixMedium = rawMix ? Math.min(100, Math.max(0, Math.round(Number(rawMix.medium) || 0))) : 0;
+  let fullMixHard = rawMix ? Math.min(100, Math.max(0, Math.round(Number(rawMix.hard) || 0))) : 0;
+  let fullMixTotal = fullMixEasy + fullMixMedium + fullMixHard;
 
   const maxAllowedCount = isGuest ? GUEST_MAX_QUESTIONS : 100;
-  if (isGuest && mixTotal > GUEST_MAX_QUESTIONS) {
-    const scale = GUEST_MAX_QUESTIONS / mixTotal;
-    mixEasy = Math.floor(mixEasy * scale);
-    mixMedium = Math.floor(mixMedium * scale);
-    mixHard = Math.max(0, GUEST_MAX_QUESTIONS - mixEasy - mixMedium);
-    mixTotal = mixEasy + mixMedium + mixHard;
+  if (isGuest && fullMixTotal > GUEST_MAX_QUESTIONS) {
+    const scaled = scaleDifficultyMix(fullMixEasy, fullMixMedium, fullMixHard, GUEST_MAX_QUESTIONS);
+    fullMixEasy = scaled.easy;
+    fullMixMedium = scaled.medium;
+    fullMixHard = scaled.hard;
+    fullMixTotal = fullMixEasy + fullMixMedium + fullMixHard;
   }
-  const hasQuestionMix = mixTotal > 0;
+  const hasQuestionMix = fullMixTotal > 0;
 
-  const requestedCount = hasQuestionMix
-    ? Math.min(maxAllowedCount, Math.max(1, mixTotal))
-    : Math.min(
-        maxAllowedCount,
-        Math.max(1, Number(body.count) || (isWeeklyMock ? 25 : sysSettings.defaultQuestionCount || (isSubjectMode ? 25 : 10)))
-      );
+  const requestedCount = requestedCountOverride !== undefined
+    ? Math.min(maxAllowedCount, Math.max(1, requestedCountOverride))
+    : hasQuestionMix
+      ? Math.min(maxAllowedCount, Math.max(1, fullMixTotal))
+      : Math.min(
+          maxAllowedCount,
+          Math.max(1, Number(body.count) || (isWeeklyMock ? 25 : sysSettings.defaultQuestionCount || (isSubjectMode ? 25 : 10)))
+        );
+
+  const rawBatchSize = batchSizeOverride !== undefined
+    ? batchSizeOverride
+    : body.batchSize !== undefined && body.batchSize !== null && body.batchSize !== ""
+      ? Math.min(25, Math.max(1, Math.round(Number(body.batchSize) || 0)))
+      : null;
+
+  const effectiveFetchCount = rawBatchSize
+    ? Math.min(requestedCount, Math.max(1, rawBatchSize))
+    : requestedCount;
+
+  const scaledMix = hasQuestionMix
+    ? scaleDifficultyMix(fullMixEasy, fullMixMedium, fullMixHard, effectiveFetchCount)
+    : { easy: 0, medium: 0, hard: 0 };
+  const mixEasy = scaledMix.easy;
+  const mixMedium = scaledMix.medium;
+  const mixHard = scaledMix.hard;
+
+  const rawClientExcludeIds = Array.isArray(body.excludeIds)
+    ? body.excludeIds.map((x: unknown) => String(x ?? "").trim()).filter(Boolean).slice(0, 140)
+    : [];
+  const clientExcludeSet = new Set<string>(rawClientExcludeIds);
 
   const filterTags = parseTagsInput(body.tags).map((tg) => tg.toLowerCase());
   const examIdStr = body.examId ? String(body.examId).trim() : "";
@@ -517,53 +585,59 @@ async function buildStartedTestSession({
     body.order !== "sequential";
 
   let picked: QuestionLike[] = [];
+  let resetSeenScope = false;
 
-  if (canUseCachedPoolRandomPath) {
-    const diffFilter = body.difficulty ? String(body.difficulty) : undefined;
-    const langFilter = body.language ? String(body.language) : undefined;
+  const runSelectionPass = async (applyClientExcludes: boolean): Promise<QuestionLike[]> => {
+    const activeClientExcludes = applyClientExcludes ? clientExcludeSet : new Set<string>();
+    let passPicked: QuestionLike[] = [];
 
-    let attemptedIds = new Set<string>();
-    if (!isGuest && user && requestedSource === "unattempted") {
-      const previous = await db
-        .select({ questionIds: testAttempts.questionIds })
-        .from(testAttempts)
-        .where(eq(testAttempts.userId, user.id))
-        .orderBy(desc(testAttempts.completedAt))
-        .limit(30);
-      attemptedIds = new Set(previous.flatMap((a) => a.questionIds || []));
-    }
+    if (canUseCachedPoolRandomPath) {
+      const diffFilter = body.difficulty ? String(body.difficulty) : undefined;
+      const langFilter = body.language ? String(body.language) : undefined;
 
-    const pickFromCachedPool = async (opts: {
-      examId: string;
-      primarySubIds?: string[];
-      subIds: string[];
-      primaryTopIds?: string[];
-      topIds: string[];
-      difficulty?: string;
-      language?: string;
-      tags?: string[];
-      excludeSubtopics?: string[];
-      includeReusable?: boolean;
-      count: number;
-      excludeIds?: Set<string>;
-    }): Promise<QuestionLike[]> => {
-      if (opts.count <= 0) return [];
-      const effectiveSubIds = opts.primarySubIds?.length ? opts.primarySubIds : opts.subIds;
-      const effectiveTopIds = opts.primaryTopIds?.length ? opts.primaryTopIds : opts.topIds;
+      let attemptedIds = new Set<string>();
+      if (!isGuest && user && requestedSource === "unattempted") {
+        const previous = await db
+          .select({ questionIds: testAttempts.questionIds })
+          .from(testAttempts)
+          .where(eq(testAttempts.userId, user.id))
+          .orderBy(desc(testAttempts.completedAt))
+          .limit(30);
+        attemptedIds = new Set(previous.flatMap((a) => a.questionIds || []));
+      }
+      const combinedExcludeIds = new Set<string>([...attemptedIds, ...activeClientExcludes]);
 
-      const dbRows = await pickRandomDbQuestionsByTopicSeq({
-        examId: opts.examId || null,
-        subjectIds: effectiveSubIds.length ? effectiveSubIds : undefined,
-        fallbackSubjectIds: opts.subIds.length ? opts.subIds : undefined,
-        topicIds: effectiveTopIds.length ? effectiveTopIds : undefined,
-        difficulty: opts.difficulty,
-        tags: opts.tags,
-        excludeSubtopics: opts.excludeSubtopics,
-        language: opts.language,
-        excludeIds: opts.excludeIds,
-        includeReusableSubjects: opts.includeReusable,
-        limit: opts.count,
-      });
+      const pickFromCachedPool = async (opts: {
+        examId: string;
+        primarySubIds?: string[];
+        subIds: string[];
+        primaryTopIds?: string[];
+        topIds: string[];
+        difficulty?: string;
+        language?: string;
+        tags?: string[];
+        excludeSubtopics?: string[];
+        includeReusable?: boolean;
+        count: number;
+        excludeIds?: Set<string>;
+      }): Promise<QuestionLike[]> => {
+        if (opts.count <= 0) return [];
+        const effectiveSubIds = opts.primarySubIds?.length ? opts.primarySubIds : opts.subIds;
+        const effectiveTopIds = opts.primaryTopIds?.length ? opts.primaryTopIds : opts.topIds;
+
+        const dbRows = await pickRandomDbQuestionsByTopicSeq({
+          examId: opts.examId || null,
+          subjectIds: effectiveSubIds.length ? effectiveSubIds : undefined,
+          fallbackSubjectIds: opts.subIds.length ? opts.subIds : undefined,
+          topicIds: effectiveTopIds.length ? effectiveTopIds : undefined,
+          difficulty: opts.difficulty,
+          tags: opts.tags,
+          excludeSubtopics: opts.excludeSubtopics,
+          language: opts.language,
+          excludeIds: opts.excludeIds,
+          includeReusableSubjects: opts.includeReusable,
+          limit: opts.count,
+        });
 
       const filteredDbRows = dbRows.filter((dq) => !isSubtopicExcludedForExam(dq));
       const poolMap = new Map<string, QuestionLike>();
@@ -730,7 +804,7 @@ async function buildStartedTestSession({
                 excludeSubtopics: w.excludedSubtopics,
                 includeReusable: true,
                 count: tierCount,
-                excludeIds: attemptedIds,
+                excludeIds: combinedExcludeIds,
               })
             );
           }
@@ -738,11 +812,11 @@ async function buildStartedTestSession({
         const batches = await Promise.all(tasks);
         for (const batch of batches) {
           for (const q of batch) {
-            if (!pickedMap.has(q.id) && pickedMap.size < requestedCount) pickedMap.set(q.id, q);
+            if (!pickedMap.has(q.id) && pickedMap.size < effectiveFetchCount) pickedMap.set(q.id, q);
           }
         }
       } else {
-        const counts = allocateCountsByPercentage(activeExamWeights, requestedCount);
+        const counts = allocateCountsByPercentage(activeExamWeights, effectiveFetchCount);
         const batches = await Promise.all(
           activeExamWeights.map((w, idx) => {
             const alloc = counts[idx] ?? 0;
@@ -758,21 +832,21 @@ async function buildStartedTestSession({
               excludeSubtopics: w.excludedSubtopics,
               includeReusable: true,
               count: alloc,
-              excludeIds: attemptedIds,
+              excludeIds: combinedExcludeIds,
             });
           })
         );
         for (const batch of batches) {
           for (const q of batch) {
-            if (!pickedMap.has(q.id) && pickedMap.size < requestedCount) pickedMap.set(q.id, q);
+            if (!pickedMap.has(q.id) && pickedMap.size < effectiveFetchCount) pickedMap.set(q.id, q);
           }
         }
       }
 
       // If any weighted subject had fewer questions than its target, top up cleanly across the weighted subjects
-      if (pickedMap.size < requestedCount) {
-        const deficit = requestedCount - pickedMap.size;
-        const excludeSet = new Set([...attemptedIds, ...pickedMap.keys()]);
+      if (pickedMap.size < effectiveFetchCount) {
+        const deficit = effectiveFetchCount - pickedMap.size;
+        const excludeSet = new Set([...combinedExcludeIds, ...pickedMap.keys()]);
         const topUpCounts = allocateCountsByPercentage(activeExamWeights, deficit);
         const topUpBatches = await Promise.all(
           activeExamWeights.map((w, idx) => {
@@ -795,12 +869,12 @@ async function buildStartedTestSession({
         );
         for (const batch of topUpBatches) {
           for (const q of batch) {
-            if (!pickedMap.has(q.id) && pickedMap.size < requestedCount) pickedMap.set(q.id, q);
+            if (!pickedMap.has(q.id) && pickedMap.size < effectiveFetchCount) pickedMap.set(q.id, q);
           }
         }
       }
 
-      picked = fisherYatesShuffle(Array.from(pickedMap.values())).slice(0, requestedCount);
+      passPicked = fisherYatesShuffle(Array.from(pickedMap.values())).slice(0, effectiveFetchCount);
     } else if (hasQuestionMix) {
       const [easyList, mediumList, hardList] = await Promise.all([
         pickFromCachedPool({
@@ -815,7 +889,7 @@ async function buildStartedTestSession({
           excludeSubtopics: scopedExcludeSubtopics,
           includeReusable,
           count: mixEasy,
-          excludeIds: attemptedIds,
+          excludeIds: combinedExcludeIds,
         }),
         pickFromCachedPool({
           examId: examIdStr,
@@ -829,7 +903,7 @@ async function buildStartedTestSession({
           excludeSubtopics: scopedExcludeSubtopics,
           includeReusable,
           count: mixMedium,
-          excludeIds: attemptedIds,
+          excludeIds: combinedExcludeIds,
         }),
         pickFromCachedPool({
           examId: examIdStr,
@@ -843,19 +917,19 @@ async function buildStartedTestSession({
           excludeSubtopics: scopedExcludeSubtopics,
           includeReusable,
           count: mixHard,
-          excludeIds: attemptedIds,
+          excludeIds: combinedExcludeIds,
         }),
       ]);
 
       const pickedMap = new Map<string, QuestionLike>();
       for (const q of [...easyList, ...mediumList, ...hardList]) {
-        if (!pickedMap.has(q.id) && pickedMap.size < requestedCount) {
+        if (!pickedMap.has(q.id) && pickedMap.size < effectiveFetchCount) {
           pickedMap.set(q.id, q);
         }
       }
 
-      if (pickedMap.size < requestedCount) {
-        const excludeSet = new Set([...attemptedIds, ...pickedMap.keys()]);
+      if (pickedMap.size < effectiveFetchCount) {
+        const excludeSet = new Set([...combinedExcludeIds, ...pickedMap.keys()]);
         const topUp = await pickFromCachedPool({
           examId: examIdStr,
           primarySubIds: subjectIds,
@@ -867,15 +941,15 @@ async function buildStartedTestSession({
           tags: filterTags,
           excludeSubtopics: scopedExcludeSubtopics,
           includeReusable: true,
-          count: requestedCount - pickedMap.size,
+          count: effectiveFetchCount - pickedMap.size,
           excludeIds: excludeSet,
         });
         for (const q of topUp) {
-          if (!pickedMap.has(q.id) && pickedMap.size < requestedCount) pickedMap.set(q.id, q);
+          if (!pickedMap.has(q.id) && pickedMap.size < effectiveFetchCount) pickedMap.set(q.id, q);
         }
       }
 
-      picked = fisherYatesShuffle(Array.from(pickedMap.values())).slice(0, requestedCount);
+      passPicked = fisherYatesShuffle(Array.from(pickedMap.values())).slice(0, effectiveFetchCount);
     } else {
       const pickedMap = new Map<string, QuestionLike>();
       const primary = await pickFromCachedPool({
@@ -889,8 +963,8 @@ async function buildStartedTestSession({
         tags: filterTags,
         excludeSubtopics: scopedExcludeSubtopics,
         includeReusable,
-        count: requestedCount,
-        excludeIds: attemptedIds,
+        count: effectiveFetchCount,
+        excludeIds: combinedExcludeIds,
       });
       for (const q of primary) pickedMap.set(q.id, q);
 
@@ -906,15 +980,15 @@ async function buildStartedTestSession({
             language: langFilter,
             tags: filterTags,
             includeReusable: true,
-            count: requestedCount,
-            excludeIds: attemptedIds,
+            count: effectiveFetchCount,
+            excludeIds: combinedExcludeIds,
           });
           for (const q of fallbackPool) pickedMap.set(q.id, q);
         }
       }
 
-      if (isSubjectMode && pickedMap.size < requestedCount && expandedSubjectIds.length > 0) {
-        const excludeSet = new Set([...attemptedIds, ...pickedMap.keys()]);
+      if (isSubjectMode && pickedMap.size < effectiveFetchCount && expandedSubjectIds.length > 0) {
+        const excludeSet = new Set([...combinedExcludeIds, ...pickedMap.keys()]);
         const extra = await pickFromCachedPool({
           examId: examIdStr,
           primarySubIds: subjectIds,
@@ -922,35 +996,35 @@ async function buildStartedTestSession({
           topIds: [],
           excludeSubtopics: scopedExcludeSubtopics,
           includeReusable: true,
-          count: requestedCount - pickedMap.size,
+          count: effectiveFetchCount - pickedMap.size,
           excludeIds: excludeSet,
         });
         for (const q of extra) {
-          if (!pickedMap.has(q.id) && pickedMap.size < requestedCount) pickedMap.set(q.id, q);
+          if (!pickedMap.has(q.id) && pickedMap.size < effectiveFetchCount) pickedMap.set(q.id, q);
         }
       }
 
       if (
         (body.mode === "mock" || isWeeklyMock) &&
-        pickedMap.size < requestedCount &&
+        pickedMap.size < effectiveFetchCount &&
         pickedMap.size > 0 &&
         !subjectIds.length &&
         !topicIds.length
       ) {
-        const excludeSet = new Set([...attemptedIds, ...pickedMap.keys()]);
+        const excludeSet = new Set([...combinedExcludeIds, ...pickedMap.keys()]);
         const extraGlobal = await pickFromCachedPool({
           examId: "",
           subIds: [],
           topIds: [],
-          count: requestedCount - pickedMap.size,
+          count: effectiveFetchCount - pickedMap.size,
           excludeIds: excludeSet,
         });
         for (const q of extraGlobal) {
-          if (!pickedMap.has(q.id) && pickedMap.size < requestedCount) pickedMap.set(q.id, q);
+          if (!pickedMap.has(q.id) && pickedMap.size < effectiveFetchCount) pickedMap.set(q.id, q);
         }
       }
 
-      picked = fisherYatesShuffle(Array.from(pickedMap.values())).slice(0, requestedCount);
+      passPicked = fisherYatesShuffle(Array.from(pickedMap.values())).slice(0, effectiveFetchCount);
     }
   } else {
     const needsAttemptHistory =
@@ -1041,15 +1115,22 @@ async function buildStartedTestSession({
         difficulty: hasQuestionMix ? undefined : body.difficulty ? String(body.difficulty) : undefined,
         tags: filterTags,
         language: body.language ? String(body.language) : undefined,
+        excludeIds: activeClientExcludes,
         includeReusableSubjects: true,
-        limit: requestedCount,
+        limit: effectiveFetchCount,
       });
       const poolMap = new Map<string, QuestionLike>();
       for (const q of seqDbRows) poolMap.set(q.id, q);
-      if (poolMap.size < requestedCount) {
-        const deficit = requestedCount - poolMap.size;
+      if (poolMap.size < effectiveFetchCount) {
+        const deficit = effectiveFetchCount - poolMap.size;
         const staticCandidates = staticAll
-          .filter((q) => (!expandedSubjectIds.length || expandedSubjectIds.includes(q.subjectId)) && matchesBaseFilters(q, hasQuestionMix) && !poolMap.has(q.id))
+          .filter(
+            (q) =>
+              !activeClientExcludes.has(q.id) &&
+              (!expandedSubjectIds.length || expandedSubjectIds.includes(q.subjectId)) &&
+              matchesBaseFilters(q, hasQuestionMix) &&
+              !poolMap.has(q.id)
+          )
           .slice(0, deficit);
         const staticOverrides = staticCandidates.length
           ? await getDbQuestionOverridesByIds(staticCandidates.map((q) => q.id))
@@ -1057,7 +1138,7 @@ async function buildStartedTestSession({
         for (const sq of staticCandidates) {
           const ov = staticOverrides.get(sq.id);
           if (ov) {
-            if (ov.active !== false && !ov.deleted) poolMap.set(ov.id, ov);
+            if (ov.active !== false && !ov.deleted && !activeClientExcludes.has(ov.id)) poolMap.set(ov.id, ov);
           } else if (sq.active !== false) {
             poolMap.set(sq.id, { ...sq, numericId: questionIdToIntId(sq.id) });
           }
@@ -1065,13 +1146,14 @@ async function buildStartedTestSession({
       }
       if (body.includeBookmarked && !isGuest) {
         for (const q of bookmarkedQuestions) {
-          if (!poolMap.has(q.id)) poolMap.set(q.id, q);
+          if (!poolMap.has(q.id) && !activeClientExcludes.has(q.id)) poolMap.set(q.id, q);
         }
       }
       basePool = Array.from(poolMap.values());
     }
 
     const matchesPoolFilter = (q: QuestionLike) => {
+      if (activeClientExcludes.has(q.id)) return false;
       if (requestedSource === "bookmarked") return bookmarkedIdSet.has(q.id);
       if (requestedSource === "incorrect") return wrongIds.has(q.id);
       if (requestedSource === "attempted") return attemptedIds.has(q.id);
@@ -1109,7 +1191,7 @@ async function buildStartedTestSession({
         for (const q of available) {
           if (taken >= want) break;
           if (q.difficulty === diff && !pickedIds.has(q.id)) {
-            picked.push(q);
+            passPicked.push(q);
             pickedIds.add(q.id);
             taken++;
           }
@@ -1118,17 +1200,17 @@ async function buildStartedTestSession({
       pickTier("Easy", mixEasy);
       pickTier("Medium", mixMedium);
       pickTier("Hard", mixHard);
-      if (picked.length < requestedCount) {
+      if (passPicked.length < effectiveFetchCount) {
         for (const q of available) {
-          if (picked.length >= requestedCount) break;
+          if (passPicked.length >= effectiveFetchCount) break;
           if (!pickedIds.has(q.id)) {
-            picked.push(q);
+            passPicked.push(q);
             pickedIds.add(q.id);
           }
         }
       }
     } else if (useExamSubjectWeightage && available.length > 0) {
-      const counts = allocateCountsByPercentage(activeExamWeights, Math.min(requestedCount, available.length));
+      const counts = allocateCountsByPercentage(activeExamWeights, Math.min(effectiveFetchCount, available.length));
       const pickedIds = new Set<string>();
       for (let i = 0; i < activeExamWeights.length; i++) {
         const want = counts[i] ?? 0;
@@ -1138,25 +1220,85 @@ async function buildStartedTestSession({
         for (const q of available) {
           if (taken >= want) break;
           if (subSet.has(q.subjectId) && !pickedIds.has(q.id)) {
-            picked.push(q);
+            passPicked.push(q);
             pickedIds.add(q.id);
             taken++;
           }
         }
       }
-      if (picked.length < requestedCount) {
+      if (passPicked.length < effectiveFetchCount) {
         for (const q of available) {
-          if (picked.length >= requestedCount) break;
+          if (passPicked.length >= effectiveFetchCount) break;
           if (!pickedIds.has(q.id)) {
-            picked.push(q);
+            passPicked.push(q);
             pickedIds.add(q.id);
           }
         }
       }
     } else {
-      picked = available.slice(0, requestedCount);
+      passPicked = available.slice(0, effectiveFetchCount);
     }
   }
+    return passPicked;
+  };
+
+  picked = await runSelectionPass(true);
+  if (!isBatchAppend && picked.length === 0 && clientExcludeSet.size > 0) {
+    picked = await runSelectionPass(false);
+    resetSeenScope = picked.length > 0;
+  }
+
+  const hasMorePool = rawBatchSize !== null
+    ? picked.length >= effectiveFetchCount && (isBatchAppend || effectiveFetchCount < requestedCount)
+    : false;
+
+  return {
+    picked,
+    requestedCount,
+    effectiveFetchCount,
+    hasMorePool,
+    resetSeenScope,
+    isWeeklyMock,
+    isSubjectMode,
+    staticCatalog,
+    allSubjects,
+    subjectOverlay,
+    subjectIds,
+  };
+}
+
+async function buildStartedTestSession({
+  body,
+  user,
+  isGuest,
+  sysSettings,
+}: {
+  body: Record<string, unknown>;
+  user: typeof users.$inferSelect | null;
+  isGuest: boolean;
+  sysSettings: Awaited<ReturnType<typeof getSystemSettings>>;
+}): Promise<
+  | { errorMessage: string; status?: number }
+  | { attempt: Record<string, unknown>; picked: QuestionLike[]; hasMorePool: boolean; resetSeenScope: boolean }
+> {
+  const selection = await selectSessionQuestions({
+    body,
+    user,
+    isGuest,
+    sysSettings,
+    isBatchAppend: false,
+  });
+  const {
+    picked,
+    hasMorePool,
+    resetSeenScope,
+    isWeeklyMock,
+    isSubjectMode,
+    staticCatalog,
+    allSubjects,
+    subjectOverlay,
+    subjectIds,
+  } = selection;
 
   if (!picked.length) {
     return { errorMessage: "No questions match these filters. Try broadening your selection.", status: 400 };
@@ -1235,20 +1377,15 @@ async function buildStartedTestSession({
 
   cacheAttemptForGrading(attempt.id, picked);
 
-  return { attempt, picked };
+  return { attempt, picked, hasMorePool, resetSeenScope };
 }
 
 const attemptGradingCache = new Map<string, { questions: GradingQuestionInput[]; expiresAt: number }>();
 const ATTEMPT_GRADING_CACHE_MAX_SIZE = 500;
 const ATTEMPT_GRADING_CACHE_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
 
-function cacheAttemptForGrading(attemptId: string, picked: QuestionLike[]) {
-  if (!attemptId || !picked.length) return;
-  if (attemptGradingCache.size > ATTEMPT_GRADING_CACHE_MAX_SIZE) {
-    const oldestKey = attemptGradingCache.keys().next().value;
-    if (oldestKey !== undefined) attemptGradingCache.delete(oldestKey);
-  }
-  const gradingList: GradingQuestionInput[] = picked.map((q) => ({
+function toGradingInputList(picked: QuestionLike[]): GradingQuestionInput[] {
+  return picked.map((q) => ({
     id: q.id,
     numericId: q.numericId,
     options: q.options,
@@ -1258,8 +1395,32 @@ function cacheAttemptForGrading(attemptId: string, picked: QuestionLike[]) {
     active: q.active,
     deleted: q.deleted,
   }));
+}
+
+function cacheAttemptForGrading(attemptId: string, picked: QuestionLike[]) {
+  if (!attemptId || !picked.length) return;
+  if (attemptGradingCache.size > ATTEMPT_GRADING_CACHE_MAX_SIZE) {
+    const oldestKey = attemptGradingCache.keys().next().value;
+    if (oldestKey !== undefined) attemptGradingCache.delete(oldestKey);
+  }
   attemptGradingCache.set(attemptId, {
-    questions: gradingList,
+    questions: toGradingInputList(picked),
+    expiresAt: Date.now() + ATTEMPT_GRADING_CACHE_TTL_MS,
+  });
+}
+
+function appendAttemptGradingCache(attemptId: string, picked: QuestionLike[]) {
+  if (!attemptId || !picked.length) return;
+  const existing = getCachedAttemptForGrading(attemptId);
+  if (!existing) {
+    cacheAttemptForGrading(attemptId, picked);
+    return;
+  }
+  const seenIds = new Set(existing.map((q) => q.id));
+  const additions = toGradingInputList(picked).filter((q) => !seenIds.has(q.id));
+  if (!additions.length) return;
+  attemptGradingCache.set(attemptId, {
+    questions: [...existing, ...additions],
     expiresAt: Date.now() + ATTEMPT_GRADING_CACHE_TTL_MS,
   });
 }
@@ -1388,6 +1549,40 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         attempt: started.attempt,
         questions: started.picked.map(fullTestQuestion),
+        hasMorePool: started.hasMorePool,
+        resetSeenScope: started.resetSeenScope,
+      });
+    }
+
+    if (action === "fetchGuestBatch") {
+      const requestedSource = String(body.source ?? "all");
+      if (requestedSource === "bookmarked" || requestedSource === "incorrect" || Boolean(body.includeBookmarked)) {
+        return error("Bookmarked and Incorrect question pools are reserved for signed-in Pro Members.", 403);
+      }
+      const alreadyFetched = Math.max(0, Math.round(Number(body.alreadyFetchedCount) || 0));
+      const remainingGuestBudget = Math.max(0, GUEST_MAX_QUESTIONS - alreadyFetched);
+      if (remainingGuestBudget <= 0) {
+        return NextResponse.json({ questions: [], hasMore: false });
+      }
+      const batchSize = Math.min(remainingGuestBudget, 25, Math.max(1, Math.round(Number(body.batchSize) || 10)));
+      const sysSettings = await getSystemSettings({ allowCache: true });
+      const selection = await selectSessionQuestions({
+        body,
+        user: null,
+        isGuest: true,
+        sysSettings,
+        requestedCountOverride: GUEST_MAX_QUESTIONS,
+        batchSizeOverride: batchSize,
+        isBatchAppend: true,
+      });
+      const attemptId = body.attemptId ? String(body.attemptId).trim() : "";
+      if (attemptId && selection.picked.length > 0) {
+        appendAttemptGradingCache(attemptId, selection.picked);
+      }
+      const totalAfter = alreadyFetched + selection.picked.length;
+      return NextResponse.json({
+        questions: selection.picked.map(fullTestQuestion),
+        hasMore: selection.picked.length >= batchSize && totalAfter < GUEST_MAX_QUESTIONS,
       });
     }
 
@@ -1417,7 +1612,11 @@ export async function POST(request: NextRequest) {
       const cleanExamId = rawExamId && UUID_RE.test(rawExamId) ? rawExamId : null;
       const cleanAttemptId = body.attemptId ? String(body.attemptId).trim() : "";
       const cachedGrading = cleanAttemptId ? getCachedAttemptForGrading(cleanAttemptId) : null;
-      const selectedQuestions = cachedGrading || (await resolveQuestionsForGrading(questionIds, cleanExamId));
+      const cachedMap = cachedGrading ? new Map(cachedGrading.map((q) => [q.id, q])) : null;
+      const hasAllCached = cachedMap !== null && questionIds.every((qid) => cachedMap.has(qid));
+      const selectedQuestions = hasAllCached && cachedMap
+        ? questionIds.map((qid) => cachedMap.get(qid)!)
+        : await resolveQuestionsForGrading(questionIds, cleanExamId);
       if (cleanAttemptId) attemptGradingCache.delete(cleanAttemptId);
       if (!selectedQuestions.length) {
         return error("No valid questions found for this guest submission.", 400);
@@ -1716,7 +1915,38 @@ export async function POST(request: NextRequest) {
       if ("errorMessage" in started) {
         return error(started.errorMessage, started.status ?? 400);
       }
-      return NextResponse.json({ attempt: started.attempt, questions: started.picked.map(fullTestQuestion) });
+      return NextResponse.json({
+        attempt: started.attempt,
+        questions: started.picked.map(fullTestQuestion),
+        hasMorePool: started.hasMorePool,
+        resetSeenScope: started.resetSeenScope,
+      });
+    }
+
+    if (action === "fetchTestBatch") {
+      const sysSettings = await getSystemSettings({ allowCache: true });
+      const requestedSource = String(body.source ?? "all");
+      if (!isPaid && (requestedSource === "bookmarked" || requestedSource === "incorrect" || Boolean(body.includeBookmarked))) {
+        return error("Bookmarked and Incorrect question pools are reserved for Pro Members.", 403);
+      }
+      const batchSize = Math.min(25, Math.max(1, Math.round(Number(body.batchSize) || 10)));
+      const selection = await selectSessionQuestions({
+        body,
+        user,
+        isGuest: false,
+        sysSettings,
+        requestedCountOverride: batchSize,
+        batchSizeOverride: batchSize,
+        isBatchAppend: true,
+      });
+      const attemptId = body.attemptId ? String(body.attemptId).trim() : "";
+      if (attemptId && selection.picked.length > 0) {
+        appendAttemptGradingCache(attemptId, selection.picked);
+      }
+      return NextResponse.json({
+        questions: selection.picked.map(fullTestQuestion),
+        hasMore: selection.picked.length >= batchSize,
+      });
     }
 
     if (action === "submit") {
@@ -1744,7 +1974,11 @@ export async function POST(request: NextRequest) {
       const cleanExamId = rawExamId && UUID_RE.test(rawExamId) ? rawExamId : null;
       const cleanAttemptId = body.attemptId ? String(body.attemptId).trim() : "";
       const cachedGrading = cleanAttemptId ? getCachedAttemptForGrading(cleanAttemptId) : null;
-      const selectedQuestions = cachedGrading || (await resolveQuestionsForGrading(questionIds, cleanExamId));
+      const cachedMap = cachedGrading ? new Map(cachedGrading.map((q) => [q.id, q])) : null;
+      const hasAllCached = cachedMap !== null && questionIds.every((qid) => cachedMap.has(qid));
+      const selectedQuestions = hasAllCached && cachedMap
+        ? questionIds.map((qid) => cachedMap.get(qid)!)
+        : await resolveQuestionsForGrading(questionIds, cleanExamId);
       if (cleanAttemptId) attemptGradingCache.delete(cleanAttemptId);
 
       if (!selectedQuestions.length) {
@@ -2003,7 +2237,7 @@ export async function POST(request: NextRequest) {
         const staticAll = await getStaticAllQuestions();
         const staticById = new Map(staticAll.map((q) => [q.id, q]));
 
-        const dbQMeta = new Map<string, { id: string; examId: string | null; active: boolean; deleted: boolean }>();
+        const dbQMeta = new Map<string, { id: string; examId: string | null; subjectId: string; active: boolean; deleted: boolean }>();
         const existingMappingByQ = new Map<string, { id: string; questionId: string; questionOrder: number; deleted: boolean }>();
 
         const chunkPromises: Array<Promise<void>> = [];
@@ -2015,6 +2249,7 @@ export async function POST(request: NextRequest) {
                 .select({
                   id: questions.id,
                   examId: questions.examId,
+                  subjectId: questions.subjectId,
                   active: questions.active,
                   deleted: questions.deleted,
                 })
@@ -2034,6 +2269,7 @@ export async function POST(request: NextRequest) {
                 dbQMeta.set(r.id, {
                   id: r.id,
                   examId: r.examId ?? null,
+                  subjectId: r.subjectId,
                   active: r.active !== false,
                   deleted: Boolean(r.deleted),
                 });
@@ -2071,6 +2307,7 @@ export async function POST(request: NextRequest) {
 
         let addedCount = 0;
         let skippedDuplicates = 0;
+        const addedSubjectDeltas: Record<string, number> = {};
 
         const toRestore: Array<{ id: string; questionOrder: number; questionId: string }> = [];
         const toInsert: Array<{
@@ -2096,12 +2333,15 @@ export async function POST(request: NextRequest) {
           const sq = staticById.get(qId);
           let isValidActive = false;
           let directExamId: string | null = null;
+          let subjectId = "";
           if (ov) {
             isValidActive = ov.active && !ov.deleted;
             directExamId = ov.examId;
+            subjectId = ov.subjectId;
           } else if (sq) {
             isValidActive = sq.active !== false && !sq.deleted;
             directExamId = sq.examId ?? null;
+            subjectId = sq.subjectId ?? "";
           }
           if (!isValidActive) continue;
 
@@ -2144,6 +2384,9 @@ export async function POST(request: NextRequest) {
             });
           }
           addedCount++;
+          if (subjectId) {
+            addedSubjectDeltas[subjectId] = (addedSubjectDeltas[subjectId] ?? 0) + 1;
+          }
         }
 
         if (toRestore.length > 0) {
@@ -2185,7 +2428,10 @@ export async function POST(request: NextRequest) {
         }
 
         const statsDoc = addedCount > 0
-          ? await applyQuestionBankStatsDelta({ examDeltas: { [examId]: addedCount } })
+          ? await applyQuestionBankStatsDelta({
+              examDeltas: { [examId]: addedCount },
+              examSubjectDeltas: Object.keys(addedSubjectDeltas).length > 0 ? { [examId]: addedSubjectDeltas } : undefined,
+            })
           : await getQuestionBankStats(staticAll);
 
         return NextResponse.json({
@@ -2266,7 +2512,10 @@ export async function POST(request: NextRequest) {
           await db.delete(examQuestions).where(eq(examQuestions.id, existing.id));
         }
         const statsDoc = wasActiveInExam
-          ? await applyQuestionBankStatsDelta({ examDeltas: { [examId]: -1 } })
+          ? await applyQuestionBankStatsDelta({
+              examDeltas: { [examId]: -1 },
+              examSubjectDeltas: targetQ?.subjectId ? { [examId]: { [targetQ.subjectId]: -1 } } : undefined,
+            })
           : await getQuestionBankStats();
         return NextResponse.json({ ok: true, questionBankStats: statsDoc });
       }
@@ -2300,9 +2549,8 @@ export async function POST(request: NextRequest) {
         const mode = body.mode === "combo" ? "combo" : "all";
         const maxSelect = Math.min(500, Math.max(1, Math.round(Number(body.limit) || 500)));
 
-        const staticAll = await getStaticAllQuestions();
-        const [assignedDetail, dbRes] = await Promise.all([
-          examId ? getAdminExamAssignedDetail(examId, staticAll, true) : Promise.resolve({ mappings: [], questions: [] }),
+        const [staticAll, dbRes] = await Promise.all([
+          getStaticAllQuestions(),
           queryAdminDbQuestionSummaries({
             subjectId,
             topicId,
@@ -2318,7 +2566,6 @@ export async function POST(request: NextRequest) {
           }),
         ]);
 
-        const assignedSet = new Set(assignedDetail.mappings.map((m) => m.questionId));
         const term = search ? search.toLowerCase() : "";
         const cleanTagKeys = tags.map((tg) => tg.toLowerCase());
 
@@ -2353,6 +2600,30 @@ export async function POST(request: NextRequest) {
           .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 
         const mergedPool: AdminQuestionSummaryRow[] = [...dbRes.rows, ...staticOnlySummaries];
+        const assignedSet = new Set<string>();
+        if (examId && mergedPool.length > 0) {
+          for (const q of mergedPool) {
+            if (q.examId === examId) assignedSet.add(q.id);
+          }
+          const candidateIds = Array.from(new Set(mergedPool.map((q) => q.id)));
+          const eqPromises: Array<Promise<Array<{ questionId: string; deleted: boolean }>>> = [];
+          for (let i = 0; i < candidateIds.length; i += 80) {
+            const chunk = candidateIds.slice(i, i + 80);
+            eqPromises.push(
+              db
+                .select({ questionId: examQuestions.questionId, deleted: examQuestions.deleted })
+                .from(examQuestions)
+                .where(and(eq(examQuestions.examId, examId), inArray(examQuestions.questionId, chunk)))
+            );
+          }
+          const eqBatches = await Promise.all(eqPromises);
+          for (const batch of eqBatches) {
+            for (const r of batch) {
+              if (r.deleted) assignedSet.delete(r.questionId);
+              else assignedSet.add(r.questionId);
+            }
+          }
+        }
         const availablePool = mergedPool.filter((q) => !assignedSet.has(q.id));
 
         let selectedRows: AdminQuestionSummaryRow[] = [];
@@ -2553,6 +2824,7 @@ export async function POST(request: NextRequest) {
       if (action === "adminListQuestions") {
         const page = Math.max(1, Math.round(Number(body.page) || 1));
         const pageSize = Math.min(100, Math.max(1, Math.round(Number(body.pageSize) || 15)));
+        const examId = String(body.examId ?? "").trim() || undefined;
         const subjectId = String(body.subjectId ?? "").trim() || undefined;
         const topicId = String(body.topicId ?? "").trim() || undefined;
         const topicIds: string[] = Array.isArray(body.topicIds)
@@ -2645,9 +2917,30 @@ export async function POST(request: NextRequest) {
           }
         }
 
+        const pageQuestions = [...dbRes.rows, ...staticSlice];
+        let assignedQuestionIds: string[] | undefined;
+        if (examId) {
+          const assignedOnPage = new Set<string>(
+            pageQuestions.filter((q) => q.examId === examId).map((q) => q.id)
+          );
+          if (pageQuestions.length > 0) {
+            const pageIds = pageQuestions.map((q) => q.id);
+            const eqRows = await db
+              .select({ questionId: examQuestions.questionId, deleted: examQuestions.deleted })
+              .from(examQuestions)
+              .where(and(eq(examQuestions.examId, examId), inArray(examQuestions.questionId, pageIds)));
+            for (const r of eqRows) {
+              if (r.deleted) assignedOnPage.delete(r.questionId);
+              else assignedOnPage.add(r.questionId);
+            }
+          }
+          assignedQuestionIds = Array.from(assignedOnPage);
+        }
+
         return NextResponse.json({
           ok: true,
-          questions: [...dbRes.rows, ...staticSlice],
+          questions: pageQuestions,
+          ...(assignedQuestionIds !== undefined ? { assignedQuestionIds } : {}),
           hasMore: dbRes.hasMore || hasMoreStatic,
           nextStaticOffset,
           page,
@@ -3228,6 +3521,7 @@ export async function POST(request: NextRequest) {
 
         const examDeltas: Record<string, number> = {};
         const subjectDeltas: Record<string, number> = {};
+        const examSubjectDeltas: Record<string, Record<string, number>> = {};
         let linkedCount = 0;
         try {
           // Chunk by 2 rows (2 * 27 = 54 bound params <= 100 D1 limit) and batch statements to minimize round-trips
@@ -3250,6 +3544,10 @@ export async function POST(request: NextRequest) {
             }
             if (q.examId) {
               examDeltas[q.examId] = (examDeltas[q.examId] ?? 0) + 1;
+              if (q.subjectId) {
+                const subMap = (examSubjectDeltas[q.examId] ??= {});
+                subMap[q.subjectId] = (subMap[q.subjectId] ?? 0) + 1;
+              }
               linkedCount += 1;
             }
           }
@@ -3257,6 +3555,7 @@ export async function POST(request: NextRequest) {
             totalActiveDelta: prepared.length,
             examDeltas,
             subjectDeltas,
+            examSubjectDeltas,
           });
 
           return NextResponse.json({

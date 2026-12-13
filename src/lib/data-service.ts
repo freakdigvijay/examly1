@@ -2072,6 +2072,7 @@ export type QuestionBankStatsDoc = {
   totalActive: number;
   examQuestionCounts: Record<string, number>;
   subjectQuestionCounts: Record<string, number>;
+  examSubjectCounts?: Record<string, Record<string, number>>;
   updatedAt: string;
 };
 
@@ -2128,8 +2129,8 @@ async function computeAndStoreQuestionBankStats(
   const staticAll = staticAllInput ? staticAllInput : await getStaticAllQuestions();
 
   let dbAggRows: Array<{ examId: string | null; subjectId: string; active: boolean; count: number }> = [];
-  let dbExtraLinks: Array<{ examId: string; count: number }> = [];
-  let dbTombstones: Array<{ examId: string; count: number }> = [];
+  let dbExtraLinks: Array<{ examId: string; subjectId: string; count: number }> = [];
+  let dbTombstones: Array<{ examId: string; subjectId: string; count: number }> = [];
   let dbAvailable = true;
 
   const queryDbAggregates = () =>
@@ -2147,6 +2148,7 @@ async function computeAndStoreQuestionBankStats(
       db
         .select({
           examId: examQuestions.examId,
+          subjectId: questions.subjectId,
           count: sql<number>`COUNT(*)`,
         })
         .from(examQuestions)
@@ -2158,10 +2160,11 @@ async function computeAndStoreQuestionBankStats(
             or(isNull(questions.examId), ne(questions.examId, examQuestions.examId))
           )
         )
-        .groupBy(examQuestions.examId),
+        .groupBy(examQuestions.examId, questions.subjectId),
       db
         .select({
           examId: examQuestions.examId,
+          subjectId: questions.subjectId,
           count: sql<number>`COUNT(*)`,
         })
         .from(examQuestions)
@@ -2173,7 +2176,7 @@ async function computeAndStoreQuestionBankStats(
             eq(questions.examId, examQuestions.examId)
           )
         )
-        .groupBy(examQuestions.examId),
+        .groupBy(examQuestions.examId, questions.subjectId),
     ]);
 
   try {
@@ -2188,6 +2191,7 @@ async function computeAndStoreQuestionBankStats(
   let totalActive = 0;
   const examQuestionCounts: Record<string, number> = {};
   const subjectQuestionCounts: Record<string, number> = {};
+  const examSubjectCounts: Record<string, Record<string, number>> = {};
 
   for (const row of dbAggRows) {
     const cnt = Number(row.count) || 0;
@@ -2198,6 +2202,10 @@ async function computeAndStoreQuestionBankStats(
     }
     if (row.examId) {
       examQuestionCounts[row.examId] = (examQuestionCounts[row.examId] ?? 0) + cnt;
+      if (row.subjectId) {
+        const subMap = (examSubjectCounts[row.examId] ??= {});
+        subMap[row.subjectId] = (subMap[row.subjectId] ?? 0) + cnt;
+      }
     }
   }
 
@@ -2205,12 +2213,21 @@ async function computeAndStoreQuestionBankStats(
     const cnt = Number(row.count) || 0;
     if (cnt > 0 && row.examId) {
       examQuestionCounts[row.examId] = (examQuestionCounts[row.examId] ?? 0) + cnt;
+      if (row.subjectId) {
+        const subMap = (examSubjectCounts[row.examId] ??= {});
+        subMap[row.subjectId] = (subMap[row.subjectId] ?? 0) + cnt;
+      }
     }
   }
   for (const row of dbTombstones) {
     const cnt = Number(row.count) || 0;
     if (cnt > 0 && row.examId) {
       examQuestionCounts[row.examId] = Math.max(0, (examQuestionCounts[row.examId] ?? 0) - cnt);
+      if (row.subjectId && examSubjectCounts[row.examId]) {
+        const nextVal = Math.max(0, (examSubjectCounts[row.examId][row.subjectId] ?? 0) - cnt);
+        if (nextVal > 0) examSubjectCounts[row.examId][row.subjectId] = nextVal;
+        else delete examSubjectCounts[row.examId][row.subjectId];
+      }
     }
   }
 
@@ -2266,6 +2283,10 @@ async function computeAndStoreQuestionBankStats(
     }
     if (sq.examId) {
       examQuestionCounts[sq.examId] = (examQuestionCounts[sq.examId] ?? 0) + 1;
+      if (sq.subjectId) {
+        const subMap = (examSubjectCounts[sq.examId] ??= {});
+        subMap[sq.subjectId] = (subMap[sq.subjectId] ?? 0) + 1;
+      }
     }
   }
 
@@ -2284,9 +2305,18 @@ async function computeAndStoreQuestionBankStats(
     if (m.deleted) {
       if (baseExamId === m.examId && (examQuestionCounts[m.examId] ?? 0) > 0) {
         examQuestionCounts[m.examId] = examQuestionCounts[m.examId] - 1;
+        if (staticQ.subjectId && examSubjectCounts[m.examId]) {
+          const nextVal = Math.max(0, (examSubjectCounts[m.examId][staticQ.subjectId] ?? 0) - 1);
+          if (nextVal > 0) examSubjectCounts[m.examId][staticQ.subjectId] = nextVal;
+          else delete examSubjectCounts[m.examId][staticQ.subjectId];
+        }
       }
     } else if (baseExamId !== m.examId) {
       examQuestionCounts[m.examId] = (examQuestionCounts[m.examId] ?? 0) + 1;
+      if (staticQ.subjectId) {
+        const subMap = (examSubjectCounts[m.examId] ??= {});
+        subMap[staticQ.subjectId] = (subMap[staticQ.subjectId] ?? 0) + 1;
+      }
     }
   }
 
@@ -2294,6 +2324,7 @@ async function computeAndStoreQuestionBankStats(
     totalActive,
     examQuestionCounts,
     subjectQuestionCounts,
+    examSubjectCounts,
     updatedAt: new Date().toISOString(),
   };
 
@@ -2334,6 +2365,7 @@ export async function applyQuestionBankStatsDelta(delta: {
   totalActiveDelta?: number;
   examDeltas?: Record<string, number>;
   subjectDeltas?: Record<string, number>;
+  examSubjectDeltas?: Record<string, Record<string, number>>;
 }): Promise<QuestionBankStatsDoc> {
   try {
     const rows = await db
@@ -2344,9 +2376,19 @@ export async function applyQuestionBankStatsDelta(delta: {
     const raw = rows[0]?.data;
     if (raw) {
       const parsed = typeof raw === "string" ? (JSON.parse(raw) as QuestionBankStatsDoc) : (raw as QuestionBankStatsDoc);
-      if (parsed && typeof parsed.totalActive === "number" && parsed.examQuestionCounts && parsed.subjectQuestionCounts) {
+      if (
+        parsed &&
+        typeof parsed.totalActive === "number" &&
+        parsed.examQuestionCounts &&
+        parsed.subjectQuestionCounts &&
+        parsed.examSubjectCounts
+      ) {
         const nextExamCounts = { ...parsed.examQuestionCounts };
         const nextSubjectCounts = { ...parsed.subjectQuestionCounts };
+        const nextExamSubjectCounts: Record<string, Record<string, number>> = {};
+        for (const [exId, subMap] of Object.entries(parsed.examSubjectCounts)) {
+          nextExamSubjectCounts[exId] = { ...subMap };
+        }
         for (const [examId, d] of Object.entries(delta.examDeltas ?? {})) {
           if (!examId || !d) continue;
           nextExamCounts[examId] = Math.max(0, (nextExamCounts[examId] ?? 0) + d);
@@ -2355,10 +2397,21 @@ export async function applyQuestionBankStatsDelta(delta: {
           if (!subjectId || !d) continue;
           nextSubjectCounts[subjectId] = Math.max(0, (nextSubjectCounts[subjectId] ?? 0) + d);
         }
+        for (const [exId, subDeltas] of Object.entries(delta.examSubjectDeltas ?? {})) {
+          if (!exId || !subDeltas) continue;
+          const curMap = (nextExamSubjectCounts[exId] ??= {});
+          for (const [subId, d] of Object.entries(subDeltas)) {
+            if (!subId || !d) continue;
+            const nextVal = Math.max(0, (curMap[subId] ?? 0) + d);
+            if (nextVal > 0) curMap[subId] = nextVal;
+            else delete curMap[subId];
+          }
+        }
         const nextDoc: QuestionBankStatsDoc = {
           totalActive: Math.max(0, parsed.totalActive + (delta.totalActiveDelta ?? 0)),
           examQuestionCounts: nextExamCounts,
           subjectQuestionCounts: nextSubjectCounts,
+          examSubjectCounts: nextExamSubjectCounts,
           updatedAt: new Date().toISOString(),
         };
         await db
@@ -2389,7 +2442,13 @@ const getQuestionBankStatsCached = unstable_cache(
       const raw = rows[0]?.data;
       if (raw) {
         const parsed = typeof raw === "string" ? (JSON.parse(raw) as QuestionBankStatsDoc) : (raw as QuestionBankStatsDoc);
-        if (parsed && typeof parsed.totalActive === "number" && parsed.examQuestionCounts && parsed.subjectQuestionCounts) {
+        if (
+          parsed &&
+          typeof parsed.totalActive === "number" &&
+          parsed.examQuestionCounts &&
+          parsed.subjectQuestionCounts &&
+          parsed.examSubjectCounts
+        ) {
           return parsed;
         }
       }

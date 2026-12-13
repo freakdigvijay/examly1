@@ -4,8 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
-  ArrowDown,
-  ArrowUp,
   BookOpen,
   Check,
   CheckCircle2,
@@ -684,15 +682,14 @@ export default function AdminView({
     search: "",
   });
   const [extraQuestionsById, setExtraQuestionsById] = useState<Record<string, Question>>({});
-  const [examAssignedMappings, setExamAssignedMappings] = useState<Record<string, ExamQuestionMapping[]>>({});
-  const [examAssignedLoadedFull, setExamAssignedLoadedFull] = useState<Record<string, boolean>>({});
+  const [pickerAssignedIdsByExam, setPickerAssignedIdsByExam] = useState<Record<string, string[]>>({});
+  const [showAllBuilderSubjects, setShowAllBuilderSubjects] = useState(false);
   const [pickerSelectedIds, setPickerSelectedIds] = useState<string[]>([]);
   const [pickerMarksOverride, setPickerMarksOverride] = useState("");
   const [pickerNegOverride, setPickerNegOverride] = useState("");
   const [comboEasy, setComboEasy] = useState("5");
   const [comboMedium, setComboMedium] = useState("5");
   const [comboHard, setComboHard] = useState("2");
-  const [overrideDraft, setOverrideDraft] = useState<Record<string, { marks: string; neg: string }>>({});
   const [supportUnread, setSupportUnread] = useState(0);
   const defaultNegRatio = normalizeNegativeMarkRatio(
     data.systemSettings?.defaultNegativeMarkRatio ?? (data.systemSettings?.defaultNegativeMarking === false ? 0 : 0.25),
@@ -1117,106 +1114,81 @@ export default function AdminView({
     [data.topics, qbForm.topicId]
   );
 
-  const refreshExamAssigned = useCallback(
-    async (examId: string, idsOnly = false) => {
-      if (!examId) return;
-      try {
-        const r = await fetch("/api/app", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "adminExamGetAssigned", examId, idsOnly }),
-        });
-        if (!r.ok) return;
-        const res = (await r.json()) as {
-          mappings?: ExamQuestionMapping[];
-          questions?: Question[];
-        };
-        if (Array.isArray(res.questions) && res.questions.length > 0) {
-          mergeExtraQuestions(res.questions);
-        }
-        if (Array.isArray(res.mappings)) {
-          setExamAssignedMappings((prev) => ({
-            ...prev,
-            [examId]: res.mappings!,
-          }));
-        }
-        if (!idsOnly) {
-          setExamAssignedLoadedFull((prev) => ({ ...prev, [examId]: true }));
-        }
-      } catch {
-        // Silent fallback to workspace data
-      }
-    },
-    [mergeExtraQuestions]
-  );
-
-  useEffect(() => {
-    if (!builderExamId) return;
-    const needFull = builderTab === "assigned";
-    const alreadyHasMappings = Boolean(examAssignedMappings[builderExamId]);
-    const alreadyLoadedFull = Boolean(examAssignedLoadedFull[builderExamId]);
-    if (needFull && alreadyLoadedFull) return;
-    if (!needFull && alreadyHasMappings) return;
-
-    let cancelled = false;
-    void fetch("/api/app", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "adminExamGetAssigned",
-        examId: builderExamId,
-        idsOnly: !needFull,
-      }),
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((res: { mappings?: ExamQuestionMapping[]; questions?: Question[] } | null) => {
-        if (cancelled || !res) return;
-        if (Array.isArray(res.questions) && res.questions.length > 0) {
-          mergeExtraQuestions(res.questions);
-        }
-        if (Array.isArray(res.mappings)) {
-          setExamAssignedMappings((prev) => ({
-            ...prev,
-            [builderExamId]: res.mappings!,
-          }));
-        }
-        if (needFull) {
-          setExamAssignedLoadedFull((prev) => ({ ...prev, [builderExamId]: true }));
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [builderExamId, builderTab, examAssignedMappings, examAssignedLoadedFull, mergeExtraQuestions]);
-
-  // Exam Question Builder data
+  // Exam Question Builder data (subject totals from cached stats — 0 extra DB row reads)
   const builderExam = useMemo(() => data.exams.find((e) => e.id === builderExamId) || null, [data.exams, builderExamId]);
-  const builderAssignedRows = useMemo(() => {
-    if (!builderExamId) return [];
-    const sourceMappings =
-      examAssignedMappings[builderExamId] ??
-      (data.examQuestions ?? []).filter((m) => m.examId === builderExamId && !m.deleted);
-    return [...sourceMappings]
-      .sort((a, b) => a.questionOrder - b.questionOrder)
-      .map((m) => ({
-        mapping: m,
-        question: questionById.get(m.questionId),
-      }))
-      .filter((row): row is { mapping: ExamQuestionMapping; question: Question } => Boolean(row.question));
-  }, [builderExamId, examAssignedMappings, data.examQuestions, questionById]);
+
+  const builderSubjectStats = useMemo(() => {
+    if (!builderExamId) {
+      return {
+        totalAssigned: 0,
+        activeSubjectCount: 0,
+        subjectRows: [] as Array<{ subjectId: string; name: string; scopeLabel: string; count: number; pct: number }>,
+        allSubjectRows: [] as Array<{ subjectId: string; name: string; scopeLabel: string; count: number; pct: number }>,
+      };
+    }
+    const rawMap = data.examSubjectCounts?.[builderExamId] ?? {};
+    const totalFromMap = Object.values(rawMap).reduce((sum, n) => sum + (Number(n) || 0), 0);
+    const totalAssigned = data.examQuestionCounts?.[builderExamId] ?? totalFromMap;
+    const examObj = data.exams.find((e) => e.id === builderExamId);
+    const weightedIds = new Set((examObj?.subjectWeightages ?? []).map((w) => w.subjectId));
+    const seenIds = new Set<string>();
+    const nonZeroAndRelevant: Array<{ subjectId: string; name: string; scopeLabel: string; count: number; pct: number }> = [];
+    const allRows: Array<{ subjectId: string; name: string; scopeLabel: string; count: number; pct: number }> = [];
+
+    for (const [subId, rawCnt] of Object.entries(rawMap)) {
+      const count = Number(rawCnt) || 0;
+      if (count <= 0) continue;
+      seenIds.add(subId);
+      const sub = subjectMap.get(subId);
+      const item = {
+        subjectId: subId,
+        name: sub?.name ?? subId,
+        scopeLabel: sub?.examId ? examNameMap.get(sub.examId) || "Exam-scoped" : "Reusable",
+        count,
+        pct: totalAssigned > 0 ? Math.round((count / totalAssigned) * 1000) / 10 : 0,
+      };
+      nonZeroAndRelevant.push(item);
+      allRows.push(item);
+    }
+
+    for (const sub of data.subjects) {
+      if (seenIds.has(sub.id)) continue;
+      seenIds.add(sub.id);
+      const item = {
+        subjectId: sub.id,
+        name: sub.name,
+        scopeLabel: sub.examId ? examNameMap.get(sub.examId) || "Exam-scoped" : "Reusable",
+        count: 0,
+        pct: 0,
+      };
+      allRows.push(item);
+      if (sub.examId === builderExamId || weightedIds.has(sub.id)) {
+        nonZeroAndRelevant.push(item);
+      }
+    }
+
+    const sortRows = (list: typeof allRows) =>
+      list.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    sortRows(nonZeroAndRelevant);
+    sortRows(allRows);
+
+    const activeSubjectCount = nonZeroAndRelevant.filter((r) => r.count > 0).length;
+    return {
+      totalAssigned,
+      activeSubjectCount,
+      subjectRows: nonZeroAndRelevant,
+      allSubjectRows: allRows,
+    };
+  }, [builderExamId, data.examSubjectCounts, data.examQuestionCounts, data.exams, data.subjects, subjectMap, examNameMap]);
 
   const assignedQuestionIdSet = useMemo(() => {
-    const sourceMappings =
-      (builderExamId ? examAssignedMappings[builderExamId] : undefined) ??
-      (data.examQuestions ?? []).filter((m) => m.examId === builderExamId && !m.deleted);
-    return new Set(sourceMappings.map((m) => m.questionId));
-  }, [builderExamId, examAssignedMappings, data.examQuestions]);
-
-  const builderTotalMarks = useMemo(
-    () => builderAssignedRows.reduce((sum, r) => sum + (r.mapping.marksOverride ?? r.question.marks ?? 1), 0),
-    [builderAssignedRows]
-  );
+    if (!builderExamId) return new Set<string>();
+    const ids = new Set<string>(pickerAssignedIdsByExam[builderExamId] ?? []);
+    for (const m of data.examQuestions ?? []) {
+      if (m.examId === builderExamId && !m.deleted) ids.add(m.questionId);
+    }
+    return ids;
+  }, [builderExamId, pickerAssignedIdsByExam, data.examQuestions]);
 
   const pickerTopicsForSubject = useMemo(
     () => (pickerSubjectId ? data.topics.filter((tp) => tp.subjectId === pickerSubjectId) : data.topics),
@@ -1344,6 +1316,7 @@ export default function AdminView({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             action: "adminListQuestions",
+            examId: builderExamId || undefined,
             page: targetPage,
             pageSize: PICKER_PAGE_SIZE,
             staticOffset: pickerStaticOffsetMapRef.current[targetPage],
@@ -1357,10 +1330,21 @@ export default function AdminView({
           }),
         });
         const res = r.ok
-          ? ((await r.json()) as { questions?: Question[]; hasMore?: boolean; nextStaticOffset?: number })
+          ? ((await r.json()) as {
+              questions?: Question[];
+              assignedQuestionIds?: string[];
+              hasMore?: boolean;
+              nextStaticOffset?: number;
+            })
           : null;
         if (res && Array.isArray(res.questions)) {
           mergeExtraQuestions(res.questions);
+          if (builderExamId && Array.isArray(res.assignedQuestionIds)) {
+            setPickerAssignedIdsByExam((prev) => ({
+              ...prev,
+              [builderExamId]: Array.from(new Set([...(prev[builderExamId] ?? []), ...res.assignedQuestionIds!])),
+            }));
+          }
           setPickerServerQuestions(res.questions);
           setPickerServerHasMore(Boolean(res.hasMore));
           setPickerPage(targetPage);
@@ -1377,6 +1361,7 @@ export default function AdminView({
       }
     },
     [
+      builderExamId,
       hasMoreQuestions,
       pickerSubjectId,
       pickerTopicIds,
@@ -1562,7 +1547,7 @@ export default function AdminView({
     setPickerSelectedIds([]);
     setPickerMarksOverride("");
     setPickerNegOverride("");
-    setOverrideDraft({});
+    setShowAllBuilderSubjects(false);
   };
 
   const selectAllMatchingForPicker = () => {
@@ -3138,29 +3123,13 @@ export default function AdminView({
                         })) as { addedCount?: number; skippedDuplicates?: number; addedMappings?: ExamQuestionMapping[] };
                         setQbSelectedIds([]);
                         const newMappings = Array.isArray(res.addedMappings) ? res.addedMappings : null;
-                        if (newMappings && examAssignedMappings[qbTargetExamId]) {
-                          setExamAssignedMappings((prev) => {
-                            const existing = prev[qbTargetExamId] ?? [];
-                            const byQId = new Map(existing.map((m) => [m.questionId, m]));
-                            for (const m of newMappings) byQId.set(m.questionId, m);
-                            return {
-                              ...prev,
-                              [qbTargetExamId]: Array.from(byQId.values()).sort((a, b) => a.questionOrder - b.questionOrder),
-                            };
-                          });
-                        } else {
-                          setExamAssignedMappings((prev) => {
-                            if (!prev[qbTargetExamId]) return prev;
-                            const next = { ...prev };
-                            delete next[qbTargetExamId];
-                            return next;
-                          });
-                          setExamAssignedLoadedFull((prev) => {
-                            if (!prev[qbTargetExamId]) return prev;
-                            const next = { ...prev };
-                            delete next[qbTargetExamId];
-                            return next;
-                          });
+                        if (newMappings && newMappings.length > 0) {
+                          setPickerAssignedIdsByExam((prev) => ({
+                            ...prev,
+                            [qbTargetExamId]: Array.from(
+                              new Set([...(prev[qbTargetExamId] ?? []), ...newMappings.map((m) => m.questionId)])
+                            ),
+                          }));
                         }
                         setNotice(
                           `Added ${res.addedCount ?? 0} question(s) to exam` +
@@ -5210,8 +5179,8 @@ export default function AdminView({
                 <span className="eyebrow">EXAM QUESTION BUILDER · {builderExam.category}</span>
                 <h2>{builderExam.name}</h2>
                 <p>
-                  Assigned: <strong>{builderAssignedRows.length}</strong> question(s) · Total Marks:{" "}
-                  <strong>{builderTotalMarks}</strong>
+                  Total Assigned: <strong>{builderSubjectStats.totalAssigned}</strong> question(s) across{" "}
+                  <strong>{builderSubjectStats.activeSubjectCount}</strong> subject(s)
                 </p>
               </div>
               <button type="button" className="icon-button" onClick={() => setBuilderExamId("")}><X size={20} /></button>
@@ -5223,7 +5192,7 @@ export default function AdminView({
                 className={builderTab === "assigned" ? "active" : ""}
                 onClick={() => setBuilderTab("assigned")}
               >
-                <ListChecks size={14} /> Assigned Questions ({builderAssignedRows.length})
+                <ListChecks size={14} /> Subject Totals ({builderSubjectStats.totalAssigned})
               </button>
               <button
                 type="button"
@@ -5237,9 +5206,9 @@ export default function AdminView({
             {builderTab === "assigned" && (
               <div className="qb-builder-body">
                 <p className="qb-builder-note">
-                  Editing a question in the Question Bank updates this exam automatically. Removing a question below only unlinks it from <strong>{builderExam.name}</strong> — the question stays safely in the Question Bank.
+                  Showing subject-wise question totals for <strong>{builderExam.name}</strong> from cached stats (0 database row reads).
                 </p>
-                {builderAssignedRows.length === 0 ? (
+                {builderSubjectStats.totalAssigned === 0 && builderSubjectStats.subjectRows.length === 0 ? (
                   <div className="qb-empty-builder">
                     <Database size={28} />
                     <p>No questions assigned to this exam yet.</p>
@@ -5248,172 +5217,72 @@ export default function AdminView({
                     </button>
                   </div>
                 ) : (
-                  <div className="qb-assigned-list">
-                    {builderAssignedRows.map(({ mapping, question }, idx) => {
-                      const draft = overrideDraft[question.id] ?? {
-                        marks: String(mapping.marksOverride ?? question.marks ?? 1),
-                        neg: String(mapping.negativeMarksOverride ?? question.negativeMarks ?? 0),
-                      };
-                      const sub = subjectMap.get(question.subjectId);
-                      const tp = question.topicId ? topicMap.get(question.topicId) : undefined;
-                      return (
-                        <div className="qb-assigned-row" key={question.id}>
-                          <div className="qb-order-col">
-                            <strong>#{idx + 1}</strong>
-                            <div className="qb-order-btns">
-                              <button
-                                type="button"
-                                className="icon-button"
-                                disabled={busy || idx === 0}
-                                title="Move Up"
-                                onClick={() =>
-                                  run(async () => {
-                                    const prevRow = builderAssignedRows[idx - 1];
-                                    await post({
-                                      action: "adminExamUpdateQuestion",
-                                      examId: builderExam.id,
-                                      questionId: question.id,
-                                      questionOrder: Math.max(1, idx),
-                                      marksOverride: mapping.marksOverride ?? null,
-                                      negativeMarksOverride: mapping.negativeMarksOverride ?? null,
-                                    });
-                                    await post({
-                                      action: "adminExamUpdateQuestion",
-                                      examId: builderExam.id,
-                                      questionId: prevRow.question.id,
-                                      questionOrder: idx + 1,
-                                      marksOverride: prevRow.mapping.marksOverride ?? null,
-                                      negativeMarksOverride: prevRow.mapping.negativeMarksOverride ?? null,
-                                    });
-                                      await Promise.all([load(), refreshExamAssigned(builderExam.id)]);
-                                    })
-                                  }
-                                >
-                                  <ArrowUp size={13} />
-                                </button>
-                                <button
-                                  type="button"
-                                  className="icon-button"
-                                  disabled={busy || idx === builderAssignedRows.length - 1}
-                                  title="Move Down"
-                                  onClick={() =>
-                                    run(async () => {
-                                      const nextRow = builderAssignedRows[idx + 1];
-                                      await post({
-                                        action: "adminExamUpdateQuestion",
-                                        examId: builderExam.id,
-                                        questionId: question.id,
-                                        questionOrder: idx + 2,
-                                        marksOverride: mapping.marksOverride ?? null,
-                                        negativeMarksOverride: mapping.negativeMarksOverride ?? null,
-                                      });
-                                      await post({
-                                        action: "adminExamUpdateQuestion",
-                                        examId: builderExam.id,
-                                        questionId: nextRow.question.id,
-                                        questionOrder: idx + 1,
-                                        marksOverride: nextRow.mapping.marksOverride ?? null,
-                                        negativeMarksOverride: nextRow.mapping.negativeMarksOverride ?? null,
-                                      });
-                                      await Promise.all([load(), refreshExamAssigned(builderExam.id)]);
-                                    })
-                                  }
-                                >
-                                  <ArrowDown size={13} />
-                                </button>
-                              </div>
-                            </div>
-
-                            <div className="qb-assigned-info">
-                              <div className="qb-meta-badges">
-                                <code className="qb-id-pill">{question.questionCode || question.id.slice(0, 8)}</code>
-                                <span className={`tag ${question.difficulty === "Easy" ? "success" : question.difficulty === "Hard" ? "danger" : "warning"}`}>
-                                  {question.difficulty}
-                                </span>
-                                <span className="tag neutral">{sub?.name || "Subject"}{tp ? ` · ${tp.name}` : ""}</span>
-                              </div>
-                              <strong>{question.text}</strong>
-                            </div>
-
-                            <div className="qb-override-controls">
-                              <label>
-                                <span>Marks</span>
-                                <input
-                                  type="number"
-                                  min="1"
-                                  max="20"
-                                  value={draft.marks}
-                                  onChange={(e) =>
-                                    setOverrideDraft((prev) => ({
-                                      ...prev,
-                                      [question.id]: { ...draft, marks: e.target.value },
-                                    }))
-                                  }
-                                />
-                              </label>
-                              <label>
-                                <span>Neg</span>
-                                <input
-                                  type="number"
-                                  min="0"
-                                  max="10"
-                                  value={draft.neg}
-                                  onChange={(e) =>
-                                    setOverrideDraft((prev) => ({
-                                      ...prev,
-                                      [question.id]: { ...draft, neg: e.target.value },
-                                    }))
-                                  }
-                                />
-                              </label>
-                              <button
-                                type="button"
-                                className="btn btn-outline btn-sm"
-                                disabled={busy}
-                                onClick={() =>
-                                  run(async () => {
-                                    await post({
-                                      action: "adminExamUpdateQuestion",
-                                      examId: builderExam.id,
-                                      questionId: question.id,
-                                      questionOrder: mapping.questionOrder || idx + 1,
-                                      marksOverride: Number(draft.marks),
-                                      negativeMarksOverride: Number(draft.neg),
-                                    });
-                                    await Promise.all([load(), refreshExamAssigned(builderExam.id)]);
-                                    setNotice("Per-exam marks updated");
-                                  })
-                                }
-                              >
-                                <Save size={12} />
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-danger-soft"
-                                disabled={busy}
-                                title="Remove from this exam only"
-                                onClick={() =>
-                                  run(async () => {
-                                    await post({
-                                      action: "adminExamRemoveQuestion",
-                                      examId: builderExam.id,
-                                      questionId: question.id,
-                                    });
-                                    await refreshExamAssigned(builderExam.id);
-                                    setNotice("Question removed from exam (preserved in Question Bank)");
-                                  })
-                                }
-                              >
-                                Remove
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
+                  <>
+                    <div className="qb-selection-summary">
+                      <div>
+                        <strong>Total Assigned: {builderSubjectStats.totalAssigned}</strong> question(s) ·{" "}
+                        <span>{builderSubjectStats.activeSubjectCount} active subject(s)</span>
+                      </div>
+                      {builderSubjectStats.allSubjectRows.length > builderSubjectStats.subjectRows.length && (
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={() => setShowAllBuilderSubjects((prev) => !prev)}
+                        >
+                          {showAllBuilderSubjects
+                            ? "Hide 0-Question Subjects"
+                            : `Show All Subjects (${builderSubjectStats.allSubjectRows.length})`}
+                        </button>
+                      )}
                     </div>
-                  )}
-                </div>
-              )}
+                    <div className="qb-assigned-list">
+                      {(showAllBuilderSubjects
+                        ? builderSubjectStats.allSubjectRows
+                        : builderSubjectStats.subjectRows
+                      ).map((row) => (
+                        <div className="qb-assigned-row" key={row.subjectId}>
+                          <div className="qb-order-col">
+                            <strong>{row.count}</strong>
+                            <small>Q</small>
+                          </div>
+                          <div className="qb-assigned-info">
+                            <div className="qb-meta-badges">
+                              <span className="tag neutral">{row.scopeLabel}</span>
+                              {row.count > 0 && (
+                                <span className="tag info">{row.pct}% of exam</span>
+                              )}
+                            </div>
+                            <strong>{row.name}</strong>
+                          </div>
+                          <div className="qb-override-controls">
+                            <span className={`tag ${row.count > 0 ? "success" : "neutral"}`}>
+                              {row.count} question{row.count === 1 ? "" : "s"}
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              onClick={() => {
+                                setPickerSubjectId(row.subjectId);
+                                setPickerTopicIds([]);
+                                setPickerPage(1);
+                                pickerStaticOffsetMapRef.current = { 1: 0 };
+                                setPickerServerQuestions(null);
+                                setPickerServerHasMore(false);
+                                setPickerHasFetched(false);
+                                setPickerFiltersDirty(false);
+                                setBuilderTab("pick");
+                              }}
+                            >
+                              <Plus size={12} /> Add Questions
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
 
               {builderTab === "pick" && (
                 <div className="qb-builder-body">
@@ -5749,29 +5618,16 @@ export default function AdminView({
                               negativeMarksOverride: pickerNegOverride || undefined,
                             })) as { addedCount?: number; skippedDuplicates?: number; addedMappings?: ExamQuestionMapping[] };
                             setPickerSelectedIds([]);
-                            if (Array.isArray(res.addedMappings)) {
-                              const currentMappings = examAssignedMappings[builderExam.id] ?? [];
-                              const byQId = new Map(currentMappings.map((m) => [m.questionId, m]));
-                              for (const m of res.addedMappings) {
-                                byQId.set(m.questionId, m);
-                              }
-                              const mergedMappings = Array.from(byQId.values()).sort(
-                                (a, b) => a.questionOrder - b.questionOrder
-                              );
-                              setExamAssignedMappings((prev) => ({
+                            if (Array.isArray(res.addedMappings) && res.addedMappings.length > 0) {
+                              setPickerAssignedIdsByExam((prev) => ({
                                 ...prev,
-                                [builderExam.id]: mergedMappings,
+                                [builderExam.id]: Array.from(
+                                  new Set([
+                                    ...(prev[builderExam.id] ?? []),
+                                    ...res.addedMappings!.map((m) => m.questionId),
+                                  ])
+                                ),
                               }));
-                              const allKnownInMemory =
-                                Boolean(examAssignedLoadedFull[builderExam.id]) ||
-                                mergedMappings.every((m) => questionById.has(m.questionId));
-                              if (allKnownInMemory) {
-                                setExamAssignedLoadedFull((prev) => ({ ...prev, [builderExam.id]: true }));
-                              } else {
-                                await refreshExamAssigned(builderExam.id);
-                              }
-                            } else {
-                              await refreshExamAssigned(builderExam.id);
                             }
                             setBuilderTab("assigned");
                             setNotice(

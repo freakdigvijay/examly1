@@ -65,6 +65,7 @@ import {
   BookOpenCheck,
   LayoutGrid,
   MessageSquare,
+  Loader2,
 } from "lucide-react";
 import { dict, type Lang } from "@/lib/i18n";
 import { PerformanceAreaChart } from "./Charts";
@@ -112,6 +113,16 @@ import {
   type RawQuestionHiMap,
   type RawUpdatesHi,
 } from "@/lib/static-client-cache";
+import {
+  PROGRESSIVE_BATCH_SIZE,
+  PREFETCH_REMAINING_THRESHOLD,
+  buildSeenScopeKey,
+  clearSeenScope,
+  getExcludeIdsForFetch,
+  recordSeenQuestionIds,
+  type ProgressiveBatchMeta,
+  type ProgressiveFetchFilters,
+} from "@/lib/testBatchCache";
 
 const AnalyticsView = dynamic(() => import("./views/AnalyticsView"), {
   loading: () => <div className="card view-skeleton">Loading analytics...</div>,
@@ -188,6 +199,7 @@ type PersistedActiveTest = {
   activeNegativeMarking: boolean;
   activeNegativeMarkRatio?: number;
   testBilingual: boolean;
+  batchMeta?: ProgressiveBatchMeta | null;
   savedAt: number;
 };
 
@@ -273,6 +285,9 @@ export default function ExamlyApp({
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
   const [result, setResult] = useState<{ attempt: Attempt; questions: Question[]; negativePenalty?: number } | null>(null);
+  const [batchMeta, setBatchMeta] = useState<ProgressiveBatchMeta | null>(null);
+  const [batchFetchStatus, setBatchFetchStatus] = useState<"idle" | "loading">("idle");
+  const [waitingForNextBatch, setWaitingForNextBatch] = useState(false);
 
   // Freemium vs Paid Role & Retention States
   const [rolePreview, setRolePreview] = useState<"auto" | "FREE_USER" | "PAID_MEMBER">("auto");
@@ -382,6 +397,11 @@ export default function ExamlyApp({
   const latestActiveTestRef = useRef<PersistedActiveTest | null>(null);
   const secondsLeftRef = useRef(0);
   const sectionSecondsLeftRef = useRef<Record<string, number>>({});
+  const prefetchPromiseRef = useRef<Promise<number> | null>(null);
+  const waitingForNextBatchRef = useRef(false);
+  const testQuestionsRef = useRef<Question[]>([]);
+  const activeAttemptRef = useRef<Attempt | null>(null);
+  const batchMetaRef = useRef<ProgressiveBatchMeta | null>(null);
   const t = dict[lang];
 
   const readStorage = (key: string) => {
@@ -552,8 +572,16 @@ export default function ExamlyApp({
                 parsed.activeNegativeMarkRatio ?? (parsed.activeNegativeMarking ? 0.25 : 0),
                 0.25
               );
+              const restoredBatchMeta = parsed.batchMeta ?? null;
+              activeAttemptRef.current = parsed.attempt;
+              testQuestionsRef.current = restoredQs;
+              batchMetaRef.current = restoredBatchMeta;
               setActiveAttempt(parsed.attempt);
               setTestQuestions(restoredQs);
+              setBatchMeta(restoredBatchMeta);
+              setBatchFetchStatus("idle");
+              setWaitingForNextBatch(false);
+              waitingForNextBatchRef.current = false;
               setResponses(parsed.responses || {});
               setVisitedIds(parsed.visitedIds || {});
               setQuestionIndex(Math.min(Math.max(0, Number(parsed.questionIndex) || 0), restoredQs.length - 1));
@@ -638,6 +666,7 @@ export default function ExamlyApp({
           totalActive?: number;
           examQuestionCounts?: Record<string, number>;
           subjectQuestionCounts?: Record<string, number>;
+          examSubjectCounts?: Record<string, Record<string, number>>;
         };
         setData((prev) =>
           prev
@@ -645,6 +674,7 @@ export default function ExamlyApp({
                 ...prev,
                 ...(stats.examQuestionCounts ? { examQuestionCounts: stats.examQuestionCounts } : {}),
                 ...(stats.subjectQuestionCounts ? { subjectQuestionCounts: stats.subjectQuestionCounts } : {}),
+                ...(stats.examSubjectCounts ? { examSubjectCounts: stats.examSubjectCounts } : {}),
                 ...(typeof stats.totalActive === "number"
                   ? {
                       counts: { ...prev.counts, questions: stats.totalActive },
@@ -1025,7 +1055,12 @@ export default function ExamlyApp({
   }, [demoQuestionsPool]);
 
   const launchAttemptSession = useCallback(
-    (attempt: Attempt, qs: Question[], negRatioOrFlag: number | boolean) => {
+    (
+      attempt: Attempt,
+      qs: Question[],
+      negRatioOrFlag: number | boolean,
+      initialBatchMeta: ProgressiveBatchMeta | null = null
+    ) => {
       const nextRatio = normalizeNegativeMarkRatio(negRatioOrFlag, 0);
       const totalSec = Math.max(0, attempt.duration * 60);
       const countsBySub: Record<string, number> = {};
@@ -1038,8 +1073,16 @@ export default function ExamlyApp({
       }
       const initialVisited = qs[0]?.id ? { [qs[0].id]: true } : {};
       const firstSubId = qs[0]?.subjectId ?? "";
+      prefetchPromiseRef.current = null;
+      waitingForNextBatchRef.current = false;
+      setWaitingForNextBatch(false);
+      setBatchFetchStatus("idle");
+      activeAttemptRef.current = attempt;
+      testQuestionsRef.current = qs;
+      batchMetaRef.current = initialBatchMeta;
       setActiveAttempt(attempt);
       setTestQuestions(qs);
+      setBatchMeta(initialBatchMeta);
       setResponses({});
       setQuestionIndex(0);
       setActiveNegativeMarkRatio(nextRatio);
@@ -1067,10 +1110,312 @@ export default function ExamlyApp({
         activeNegativeMarking: nextRatio > 0,
         activeNegativeMarkRatio: nextRatio,
         testBilingual,
+        batchMeta: initialBatchMeta,
         savedAt: Date.now(),
       });
     },
     [persistActiveTest, testBilingual]
+  );
+
+  const startProgressiveTest = useCallback(
+    async ({
+      filters,
+      targetCount,
+      duration,
+      negativeMarkRatio,
+      customTitle,
+    }: {
+      filters: ProgressiveFetchFilters;
+      targetCount: number;
+      duration: number;
+      negativeMarkRatio: number;
+      customTitle?: string;
+    }) => {
+      const isGuest = !data?.user;
+      if (isGuest && guestRemaining <= 0) {
+        promptGuestLogin();
+        return;
+      }
+      const effectiveTarget = isGuest ? Math.min(targetCount, Math.max(1, guestRemaining)) : targetCount;
+      const scopeKey = buildSeenScopeKey(filters);
+      const initialBatchSize = Math.min(PROGRESSIVE_BATCH_SIZE, effectiveTarget);
+      const excludeIds = getExcludeIdsForFetch(scopeKey, []);
+      if (filters.language !== "English") {
+        void ensureHindiLoaded();
+      }
+      const res = await post({
+        action: isGuest ? "startGuest" : "start",
+        examId: filters.examId || "",
+        subjectIds: filters.subjectIds ?? [],
+        topicIds: filters.topicIds ?? [],
+        mode: filters.mode,
+        source: filters.source ?? "all",
+        difficulty: filters.difficulty ?? "Mixed",
+        language: filters.language ?? (lang === "hi" ? "Hindi" : "English"),
+        order: filters.order ?? "random",
+        includeBookmarked: filters.includeBookmarked ?? false,
+        mockTestId: filters.mockTestId || undefined,
+        customTitle: customTitle || undefined,
+        count: effectiveTarget,
+        batchSize: initialBatchSize,
+        excludeIds,
+        duration,
+        negativeMarking: negativeMarkRatio > 0,
+        negativeMarkRatio,
+        questionMix: filters.useQuestionMix
+          ? { easy: filters.mixEasy ?? 0, medium: filters.mixMedium ?? 0, hard: filters.mixHard ?? 0 }
+          : undefined,
+        ...(isGuest ? {} : { previewPaid: isPaidMember }),
+      });
+
+      const pickedQs = Array.isArray(res.questions) ? (res.questions as Question[]) : [];
+      if (res.resetSeenScope) {
+        clearSeenScope(scopeKey);
+      }
+      recordSeenQuestionIds(
+        scopeKey,
+        pickedQs.map((q) => q.id)
+      );
+
+      const canPrefetchMore =
+        effectiveTarget > initialBatchSize &&
+        pickedQs.length >= initialBatchSize &&
+        res.hasMorePool !== false;
+
+      const nextBatchMeta: ProgressiveBatchMeta = {
+        enabled: canPrefetchMore,
+        targetCount: effectiveTarget,
+        batchSize: PROGRESSIVE_BATCH_SIZE,
+        poolExhausted: !canPrefetchMore,
+        scopeKey,
+        filters,
+      };
+
+      if (filters.language === "Hindi") switchLang("hi");
+      setTestBilingual(filters.language === "Bilingual");
+      launchAttemptSession(
+        res.attempt,
+        pickedQs,
+        res.attempt?.negativeMarkRatio ?? negativeMarkRatio,
+        nextBatchMeta
+      );
+    },
+    [data?.user, guestRemaining, isPaidMember, lang, launchAttemptSession, promptGuestLogin, ensureHindiLoaded]
+  );
+
+  const startQuickSubjectTest = async (sub: { id: string; name: string }) => {
+    if (!data?.user && guestRemaining <= 0) {
+      promptGuestLogin();
+      return;
+    }
+    await run(async () => {
+      const sysDefaultNeg = normalizeNegativeMarkRatio(
+        data?.systemSettings?.defaultNegativeMarkRatio ?? (data?.systemSettings?.defaultNegativeMarking === false ? 0 : 0.25),
+        0.25
+      );
+      await startProgressiveTest({
+        filters: {
+          examId: "",
+          subjectIds: [sub.id],
+          topicIds: [],
+          mode: "subject",
+          source: "all",
+          difficulty: "Mixed",
+          language: lang === "hi" ? "Hindi" : "English",
+          order: "random",
+          includeBookmarked: false,
+        },
+        targetCount: 25,
+        duration: 20,
+        negativeMarkRatio: sysDefaultNeg,
+        customTitle: `${sub.name} Sectional Test`,
+      });
+    });
+  };
+
+  const startQuickExamPractice = async (exam: Exam) => {
+    if (!data?.user && guestRemaining <= 0) {
+      promptGuestLogin();
+      return;
+    }
+    await run(async () => {
+      const defaultNegRatio =
+        exam.defaultNegativeMark !== undefined ? resolveExamDefaultNegativeMark(exam, 0) : 0;
+      await startProgressiveTest({
+        filters: {
+          examId: exam.id,
+          subjectIds: [],
+          topicIds: [],
+          mode: "practice",
+          source: "all",
+          difficulty: "Mixed",
+          language: lang === "hi" ? "Hindi" : "English",
+          order: "random",
+          includeBookmarked: false,
+        },
+        targetCount: 25,
+        duration: 20,
+        negativeMarkRatio: defaultNegRatio,
+      });
+    });
+  };
+
+  const prefetchNextBatch = useCallback(
+    async (advanceOnComplete = false): Promise<number> => {
+      if (advanceOnComplete) {
+        waitingForNextBatchRef.current = true;
+        setWaitingForNextBatch(true);
+      }
+      if (prefetchPromiseRef.current) {
+        return prefetchPromiseRef.current;
+      }
+
+      const meta = batchMetaRef.current;
+      const attempt = activeAttemptRef.current;
+      const currentQs = testQuestionsRef.current;
+
+      if (!attempt || !meta || !meta.enabled || meta.poolExhausted || currentQs.length >= meta.targetCount) {
+        if (advanceOnComplete) {
+          waitingForNextBatchRef.current = false;
+          setWaitingForNextBatch(false);
+        }
+        return 0;
+      }
+
+      const remainingTarget = Math.max(0, meta.targetCount - currentQs.length);
+      const batchSize = Math.min(meta.batchSize, remainingTarget);
+      if (batchSize <= 0) {
+        waitingForNextBatchRef.current = false;
+        setWaitingForNextBatch(false);
+        return 0;
+      }
+
+      const runPromise = (async () => {
+        setBatchFetchStatus("loading");
+        try {
+          const isGuest = !data?.user;
+          const excludeIds = getExcludeIdsForFetch(
+            meta.scopeKey,
+            currentQs.map((q) => q.id)
+          );
+          const j = await post({
+            action: isGuest ? "fetchGuestBatch" : "fetchTestBatch",
+            attemptId: attempt.id,
+            alreadyFetchedCount: currentQs.length,
+            batchSize,
+            examId: meta.filters.examId || "",
+            subjectIds: meta.filters.subjectIds ?? [],
+            topicIds: meta.filters.topicIds ?? [],
+            mode: meta.filters.mode,
+            source: meta.filters.source ?? "all",
+            difficulty: meta.filters.difficulty ?? "Mixed",
+            language: meta.filters.language ?? (lang === "hi" ? "Hindi" : "English"),
+            order: meta.filters.order ?? "random",
+            includeBookmarked: meta.filters.includeBookmarked ?? false,
+            mockTestId: meta.filters.mockTestId || undefined,
+            questionMix: meta.filters.useQuestionMix
+              ? {
+                  easy: meta.filters.mixEasy ?? 0,
+                  medium: meta.filters.mixMedium ?? 0,
+                  hard: meta.filters.mixHard ?? 0,
+                }
+              : undefined,
+            excludeIds,
+            ...(isGuest ? {} : { previewPaid: isPaidMember }),
+          });
+
+          if (activeAttemptRef.current?.id !== attempt.id) {
+            return 0;
+          }
+
+          const latestQs = testQuestionsRef.current;
+          const existingSet = new Set(latestQs.map((q) => q.id));
+          const incoming = Array.isArray(j.questions) ? (j.questions as Question[]) : [];
+          const freshQs = incoming.filter((q) => q?.id && !existingSet.has(q.id));
+          const nextQs = freshQs.length > 0 ? [...latestQs, ...freshQs] : latestQs;
+
+          if (freshQs.length > 0) {
+            recordSeenQuestionIds(
+              meta.scopeKey,
+              freshQs.map((q) => q.id)
+            );
+            testQuestionsRef.current = nextQs;
+            setTestQuestions(nextQs);
+
+            const latestAttempt = activeAttemptRef.current;
+            if (latestAttempt) {
+              const addedMarks = freshQs.reduce((sum, q) => sum + (Number(q.marks) || 1), 0);
+              const updatedAttempt: Attempt = {
+                ...latestAttempt,
+                questionIds: [...latestAttempt.questionIds, ...freshQs.map((q) => q.id)],
+                maxScore: Number(((latestAttempt.maxScore ?? 0) + addedMarks).toFixed(2)),
+              };
+              activeAttemptRef.current = updatedAttempt;
+              setActiveAttempt(updatedAttempt);
+            }
+
+            setSectionSecondsLeft((prev) => {
+              let changed = false;
+              const nextSec = { ...prev };
+              for (const q of freshQs) {
+                if (q.subjectId && nextSec[q.subjectId] === undefined) {
+                  nextSec[q.subjectId] = Math.max(60, Math.round((secondsLeftRef.current || 600) * 0.25));
+                  changed = true;
+                }
+              }
+              if (changed) sectionSecondsLeftRef.current = nextSec;
+              return changed ? nextSec : prev;
+            });
+
+            writeSessionStorage(
+              ACTIVE_TEST_QUESTIONS_SESSION_KEY,
+              JSON.stringify({ attemptId: attempt.id, questions: nextQs })
+            );
+          }
+
+          const nextExhausted =
+            j.hasMore === false ||
+            freshQs.length === 0 ||
+            incoming.length < batchSize ||
+            nextQs.length >= meta.targetCount;
+
+          const updatedMeta: ProgressiveBatchMeta = {
+            ...meta,
+            poolExhausted: nextExhausted,
+          };
+          batchMetaRef.current = updatedMeta;
+          setBatchMeta(updatedMeta);
+
+          if (waitingForNextBatchRef.current) {
+            if (freshQs.length > 0) {
+              const nextIdx = latestQs.length;
+              const firstNew = freshQs[0];
+              setQuestionIndex(nextIdx);
+              if (firstNew) {
+                setVisitedIds((prev) => (prev[firstNew.id] ? prev : { ...prev, [firstNew.id]: true }));
+                setActiveSectionId(firstNew.subjectId);
+              }
+            } else {
+              setConfirmSubmit(true);
+            }
+          }
+          return freshQs.length;
+        } catch {
+          return 0;
+        } finally {
+          prefetchPromiseRef.current = null;
+          setBatchFetchStatus("idle");
+          if (waitingForNextBatchRef.current) {
+            waitingForNextBatchRef.current = false;
+            setWaitingForNextBatch(false);
+          }
+        }
+      })();
+
+      prefetchPromiseRef.current = runPromise;
+      return runPromise;
+    },
+    [data?.user, isPaidMember, lang]
   );
 
   const jumpToQuestion = (idx: number) => {
@@ -1082,6 +1427,23 @@ export default function ExamlyApp({
       setActiveSectionId(target.subjectId);
     }
   };
+
+  const handleNextQuestionAction = useCallback(() => {
+    const atLastLoaded = questionIndex >= hydratedTestQuestions.length - 1;
+    if (!atLastLoaded) {
+      jumpToQuestion(questionIndex + 1);
+      return;
+    }
+    const meta = batchMetaRef.current;
+    const hasMoreToFetch = Boolean(
+      meta?.enabled && !meta.poolExhausted && hydratedTestQuestions.length < meta.targetCount
+    );
+    if (hasMoreToFetch) {
+      void prefetchNextBatch(true);
+    } else {
+      setConfirmSubmit(true);
+    }
+  }, [questionIndex, hydratedTestQuestions, prefetchNextBatch]);
 
   const activeMockTests = useMemo(
     () => (data?.mockTests ?? []).filter((m) => m.active),
@@ -1738,9 +2100,20 @@ export default function ExamlyApp({
         setGuestUsedQuestions(nextGuestUsed);
         writeStorage(GUEST_USED_STORAGE_KEY, String(nextGuestUsed));
 
+        if (batchMetaRef.current?.scopeKey) {
+          recordSeenQuestionIds(batchMetaRef.current.scopeKey, submitPayload.attempt.questionIds || []);
+        }
         removeStorage(ACTIVE_TEST_STORAGE_KEY);
         removeSessionStorage(ACTIVE_TEST_QUESTIONS_SESSION_KEY);
         latestActiveTestRef.current = null;
+        activeAttemptRef.current = null;
+        testQuestionsRef.current = [];
+        batchMetaRef.current = null;
+        prefetchPromiseRef.current = null;
+        waitingForNextBatchRef.current = false;
+        setBatchMeta(null);
+        setBatchFetchStatus("idle");
+        setWaitingForNextBatch(false);
         setResult(submitPayload);
         setActiveAttempt(null);
         setPage("Results");
@@ -1813,9 +2186,20 @@ export default function ExamlyApp({
         writeStorage("aimt-weekly-mocks-v1", JSON.stringify(nextWeeklyMocks));
       }
 
+      if (batchMetaRef.current?.scopeKey) {
+        recordSeenQuestionIds(batchMetaRef.current.scopeKey, activeAttempt.questionIds || []);
+      }
       removeStorage(ACTIVE_TEST_STORAGE_KEY);
       removeSessionStorage(ACTIVE_TEST_QUESTIONS_SESSION_KEY);
       latestActiveTestRef.current = null;
+      activeAttemptRef.current = null;
+      testQuestionsRef.current = [];
+      batchMetaRef.current = null;
+      prefetchPromiseRef.current = null;
+      waitingForNextBatchRef.current = false;
+      setBatchMeta(null);
+      setBatchFetchStatus("idle");
+      setWaitingForNextBatch(false);
       setResult(submitPayload);
       setActiveAttempt(null);
       setPage("Results");
@@ -1840,7 +2224,13 @@ export default function ExamlyApp({
     secondsLeft,
   ]);
 
-  // Keep latest active test snapshot synchronized with localStorage (immediate on state changes + throttled on timer)
+  // Keep refs and latest active test snapshot synchronized with localStorage (survives reloads & drops)
+  useEffect(() => {
+    activeAttemptRef.current = activeAttempt;
+    testQuestionsRef.current = testQuestions;
+    batchMetaRef.current = batchMeta;
+  }, [activeAttempt, testQuestions, batchMeta]);
+
   useEffect(() => {
     if (!activeAttempt) {
       latestActiveTestRef.current = null;
@@ -1858,6 +2248,7 @@ export default function ExamlyApp({
       activeNegativeMarking: activeNegativeMarkRatio > 0,
       activeNegativeMarkRatio,
       testBilingual,
+      batchMeta,
       savedAt: Date.now(),
     };
     latestActiveTestRef.current = snapshot;
@@ -1871,8 +2262,19 @@ export default function ExamlyApp({
     activeSectionId,
     activeNegativeMarkRatio,
     testBilingual,
+    batchMeta,
     persistActiveTest,
   ]);
+
+  // Background prefetch when student reaches within 2 questions of the end of the loaded batch
+  useEffect(() => {
+    if (!activeAttempt || !batchMeta?.enabled || batchMeta.poolExhausted) return;
+    if (testQuestions.length >= batchMeta.targetCount) return;
+    const remainingInLoaded = testQuestions.length - 1 - questionIndex;
+    if (remainingInLoaded <= PREFETCH_REMAINING_THRESHOLD) {
+      void prefetchNextBatch(false);
+    }
+  }, [activeAttempt, batchMeta, questionIndex, testQuestions.length, prefetchNextBatch]);
 
   useEffect(() => {
     secondsLeftRef.current = secondsLeft;
@@ -1944,23 +2346,15 @@ export default function ExamlyApp({
     if (!activeAttempt || confirmSubmit) return;
     const keydown = (e: KeyboardEvent) => {
       if (e.altKey || e.metaKey || e.ctrlKey || ["INPUT", "TEXTAREA", "SELECT"].includes((e.target as HTMLElement)?.tagName)) return;
-      if (e.key === "ArrowRight" && questionIndex < hydratedTestQuestions.length - 1) {
-        const nextIdx = questionIndex + 1;
-        setQuestionIndex(nextIdx);
-        const qNext = hydratedTestQuestions[nextIdx];
-        if (qNext) {
-          setVisitedIds((prev) => ({ ...prev, [qNext.id]: true }));
-          setActiveSectionId(qNext.subjectId);
+      if (e.key === "ArrowRight") {
+        if (questionIndex < hydratedTestQuestions.length - 1) {
+          jumpToQuestion(questionIndex + 1);
+        } else if (batchMetaRef.current?.enabled && !batchMetaRef.current.poolExhausted && hydratedTestQuestions.length < batchMetaRef.current.targetCount) {
+          void prefetchNextBatch(true);
         }
       }
       if (e.key === "ArrowLeft" && questionIndex > 0) {
-        const prevIdx = questionIndex - 1;
-        setQuestionIndex(prevIdx);
-        const qPrev = hydratedTestQuestions[prevIdx];
-        if (qPrev) {
-          setVisitedIds((prev) => ({ ...prev, [qPrev.id]: true }));
-          setActiveSectionId(qPrev.subjectId);
-        }
+        jumpToQuestion(questionIndex - 1);
       }
       const option = Number(e.key) - 1;
       const q = hydratedTestQuestions[questionIndex];
@@ -1970,7 +2364,7 @@ export default function ExamlyApp({
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [activeAttempt, confirmSubmit, questionIndex, hydratedTestQuestions]);
+  }, [activeAttempt, confirmSubmit, questionIndex, hydratedTestQuestions, prefetchNextBatch]);
 
   const inactiveCategoryNames = useMemo(
     () => new Set(mergedCategories.filter((c) => !c.active).map((c) => c.name.toLowerCase())),
@@ -2315,17 +2709,53 @@ export default function ExamlyApp({
                 <LayoutGrid size={15} />{lang === "hi" ? "प्रश्न पैलेट" : "Question Palette"} ({answeredCount}/{hydratedTestQuestions.length})
               </button>
             </div>
+            {(waitingForNextBatch || (batchFetchStatus === "loading" && questionIndex >= hydratedTestQuestions.length - 3)) && (
+              <div className="batch-loading-inline" role="status" aria-live="polite">
+                <Loader2 size={15} className="spin" />
+                <span>
+                  {waitingForNextBatch
+                    ? (lang === "hi" ? "अगले 10 प्रश्न लोड हो रहे हैं..." : "Loading next 10 questions...")
+                    : (lang === "hi" ? "पृष्ठभूमि में अगले प्रश्न तैयार हो रहे हैं..." : "Preparing next batch of questions...")}
+                </span>
+              </div>
+            )}
             <div className="exam-nav">
               <button className="btn btn-outline" disabled={questionIndex === 0} onClick={() => jumpToQuestion(questionIndex - 1)}>
                 <ChevronLeft size={17} /> {t.previous}
               </button>
-              <span>{t.autoSaved}</span>
-              <button
-                className="btn btn-primary"
-                onClick={() => (questionIndex === hydratedTestQuestions.length - 1 ? setConfirmSubmit(true) : jumpToQuestion(questionIndex + 1))}
-              >
-                {questionIndex === hydratedTestQuestions.length - 1 ? t.finishTest : t.saveNext}<ArrowRight size={17} />
-              </button>
+              <span>
+                {batchMeta?.enabled && !batchMeta.poolExhausted && hydratedTestQuestions.length < batchMeta.targetCount
+                  ? (lang === "hi"
+                    ? `${hydratedTestQuestions.length}/${batchMeta.targetCount} लोड · ${t.autoSaved}`
+                    : `${hydratedTestQuestions.length}/${batchMeta.targetCount} loaded · ${t.autoSaved}`)
+                  : t.autoSaved}
+              </span>
+              {(() => {
+                const isAtLastLoaded = questionIndex === hydratedTestQuestions.length - 1;
+                const hasMoreUnfetched = Boolean(
+                  batchMeta?.enabled && !batchMeta.poolExhausted && hydratedTestQuestions.length < batchMeta.targetCount
+                );
+                const isFinishing = isAtLastLoaded && !hasMoreUnfetched;
+                return (
+                  <button
+                    className="btn btn-primary"
+                    disabled={waitingForNextBatch}
+                    onClick={handleNextQuestionAction}
+                  >
+                    {waitingForNextBatch ? (
+                      <>
+                        <Loader2 size={16} className="spin" />{" "}
+                        {lang === "hi" ? "लोड हो रहा है..." : "Loading..."}
+                      </>
+                    ) : (
+                      <>
+                        {isFinishing ? t.finishTest : t.saveNext}
+                        <ArrowRight size={17} />
+                      </>
+                    )}
+                  </button>
+                );
+              })()}
             </div>
           </main>
           <aside className="palette-panel desktop-palette">
@@ -2822,9 +3252,12 @@ export default function ExamlyApp({
                       key={e.id}
                       exam={{ ...e, name: examDisplayName(e), category: examDisplayCategory(e), description: examDisplayDesc(e) }}
                       ctaLabel={t.startPractice}
+                      customLabel={t.customTest}
                       questionsUnit={t.questionsUnit}
                       questions={data.examQuestionCounts?.[e.id] ?? (data.admin?.questions.filter((q) => q.examId === e.id).length || Math.round((data.counts.questions || 182) / Math.max(1, allExams.length)))}
-                      onClick={() => openConfig(e.id)}
+                      busy={busy}
+                      onStartPractice={() => void startQuickExamPractice(e)}
+                      onCustomTest={() => openConfig(e.id)}
                     />
                   ))}
                 </div>
@@ -2939,7 +3372,12 @@ export default function ExamlyApp({
                   </div>
                   <div className="exam-detail-actions">
                     <Link href="/exams" prefetch={false} className="btn btn-outline btn-sm">{t.viewAllExams}</Link>
-                    <button className="btn btn-primary" onClick={() => openConfig(matchedExamDetail.id)}><Play size={15} /> {t.startPractice}</button>
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => openConfig(matchedExamDetail.id)}>
+                      <SlidersHorizontal size={14} /> {t.customTest}
+                    </button>
+                    <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void startQuickExamPractice(matchedExamDetail)}>
+                      <Play size={15} /> {t.startPractice}
+                    </button>
                   </div>
                 </section>
               )}
@@ -3014,9 +3452,12 @@ export default function ExamlyApp({
                           key={e.id}
                           exam={{ ...e, name: examDisplayName(e), category: examDisplayCategory(e), description: examDisplayDesc(e) }}
                           ctaLabel={t.startPractice}
+                          customLabel={t.customTest}
                           questionsUnit={t.questionsUnit}
                           questions={data.examQuestionCounts?.[e.id] ?? (data.admin?.questions.filter((q) => q.examId === e.id).length || Math.round((data.counts.questions || 182) / Math.max(1, allExams.length)))}
-                          onClick={() => openConfig(e.id)}
+                          busy={busy}
+                          onStartPractice={() => void startQuickExamPractice(e)}
+                          onCustomTest={() => openConfig(e.id)}
                         />
                       ))}
                     </div>
@@ -3204,7 +3645,8 @@ export default function ExamlyApp({
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
-                        onClick={() => openConfig("", "subject", "all", sub.id)}
+                        disabled={busy}
+                        onClick={() => void startQuickSubjectTest(sub)}
                       >
                         <Play size={14} /> {t.startSubjectTest}
                       </button>
@@ -4205,10 +4647,7 @@ export default function ExamlyApp({
                         return;
                       }
                       const guestCappedCount = Math.min(effectiveCount, guestRemaining);
-                      if (config.language !== "English") {
-                        void ensureHindiLoaded();
-                      }
-                      let cappedMix: { easy: number; medium: number; hard: number } | undefined;
+                      let cappedMix = { easy: config.mixEasy, medium: config.mixMedium, hard: config.mixHard };
                       if (config.useQuestionMix) {
                         let rem = guestCappedCount;
                         const e = Math.min(config.mixEasy, rem);
@@ -4218,21 +4657,28 @@ export default function ExamlyApp({
                         const h = Math.min(config.mixHard, rem);
                         cappedMix = { easy: e, medium: m, hard: h };
                       }
-                      const j = await post({
-                        action: "startGuest",
-                        ...config,
-                        count: guestCappedCount,
-                        questionMix: cappedMix,
-                        mockTestId: config.mockTestId || undefined,
-                        customTitle: config.customTitle || undefined,
-                        source: "all",
-                        includeBookmarked: false,
-                        negativeMarking: config.negativeMarkRatio > 0,
+                      await startProgressiveTest({
+                        filters: {
+                          examId: config.examId || "",
+                          subjectIds: config.subjectIds,
+                          topicIds: config.topicIds,
+                          mode: config.mode,
+                          source: "all",
+                          difficulty: config.difficulty,
+                          language: config.language,
+                          order: config.order,
+                          includeBookmarked: false,
+                          mockTestId: config.mockTestId || undefined,
+                          useQuestionMix: config.useQuestionMix,
+                          mixEasy: cappedMix.easy,
+                          mixMedium: cappedMix.medium,
+                          mixHard: cappedMix.hard,
+                        },
+                        targetCount: guestCappedCount,
+                        duration: config.duration,
                         negativeMarkRatio: config.negativeMarkRatio,
+                        customTitle: config.customTitle || undefined,
                       });
-                      if (config.language === "Hindi") switchLang("hi");
-                      setTestBilingual(config.language === "Bilingual");
-                      launchAttemptSession(j.attempt, j.questions, j.attempt?.negativeMarkRatio ?? config.negativeMarkRatio);
                       return;
                     }
                     if (config.mode === "mock" && !canAttemptMock) {
@@ -4261,24 +4707,28 @@ export default function ExamlyApp({
                       });
                       return;
                     }
-                    const j = await post({
-                      action: "start",
-                      ...config,
-                      count: effectiveCount,
-                      questionMix: config.useQuestionMix
-                        ? { easy: config.mixEasy, medium: config.mixMedium, hard: config.mixHard }
-                        : undefined,
-                      mockTestId: config.mockTestId || undefined,
-                      customTitle: config.customTitle || undefined,
-                      source: effectiveSource,
-                      includeBookmarked: isPaidMember ? config.includeBookmarked : false,
-                      negativeMarking: config.negativeMarkRatio > 0,
+                    await startProgressiveTest({
+                      filters: {
+                        examId: config.examId || "",
+                        subjectIds: config.subjectIds,
+                        topicIds: config.topicIds,
+                        mode: config.mode,
+                        source: effectiveSource,
+                        difficulty: config.difficulty,
+                        language: config.language,
+                        order: config.order,
+                        includeBookmarked: isPaidMember ? config.includeBookmarked : false,
+                        mockTestId: config.mockTestId || undefined,
+                        useQuestionMix: config.useQuestionMix,
+                        mixEasy: config.mixEasy,
+                        mixMedium: config.mixMedium,
+                        mixHard: config.mixHard,
+                      },
+                      targetCount: effectiveCount,
+                      duration: config.duration,
                       negativeMarkRatio: config.negativeMarkRatio,
-                      previewPaid: isPaidMember,
+                      customTitle: config.customTitle || undefined,
                     });
-                    if (config.language === "Hindi") switchLang("hi");
-                    setTestBilingual(config.language === "Bilingual");
-                    launchAttemptSession(j.attempt, j.questions, j.attempt?.negativeMarkRatio ?? config.negativeMarkRatio);
                   })
                 }
               >
@@ -4566,7 +5016,25 @@ function ExamIcon({ icon }: { icon: string }) {
   return <Layers3 size={25} strokeWidth={1.9} />;
 }
 
-function ExamCard({ exam, questions, ctaLabel, questionsUnit, onClick }: { exam: Exam; questions: number; ctaLabel: string; questionsUnit: string; onClick: () => void }) {
+function ExamCard({
+  exam,
+  questions,
+  ctaLabel,
+  customLabel,
+  questionsUnit,
+  busy,
+  onStartPractice,
+  onCustomTest,
+}: {
+  exam: Exam;
+  questions: number;
+  ctaLabel: string;
+  customLabel: string;
+  questionsUnit: string;
+  busy?: boolean;
+  onStartPractice: () => void;
+  onCustomTest: () => void;
+}) {
   return (
     <div className="exam-card">
       <div className="exam-card-top">
@@ -4579,8 +5047,15 @@ function ExamCard({ exam, questions, ctaLabel, questionsUnit, onClick }: { exam:
         <p>{exam.description}</p>
       </div>
       <div className="exam-card-bottom">
-        <span className="tabular-nums"><BookOpen size={15} />{questions} {questionsUnit}</span>
-        <button type="button" className="link-button" onClick={onClick}>{ctaLabel} <ArrowRight size={15} /></button>
+        <span className="exam-card-meta tabular-nums"><BookOpen size={14} /> {questions} {questionsUnit}</span>
+        <div className="exam-card-actions">
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={onStartPractice}>
+            <Play size={13} /> {ctaLabel}
+          </button>
+          <button type="button" className="btn btn-outline btn-sm" onClick={onCustomTest}>
+            <SlidersHorizontal size={13} /> {customLabel}
+          </button>
+        </div>
       </div>
     </div>
   );
