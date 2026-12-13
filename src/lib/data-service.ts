@@ -670,6 +670,7 @@ interface QuestionSeqCountersDoc {
   topicSeqs: Record<string, number>;
   indexesCompactedV3?: boolean;
   indexesCompactedV4?: boolean;
+  indexesCompactedV5?: boolean;
   updatedAt: string;
 }
 
@@ -689,29 +690,80 @@ const COMPACT_QUESTION_INDEX_DDL: string[] = [
   `DROP INDEX IF EXISTS "questions_topic_idx"`,
   `DROP INDEX IF EXISTS "questions_active_deleted_idx"`,
   `DROP INDEX IF EXISTS "questions_deleted_idx"`,
-  `DROP INDEX IF EXISTS "questions_deleted_updated_idx"`,
+  `DROP INDEX IF EXISTS "questions_import_sheet_idx"`,
+  `DROP INDEX IF EXISTS "questions_source_idx"`,
   `CREATE INDEX IF NOT EXISTS "idx_questions_subject_seq_all" ON "questions" ("subject_id", "deleted", "active", "subject_seq")`,
   `CREATE INDEX IF NOT EXISTS "idx_questions_global_seq_all" ON "questions" ("deleted", "active", "global_seq")`,
+  `CREATE INDEX IF NOT EXISTS "questions_deleted_updated_idx" ON "questions" ("deleted", "updated_at")`,
+  `CREATE INDEX IF NOT EXISTS "idx_questions_deleted_subject_updated" ON "questions" ("deleted", "subject_id", "updated_at")`,
+  `CREATE INDEX IF NOT EXISTS "questions_import_sheet_idx" ON "questions" ("deleted", "import_sheet", "updated_at")`,
+  `CREATE INDEX IF NOT EXISTS "questions_source_idx" ON "questions" ("deleted", "source", "updated_at")`,
 ];
 
 let compactIndexesDoneInIsolate = false;
 
 /**
  * Idempotently removes legacy/redundant indexes on `questions` in live D1 databases
- * and ensures the aligned `questions_subject_seq_v3_idx` / `questions_global_seq_v2_idx`
- * indexes exist so bulk inserts and test picking minimize row writes & reads.
+ * and ensures aligned sequence + admin filter/sort indexes exist once per DB version.
  */
-export async function ensureCompactQuestionIndexes(): Promise<boolean> {
+export async function ensureCompactQuestionIndexes(skipDocRead = false): Promise<boolean> {
   if (compactIndexesDoneInIsolate) return true;
   const binding = getD1Binding();
   if (!binding) {
     compactIndexesDoneInIsolate = true;
     return true;
   }
+
+  let existingDoc: Partial<QuestionSeqCountersDoc> | null = null;
+  if (!skipDocRead) {
+    try {
+      const existing = await db
+        .select({ data: catalogDocuments.data })
+        .from(catalogDocuments)
+        .where(eq(catalogDocuments.key, QUESTION_SEQ_COUNTERS_KEY))
+        .limit(1);
+      const raw = existing[0]?.data;
+      if (raw) {
+        const parsed = typeof raw === "string" ? (JSON.parse(raw) as Partial<QuestionSeqCountersDoc>) : (raw as Partial<QuestionSeqCountersDoc>);
+        if (parsed && typeof parsed === "object") {
+          existingDoc = parsed;
+          if (parsed.indexesCompactedV5) {
+            compactIndexesDoneInIsolate = true;
+            return true;
+          }
+        }
+      }
+    } catch {
+      // Fall through to DDL attempt
+    }
+  }
+
   try {
     const stmts = COMPACT_QUESTION_INDEX_DDL.map((ddl) => binding.prepare(ddl));
     await binding.batch(stmts);
     compactIndexesDoneInIsolate = true;
+    if (!skipDocRead) {
+      const nextDoc: QuestionSeqCountersDoc = {
+        globalSeq: Math.max(0, Number(existingDoc?.globalSeq) || 0),
+        subjectSeqs: { ...(existingDoc?.subjectSeqs ?? {}) },
+        topicSeqs: { ...(existingDoc?.topicSeqs ?? {}) },
+        indexesCompactedV3: true,
+        indexesCompactedV4: true,
+        indexesCompactedV5: true,
+        updatedAt: new Date().toISOString(),
+      };
+      try {
+        await db
+          .insert(catalogDocuments)
+          .values({ key: QUESTION_SEQ_COUNTERS_KEY, data: nextDoc, updatedAt: new Date() })
+          .onConflictDoUpdate({
+            target: catalogDocuments.key,
+            set: { data: nextDoc, updatedAt: new Date() },
+          });
+      } catch {
+        // Non-fatal
+      }
+    }
     return true;
   } catch (err) {
     console.warn("[data-service] Index compaction skipped:", err instanceof Error ? err.message : err);
@@ -804,6 +856,7 @@ export async function reserveQuestionSequences(
     topicSeqs: {},
     indexesCompactedV3: false,
     indexesCompactedV4: false,
+    indexesCompactedV5: false,
     updatedAt: new Date().toISOString(),
   };
   let hasPersistedDoc = false;
@@ -824,6 +877,7 @@ export async function reserveQuestionSequences(
           topicSeqs: { ...(parsed.topicSeqs ?? {}) },
           indexesCompactedV3: Boolean(parsed.indexesCompactedV3),
           indexesCompactedV4: Boolean(parsed.indexesCompactedV4),
+          indexesCompactedV5: Boolean(parsed.indexesCompactedV5),
           updatedAt: parsed.updatedAt ?? new Date().toISOString(),
         };
         hasPersistedDoc = true;
@@ -833,11 +887,12 @@ export async function reserveQuestionSequences(
     // Missing table or cold store; initialize below
   }
 
-  if (!doc.indexesCompactedV4) {
-    const ok = await ensureCompactQuestionIndexes();
+  if (!doc.indexesCompactedV5) {
+    const ok = await ensureCompactQuestionIndexes(true);
     if (ok) {
       doc.indexesCompactedV3 = true;
       doc.indexesCompactedV4 = true;
+      doc.indexesCompactedV5 = true;
     }
   } else {
     compactIndexesDoneInIsolate = true;
@@ -1742,6 +1797,26 @@ export async function getDbQuestionOverridesByIds(ids: string[]): Promise<Map<st
 }
 
 /**
+ * Ultra-lightweight ID-only existence check (`SELECT id FROM questions WHERE id IN (...)`)
+ * used to exclude overridden/deleted static JSON items without fetching heavy JSON blobs.
+ */
+export async function getExistingDbQuestionIds(ids: string[]): Promise<Set<string>> {
+  const set = new Set<string>();
+  const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+  for (let i = 0; i < uniqueIds.length; i += 80) {
+    const chunk = uniqueIds.slice(i, i + 80);
+    const rows = await db
+      .select({ id: questions.id })
+      .from(questions)
+      .where(inArray(questions.id, chunk));
+    for (const r of rows) {
+      set.add(r.id);
+    }
+  }
+  return set;
+}
+
+/**
  * Lightweight grading-only D1 lookup: selects ONLY `id, numeric_id, correct_answers, marks, negative_marks, active, deleted`
  * without fetching heavy `content`, `options`, or `explanation` JSONB blobs.
  */
@@ -2529,12 +2604,14 @@ export async function queryAdminDbQuestionSummaries(options: {
   search?: string;
   limit?: number;
   offset?: number;
+  skipOrderBy?: boolean;
 }): Promise<{ rows: AdminQuestionSummaryRow[]; hasMore: boolean }> {
+  await ensureCompactQuestionIndexes();
   const limit = Math.min(500, Math.max(1, options.limit ?? 50));
   const offset = Math.max(0, options.offset ?? 0);
   const whereClause = buildAdminQuestionConditions(options);
 
-  const fetchedRows = await db
+  const baseQuery = db
     .select({
       id: questions.id,
       numericId: questions.numericId,
@@ -2561,10 +2638,11 @@ export async function queryAdminDbQuestionSummaries(options: {
       hasImage: sql<number>`CASE WHEN ${questions.image} IS NOT NULL AND ${questions.image} != '' THEN 1 ELSE 0 END`,
     })
     .from(questions)
-    .where(whereClause)
-    .orderBy(desc(questions.updatedAt))
-    .limit(limit + 1)
-    .offset(offset);
+    .where(whereClause);
+
+  const fetchedRows = options.skipOrderBy
+    ? await baseQuery.limit(limit + 1).offset(offset)
+    : await baseQuery.orderBy(desc(questions.updatedAt)).limit(limit + 1).offset(offset);
 
   const hasMore = fetchedRows.length > limit;
   const summaryRows = hasMore ? fetchedRows.slice(0, limit) : fetchedRows;
@@ -2644,7 +2722,6 @@ export async function getAdminExamAssignedDetail(
       })
       .from(examQuestions)
       .where(eq(examQuestions.examId, examId))
-      .orderBy(asc(examQuestions.questionOrder))
       .limit(2000),
     db
       .select({ id: questions.id })
@@ -2677,6 +2754,7 @@ export async function getAdminExamAssignedDetail(
     });
     maxOrder = Math.max(maxOrder, row.questionOrder);
   }
+  mappings.sort((a, b) => a.questionOrder - b.questionOrder);
 
   for (const row of dbLegacyRows) {
     if (seenQuestionKeys.has(row.id)) continue;

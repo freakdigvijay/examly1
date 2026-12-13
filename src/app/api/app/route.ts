@@ -30,6 +30,7 @@ import {
   getCachedExamLinkMeta,
   getDbGradingOverridesByIds,
   getDbQuestionOverridesByIds,
+  getExistingDbQuestionIds,
   getQuestionBankStats,
   gradeQuestionsInMemory,
   invalidateQuestionStatsCache,
@@ -2071,14 +2072,23 @@ export async function POST(request: NextRequest) {
         let addedCount = 0;
         let skippedDuplicates = 0;
 
-        const toRestore: Array<{ id: string; questionOrder: number }> = [];
+        const toRestore: Array<{ id: string; questionOrder: number; questionId: string }> = [];
         const toInsert: Array<{
+          id: string;
           examId: string;
           questionId: string;
           questionOrder: number;
           marksOverride: number | null;
           negativeMarksOverride: number | null;
           deleted: boolean;
+        }> = [];
+        const addedMappings: Array<{
+          id: string;
+          examId: string;
+          questionId: string;
+          questionOrder: number;
+          marksOverride: number | null;
+          negativeMarksOverride: number | null;
         }> = [];
 
         for (const qId of uniqueQuestionIds) {
@@ -2104,15 +2114,33 @@ export async function POST(request: NextRequest) {
 
           nextOrder++;
           if (existing && existing.deleted) {
-            toRestore.push({ id: existing.id, questionOrder: nextOrder });
+            toRestore.push({ id: existing.id, questionOrder: nextOrder, questionId: qId });
+            addedMappings.push({
+              id: existing.id,
+              examId,
+              questionId: qId,
+              questionOrder: nextOrder,
+              marksOverride,
+              negativeMarksOverride,
+            });
           } else {
+            const newId = randomUUID();
             toInsert.push({
+              id: newId,
               examId,
               questionId: qId,
               questionOrder: nextOrder,
               marksOverride,
               negativeMarksOverride,
               deleted: false,
+            });
+            addedMappings.push({
+              id: newId,
+              examId,
+              questionId: qId,
+              questionOrder: nextOrder,
+              marksOverride,
+              negativeMarksOverride,
             });
           }
           addedCount++;
@@ -2164,6 +2192,7 @@ export async function POST(request: NextRequest) {
           ok: true,
           addedCount,
           skippedDuplicates,
+          addedMappings,
           questionBankStats: statsDoc,
         });
       }
@@ -2285,6 +2314,7 @@ export async function POST(request: NextRequest) {
             search,
             limit: 500,
             offset: 0,
+            skipOrderBy: true,
           }),
         ]);
 
@@ -2313,12 +2343,12 @@ export async function POST(request: NextRequest) {
             .includes(term);
         });
 
-        const staticOverrideMap = staticMatching.length
-          ? await getDbQuestionOverridesByIds(staticMatching.map((q) => q.id))
-          : new Map<string, QuestionLike>();
+        const existingStaticDbIds = staticMatching.length
+          ? await getExistingDbQuestionIds(staticMatching.map((q) => q.id))
+          : new Set<string>();
 
         const staticOnlySummaries = staticMatching
-          .filter((q) => !staticOverrideMap.has(q.id))
+          .filter((q) => !existingStaticDbIds.has(q.id))
           .map((q) => toQuestionSummaryDto({ ...q, numericId: questionIdToIntId(q.id) }))
           .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 
@@ -2579,12 +2609,12 @@ export async function POST(request: NextRequest) {
               .includes(term);
           });
 
-          const staticOverrideMap = staticMatching.length
-            ? await getDbQuestionOverridesByIds(staticMatching.map((q) => q.id))
-            : new Map<string, QuestionLike>();
+          const existingStaticDbIds = staticMatching.length
+            ? await getExistingDbQuestionIds(staticMatching.map((q) => q.id))
+            : new Set<string>();
 
           const staticOnlySummaries: AdminQuestionSummaryRow[] = staticMatching
-            .filter((q) => !staticOverrideMap.has(q.id))
+            .filter((q) => !existingStaticDbIds.has(q.id))
             .map((q) => toQuestionSummaryDto({ ...q, numericId: questionIdToIntId(q.id) }))
             .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 

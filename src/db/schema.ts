@@ -148,6 +148,7 @@ export const questions = sqliteTable(
   },
   (table) => [
     uniqueIndex("questions_numeric_id_idx").on(table.numericId),
+    index("questions_deleted_updated_idx").on(table.deleted, table.updatedAt),
     index("idx_questions_deleted_subject_updated").on(table.deleted, table.subjectId, table.updatedAt),
     index("questions_topic_seq_idx").on(table.topicId, table.deleted, table.active, table.topicSeq),
     index("idx_questions_subject_seq_all").on(table.subjectId, table.deleted, table.active, table.subjectSeq),
@@ -155,8 +156,8 @@ export const questions = sqliteTable(
     index("questions_exam_idx").on(table.examId, table.deleted, table.active),
     index("questions_deleted_active_updated_idx").on(table.deleted, table.active, table.updatedAt),
     index("questions_deleted_exam_subject_active_idx").on(table.deleted, table.examId, table.subjectId, table.active),
-    index("questions_import_sheet_idx").on(table.importSheet),
-    index("questions_source_idx").on(table.source),
+    index("questions_import_sheet_idx").on(table.deleted, table.importSheet, table.updatedAt),
+    index("questions_source_idx").on(table.deleted, table.source, table.updatedAt),
   ]
 );
 

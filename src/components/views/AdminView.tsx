@@ -3135,20 +3135,33 @@ export default function AdminView({
                           action: "adminExamAddQuestions",
                           examId: qbTargetExamId,
                           questionIds: qbSelectedIds,
-                        })) as { addedCount?: number; skippedDuplicates?: number };
+                        })) as { addedCount?: number; skippedDuplicates?: number; addedMappings?: ExamQuestionMapping[] };
                         setQbSelectedIds([]);
-                        setExamAssignedMappings((prev) => {
-                          if (!prev[qbTargetExamId]) return prev;
-                          const next = { ...prev };
-                          delete next[qbTargetExamId];
-                          return next;
-                        });
-                        setExamAssignedLoadedFull((prev) => {
-                          if (!prev[qbTargetExamId]) return prev;
-                          const next = { ...prev };
-                          delete next[qbTargetExamId];
-                          return next;
-                        });
+                        const newMappings = Array.isArray(res.addedMappings) ? res.addedMappings : null;
+                        if (newMappings && examAssignedMappings[qbTargetExamId]) {
+                          setExamAssignedMappings((prev) => {
+                            const existing = prev[qbTargetExamId] ?? [];
+                            const byQId = new Map(existing.map((m) => [m.questionId, m]));
+                            for (const m of newMappings) byQId.set(m.questionId, m);
+                            return {
+                              ...prev,
+                              [qbTargetExamId]: Array.from(byQId.values()).sort((a, b) => a.questionOrder - b.questionOrder),
+                            };
+                          });
+                        } else {
+                          setExamAssignedMappings((prev) => {
+                            if (!prev[qbTargetExamId]) return prev;
+                            const next = { ...prev };
+                            delete next[qbTargetExamId];
+                            return next;
+                          });
+                          setExamAssignedLoadedFull((prev) => {
+                            if (!prev[qbTargetExamId]) return prev;
+                            const next = { ...prev };
+                            delete next[qbTargetExamId];
+                            return next;
+                          });
+                        }
                         setNotice(
                           `Added ${res.addedCount ?? 0} question(s) to exam` +
                             (res.skippedDuplicates ? ` (${res.skippedDuplicates} already assigned)` : "")
@@ -5734,9 +5747,32 @@ export default function AdminView({
                               questionIds: pickerSelectedIds,
                               marksOverride: pickerMarksOverride || undefined,
                               negativeMarksOverride: pickerNegOverride || undefined,
-                            })) as { addedCount?: number; skippedDuplicates?: number };
+                            })) as { addedCount?: number; skippedDuplicates?: number; addedMappings?: ExamQuestionMapping[] };
                             setPickerSelectedIds([]);
-                            await refreshExamAssigned(builderExam.id);
+                            if (Array.isArray(res.addedMappings)) {
+                              const currentMappings = examAssignedMappings[builderExam.id] ?? [];
+                              const byQId = new Map(currentMappings.map((m) => [m.questionId, m]));
+                              for (const m of res.addedMappings) {
+                                byQId.set(m.questionId, m);
+                              }
+                              const mergedMappings = Array.from(byQId.values()).sort(
+                                (a, b) => a.questionOrder - b.questionOrder
+                              );
+                              setExamAssignedMappings((prev) => ({
+                                ...prev,
+                                [builderExam.id]: mergedMappings,
+                              }));
+                              const allKnownInMemory =
+                                Boolean(examAssignedLoadedFull[builderExam.id]) ||
+                                mergedMappings.every((m) => questionById.has(m.questionId));
+                              if (allKnownInMemory) {
+                                setExamAssignedLoadedFull((prev) => ({ ...prev, [builderExam.id]: true }));
+                              } else {
+                                await refreshExamAssigned(builderExam.id);
+                              }
+                            } else {
+                              await refreshExamAssigned(builderExam.id);
+                            }
                             setBuilderTab("assigned");
                             setNotice(
                               `Added ${res.addedCount ?? 0} question(s) to ${builderExam.name}` +
