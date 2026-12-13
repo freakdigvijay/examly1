@@ -631,6 +631,30 @@ export default function ExamlyApp({
         }>);
         applyStaticCatalogBundle(merged);
       }
+      if (j.questionBankStats && typeof j.questionBankStats === "object") {
+        const stats = j.questionBankStats as {
+          totalActive?: number;
+          examQuestionCounts?: Record<string, number>;
+          subjectQuestionCounts?: Record<string, number>;
+        };
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(stats.examQuestionCounts ? { examQuestionCounts: stats.examQuestionCounts } : {}),
+                ...(stats.subjectQuestionCounts ? { subjectQuestionCounts: stats.subjectQuestionCounts } : {}),
+                ...(typeof stats.totalActive === "number"
+                  ? {
+                      counts: { ...prev.counts, questions: stats.totalActive },
+                      admin: prev.admin
+                        ? { ...prev.admin, totalQuestions: stats.totalActive, hasMore: stats.totalActive > prev.admin.questions.length }
+                        : prev.admin,
+                    }
+                  : {}),
+              }
+            : prev
+        );
+      }
     }
     return j;
   }

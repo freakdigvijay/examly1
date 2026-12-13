@@ -30,14 +30,13 @@ import {
   getCachedExamLinkMeta,
   getDbGradingOverridesByIds,
   getDbQuestionOverridesByIds,
-  getNextTopicSeq,
-  getNextTopicSeqBatch,
   gradeQuestionsInMemory,
   invalidateQuestionStatsCache,
   pickRandomDbQuestionsByTopicSeq,
   queryAdminDbQuestionSummaries,
   questionInputToJsonbColumns,
   rebuildQuestionBankStats,
+  reserveQuestionSequences,
   resolveQuestionsByIds,
   resolveQuestionsByIntIds,
   rowToQuestionLike,
@@ -2594,28 +2593,32 @@ export async function POST(request: NextRequest) {
               .where(eq(questions.id, rawId));
           } else {
             const targetId = UUID_RE.test(rawId) ? rawId : randomUUID();
-            const topicSeq = await getNextTopicSeq(values.topicId);
+            const [seq] = await reserveQuestionSequences([{ subjectId: values.subjectId, topicId: values.topicId }]);
             const [inserted] = await db
               .insert(questions)
               .values({
                 id: targetId,
                 numericId: questionIdToIntId(targetId),
                 ...values,
-                topicSeq,
+                topicSeq: seq?.topicSeq ?? 1,
+                subjectSeq: seq?.subjectSeq ?? 1,
+                globalSeq: seq?.globalSeq ?? 1,
               })
               .returning();
             savedId = inserted.id;
           }
         } else {
           const targetId = randomUUID();
-          const topicSeq = await getNextTopicSeq(values.topicId);
+          const [seq] = await reserveQuestionSequences([{ subjectId: values.subjectId, topicId: values.topicId }]);
           const [inserted] = await db
             .insert(questions)
             .values({
               id: targetId,
               numericId: questionIdToIntId(targetId),
               ...values,
-              topicSeq,
+              topicSeq: seq?.topicSeq ?? 1,
+              subjectSeq: seq?.subjectSeq ?? 1,
+              globalSeq: seq?.globalSeq ?? 1,
             })
             .returning();
           savedId = inserted.id;
@@ -2641,13 +2644,15 @@ export async function POST(request: NextRequest) {
         });
 
         const clonedId = randomUUID();
-        const nextSeq = await getNextTopicSeq(src.topicId);
+        const [seq] = await reserveQuestionSequences([{ subjectId: src.subjectId, topicId: src.topicId }]);
         const [cloned] = await db
           .insert(questions)
           .values({
             id: clonedId,
             numericId: questionIdToIntId(clonedId),
-            topicSeq: nextSeq,
+            topicSeq: seq?.topicSeq ?? 1,
+            subjectSeq: seq?.subjectSeq ?? 1,
+            globalSeq: seq?.globalSeq ?? 1,
             examId: null,
             questionCode: makeQuestionCode(),
             subjectId: src.subjectId,
@@ -2885,6 +2890,8 @@ export async function POST(request: NextRequest) {
 
         let createdSubjectsCount = 0;
         let createdTopicsCount = 0;
+        const createdSubjectIds = new Set<string>();
+        const createdTopicIds = new Set<string>();
         const failedRows: Array<{ rowNumber: number; reason: string }> = [];
 
         // Collect any explicit UUIDs present in the uploaded rows for a single batched duplicate lookup before inserting
@@ -2917,7 +2924,7 @@ export async function POST(request: NextRequest) {
           }
         }
 
-        const prepared: Array<{ insertRow: typeof questions.$inferInsert; linkExamId: string | null }> = [];
+        const prepared: Array<typeof questions.$inferInsert> = [];
         const seenBatchIds = new Set<string>();
 
         for (let idx = 0; idx < rawRows.length; idx++) {
@@ -2959,6 +2966,7 @@ export async function POST(request: NextRequest) {
             subjectById.set(resolvedSubject.id, resolvedSubject);
             subjectByExamKey.set(`global:${subjectNameRaw.toLowerCase()}`, resolvedSubject);
             subjectByName.set(subjectNameRaw.toLowerCase(), resolvedSubject);
+            createdSubjectIds.add(resolvedSubject.id);
             createdSubjectsCount++;
           }
 
@@ -2983,6 +2991,7 @@ export async function POST(request: NextRequest) {
             nextTopics.push(resolvedTopic);
             topicById.set(resolvedTopic.id, resolvedTopic);
             topicByKey.set(`${resolvedSubject.id}:${topicNameRaw.toLowerCase()}`, resolvedTopic);
+            createdTopicIds.add(resolvedTopic.id);
             createdTopicsCount++;
           }
 
@@ -3026,38 +3035,35 @@ export async function POST(request: NextRequest) {
 
           const newRowId = explicitId && UUID_RE.test(explicitId) ? explicitId : randomUUID();
           prepared.push({
-            linkExamId: resolvedExam?.id || null,
-            insertRow: {
-              id: newRowId,
-              numericId: questionIdToIntId(newRowId),
-              examId: null,
-              questionCode: String(row.questionCode ?? "").trim().slice(0, 32) || makeQuestionCode(),
-              subjectId: resolvedSubject.id,
-              topicId: resolvedTopic?.subjectId === resolvedSubject.id ? resolvedTopic.id : null,
-              subtopic: row.subtopic ? String(row.subtopic).trim().slice(0, 120) || null : null,
-              image: sanitizeImageInput(row.image),
-              solutionImage: sanitizeImageInput(row.solutionImage),
-              ...questionInputToJsonbColumns({
-                text,
-                textHi,
-                options,
-                optionsHi: optionsHi.length === options.length ? optionsHi : null,
-                explanation,
-                explanationHi,
-              }),
-              correctAnswers,
-              difficulty,
-              language,
-              type: correctAnswers.length > 1 ? "multiple" : "single",
-              marks,
-              negativeMarks,
-              source: row.source ? String(row.source).trim().slice(0, 160) || null : null,
-              importSheet: (row.importSheet ? String(row.importSheet).trim().slice(0, 160) : null) || batchImportSheet,
-              tags: parseTagsInput(row.tags),
-              active: true,
-              deleted: false,
-              updatedAt: new Date(),
-            },
+            id: newRowId,
+            numericId: questionIdToIntId(newRowId),
+            examId: resolvedExam?.id || null,
+            questionCode: String(row.questionCode ?? "").trim().slice(0, 32) || makeQuestionCode(),
+            subjectId: resolvedSubject.id,
+            topicId: resolvedTopic?.subjectId === resolvedSubject.id ? resolvedTopic.id : null,
+            subtopic: row.subtopic ? String(row.subtopic).trim().slice(0, 120) || null : null,
+            image: sanitizeImageInput(row.image),
+            solutionImage: sanitizeImageInput(row.solutionImage),
+            ...questionInputToJsonbColumns({
+              text,
+              textHi,
+              options,
+              optionsHi: optionsHi.length === options.length ? optionsHi : null,
+              explanation,
+              explanationHi,
+            }),
+            correctAnswers,
+            difficulty,
+            language,
+            type: correctAnswers.length > 1 ? "multiple" : "single",
+            marks,
+            negativeMarks,
+            source: row.source ? String(row.source).trim().slice(0, 160) || null : null,
+            importSheet: (row.importSheet ? String(row.importSheet).trim().slice(0, 160) : null) || batchImportSheet,
+            tags: parseTagsInput(row.tags),
+            active: true,
+            deleted: false,
+            updatedAt: new Date(),
           });
         }
 
@@ -3078,142 +3084,70 @@ export async function POST(request: NextRequest) {
           await saveStaticCatalog(updatedCatalogForPatch);
         }
 
-        // Batched pre-insert lookups (once before insert loops) for topic_seq, subject_seq, global_seq, and existing exam_questions order
-        const uniqueTopics = Array.from(new Set(prepared.map((p) => p.insertRow.topicId ?? null)));
-        const uniqueSubjects = Array.from(new Set(prepared.map((p) => p.insertRow.subjectId).filter(Boolean)));
-        const linkExamIds = Array.from(new Set(prepared.map((p) => p.linkExamId).filter((id): id is string => Boolean(id))));
-
-        const [nextSeqByTopic, maxOrderRows, maxSubRows, maxGlobRows] = await Promise.all([
-          getNextTopicSeqBatch(uniqueTopics),
-          linkExamIds.length > 0
-            ? (async () => {
-                const collected: Array<{ examId: string; maxOrder: number }> = [];
-                for (let i = 0; i < linkExamIds.length; i += 80) {
-                  const chunk = linkExamIds.slice(i, i + 80);
-                  const part = await db
-                    .select({
-                      examId: examQuestions.examId,
-                      maxOrder: sql<number>`COALESCE(MAX(${examQuestions.questionOrder}), 0)`,
-                    })
-                    .from(examQuestions)
-                    .where(inArray(examQuestions.examId, chunk))
-                    .groupBy(examQuestions.examId);
-                  collected.push(...part);
-                }
-                return collected;
-              })()
-            : Promise.resolve([] as Array<{ examId: string; maxOrder: number }>),
-          uniqueSubjects.length > 0
-            ? (async () => {
-                const collected: Array<{ subjectId: string; maxSeq: number }> = [];
-                for (let i = 0; i < uniqueSubjects.length; i += 80) {
-                  const chunk = uniqueSubjects.slice(i, i + 80);
-                  const part = await db
-                    .select({
-                      subjectId: questions.subjectId,
-                      maxSeq: sql<number>`COALESCE(MAX(${questions.subjectSeq}), 0)`,
-                    })
-                    .from(questions)
-                    .where(inArray(questions.subjectId, chunk))
-                    .groupBy(questions.subjectId);
-                  collected.push(...part);
-                }
-                return collected;
-              })()
-            : Promise.resolve([] as Array<{ subjectId: string; maxSeq: number }>),
-          db
-            .select({ maxSeq: sql<number>`COALESCE(MAX(${questions.globalSeq}), 0)` })
-            .from(questions),
-        ]);
-
-        const maxOrderByExam = new Map<string, number>();
-        for (const r of maxOrderRows) {
-          maxOrderByExam.set(r.examId, Number(r.maxOrder) || 0);
-        }
-
-        const nextSeqBySubject = new Map<string, number>();
-        for (const r of maxSubRows) {
-          nextSeqBySubject.set(r.subjectId, Number(r.maxSeq) || 0);
-        }
-        let nextGlobalSeq = Number(maxGlobRows[0]?.maxSeq) || 0;
-
-        for (const item of prepared) {
-          const tKey = item.insertRow.topicId ?? "__null__";
-          const seq = nextSeqByTopic.get(tKey) ?? 1;
-          nextSeqByTopic.set(tKey, seq + 1);
-          item.insertRow.topicSeq = seq;
-
-          const sKey = item.insertRow.subjectId;
-          const sSeq = (nextSeqBySubject.get(sKey) ?? 0) + 1;
-          nextSeqBySubject.set(sKey, sSeq);
-          item.insertRow.subjectSeq = sSeq;
-
-          nextGlobalSeq += 1;
-          item.insertRow.globalSeq = nextGlobalSeq;
-        }
-
-        const insertedQs: Array<typeof questions.$inferSelect> = [];
-        const mappingsToCreate: Array<typeof examQuestions.$inferInsert> = [];
-        try {
-          // Chunk by 2 rows to stay strictly under Cloudflare D1's 100 bound-parameter limit per statement
-          // (each question row has 27 bound parameters; 2 * 27 = 54 parameters <= 100, whereas 4 * 27 = 108 exceeds 100)
-          for (let i = 0; i < prepared.length; i += 2) {
-            const chunk = prepared.slice(i, i + 2);
-            const rows = await db.insert(questions).values(chunk.map((c) => c.insertRow)).returning();
-            insertedQs.push(...rows);
+        // Reserve sequential IDs using 1 cached counter row (and indexed 1-row lookups only for uncached subjects/topics)
+        const reservedSeqs = await reserveQuestionSequences(
+          prepared.map((p) => ({ subjectId: p.subjectId, topicId: p.topicId ?? null })),
+          {
+            knownEmptySubjectIds: createdSubjectIds,
+            knownEmptyTopicIds: createdTopicIds,
           }
+        );
 
-          for (let i = 0; i < insertedQs.length; i++) {
-            const linkExamId = prepared[i]?.linkExamId;
-            const q = insertedQs[i];
-            if (linkExamId && q) {
-              const ord = (maxOrderByExam.get(linkExamId) ?? 0) + 1;
-              maxOrderByExam.set(linkExamId, ord);
-              mappingsToCreate.push({
-                examId: linkExamId,
-                questionId: q.id,
-                questionOrder: ord,
-                deleted: false,
-              });
+        for (let i = 0; i < prepared.length; i++) {
+          const seq = reservedSeqs[i];
+          prepared[i].topicSeq = seq?.topicSeq ?? i + 1;
+          prepared[i].subjectSeq = seq?.subjectSeq ?? i + 1;
+          prepared[i].globalSeq = seq?.globalSeq ?? i + 1;
+        }
+
+        const examDeltas: Record<string, number> = {};
+        const subjectDeltas: Record<string, number> = {};
+        let linkedCount = 0;
+        try {
+          // Chunk by 2 rows (2 * 27 = 54 bound params <= 100 D1 limit) and batch statements to minimize round-trips
+          const insertStatements = [];
+          for (let i = 0; i < prepared.length; i += 2) {
+            insertStatements.push(db.insert(questions).values(prepared.slice(i, i + 2)));
+          }
+          for (let i = 0; i < insertStatements.length; i += 25) {
+            const batchSlice = insertStatements.slice(i, i + 25);
+            if (batchSlice.length === 1) {
+              await batchSlice[0];
+            } else if (batchSlice.length > 1) {
+              await db.batch(batchSlice as [typeof batchSlice[0], ...typeof batchSlice]);
             }
           }
-          for (let i = 0; i < mappingsToCreate.length; i += 12) {
-            await db.insert(examQuestions).values(mappingsToCreate.slice(i, i + 12));
-          }
 
-          const examDeltas: Record<string, number> = {};
-          const subjectDeltas: Record<string, number> = {};
-          let totalActiveDelta = 0;
-          for (const q of insertedQs) {
-            if (!q.deleted && q.active) totalActiveDelta += 1;
-            if (!q.deleted && q.subjectId) {
+          for (const q of prepared) {
+            if (q.subjectId) {
               subjectDeltas[q.subjectId] = (subjectDeltas[q.subjectId] ?? 0) + 1;
             }
-            if (!q.deleted && q.examId) {
+            if (q.examId) {
               examDeltas[q.examId] = (examDeltas[q.examId] ?? 0) + 1;
+              linkedCount += 1;
             }
           }
-          for (const m of mappingsToCreate) {
-            if (m.examId) {
-              examDeltas[m.examId] = (examDeltas[m.examId] ?? 0) + 1;
-            }
-          }
-          await applyQuestionBankStatsDelta({ totalActiveDelta, examDeltas, subjectDeltas });
+          const statsDoc = await applyQuestionBankStatsDelta({
+            totalActiveDelta: prepared.length,
+            examDeltas,
+            subjectDeltas,
+          });
+
+          return NextResponse.json({
+            ok: true,
+            importedCount: prepared.length,
+            linkedCount,
+            createdSubjectsCount,
+            createdTopicsCount,
+            importSheet: batchImportSheet,
+            failedRows,
+            questionBankStats: statsDoc,
+            ...(updatedCatalogForPatch ? { catalogPatch: { catalog: updatedCatalogForPatch } } : {}),
+          });
         } catch (dbErr) {
           console.error("adminBulkQuestions DB insert error:", dbErr);
           return error(dbErr instanceof Error ? `Database insert failed: ${dbErr.message}` : "Database insert failed.", 400);
         }
-
-        return NextResponse.json({
-          ok: true,
-          importedCount: insertedQs.length,
-          linkedCount: mappingsToCreate.length,
-          createdSubjectsCount,
-          createdTopicsCount,
-          importSheet: batchImportSheet,
-          failedRows,
-          ...(updatedCatalogForPatch ? { catalogPatch: { catalog: updatedCatalogForPatch } } : {}),
-        });
       }
       if (action === "adminPost") {
         const titleEn = String(body.titleEn ?? "").trim();

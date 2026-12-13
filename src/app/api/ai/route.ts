@@ -8,7 +8,7 @@ import { getUser } from "@/lib/auth";
 import { fullTestQuestion } from "@/lib/workspace";
 import { isUserAdFree } from "@/lib/youpi";
 import { getStaticAllQuestions, getStaticCatalog } from "@/lib/static-data";
-import { getNextTopicSeq, questionInputToJsonbColumns, rebuildQuestionBankStats, rowToQuestionLike } from "@/lib/data-service";
+import { questionInputToJsonbColumns, rebuildQuestionBankStats, reserveQuestionSequences, rowToQuestionLike } from "@/lib/data-service";
 import { normalizeNegativeMarkRatio } from "@/lib/negative-marking";
 import {
   consumeAiQuota,
@@ -105,9 +105,13 @@ export async function POST(request: NextRequest) {
         return err("AI could not generate questions for this topic. Please try again.", 502);
       }
 
-      let nextTopicSeq = await getNextTopicSeq(targetTopic?.id ?? null);
+      const reserved = await reserveQuestionSequences(
+        generated.map(() => ({ subjectId: targetSubject.id, topicId: targetTopic?.id ?? null }))
+      );
       const inserted = [];
-      for (const item of generated) {
+      for (let idx = 0; idx < generated.length; idx++) {
+        const item = generated[idx];
+        const seq = reserved[idx];
         const jsonbCols = questionInputToJsonbColumns({
           text: item.text,
           textHi: item.textHi,
@@ -119,7 +123,9 @@ export async function POST(request: NextRequest) {
         const [saved] = await db
           .insert(questions)
           .values({
-            topicSeq: nextTopicSeq++,
+            topicSeq: seq?.topicSeq ?? idx + 1,
+            subjectSeq: seq?.subjectSeq ?? idx + 1,
+            globalSeq: seq?.globalSeq ?? idx + 1,
             examId: targetExam.id,
             subjectId: targetSubject.id,
             topicId: targetTopic?.id ?? null,

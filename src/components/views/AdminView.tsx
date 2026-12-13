@@ -4195,7 +4195,9 @@ export default function AdminView({
                       }
 
                       setBulkServerFailures(allFailures);
-                      await load();
+                      setQbHasFetched(false);
+                      setServerPagedQuestions(null);
+                      setQbFiltersDirty(true);
                       setNotice(
                         `Imported ${totalImported} question(s) from "${resolvedSheetName}" into Question Bank` +
                           (totalCreatedSubjects ? `, ${totalCreatedSubjects} new subject(s)` : "") +

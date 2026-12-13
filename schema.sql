@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS "questions" (
   "id" TEXT PRIMARY KEY NOT NULL,
   "numeric_id" INTEGER,
   "topic_seq" INTEGER NOT NULL DEFAULT 0,
+  "subject_seq" INTEGER NOT NULL DEFAULT 0,
+  "global_seq" INTEGER NOT NULL DEFAULT 0,
   "exam_id" TEXT,
   "question_code" TEXT,
   "subject_id" TEXT NOT NULL,
@@ -75,18 +77,12 @@ CREATE TABLE IF NOT EXISTS "questions" (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS "questions_numeric_id_idx" ON "questions" ("numeric_id");
+CREATE INDEX IF NOT EXISTS "idx_questions_deleted_subject_updated" ON "questions" ("deleted", "subject_id", "updated_at");
 CREATE INDEX IF NOT EXISTS "questions_topic_seq_idx" ON "questions" ("topic_id", "deleted", "active", "topic_seq");
-CREATE INDEX IF NOT EXISTS "questions_subject_seq_idx" ON "questions" ("subject_id", "deleted", "active", "topic_seq");
-CREATE INDEX IF NOT EXISTS "questions_seq_idx" ON "questions" ("topic_seq");
+CREATE INDEX IF NOT EXISTS "questions_subject_seq_v3_idx" ON "questions" ("subject_id", "deleted", "active", "subject_seq");
+CREATE INDEX IF NOT EXISTS "questions_global_seq_v2_idx" ON "questions" ("deleted", "active", "global_seq");
 CREATE INDEX IF NOT EXISTS "questions_exam_idx" ON "questions" ("exam_id", "deleted", "active");
-CREATE INDEX IF NOT EXISTS "questions_subject_idx" ON "questions" ("subject_id");
-CREATE INDEX IF NOT EXISTS "questions_topic_idx" ON "questions" ("topic_id");
-CREATE INDEX IF NOT EXISTS "questions_active_deleted_idx" ON "questions" ("active", "deleted");
-CREATE INDEX IF NOT EXISTS "questions_active_deleted_seq_idx" ON "questions" ("deleted", "active", "topic_seq");
-CREATE INDEX IF NOT EXISTS "questions_deleted_idx" ON "questions" ("deleted");
-CREATE INDEX IF NOT EXISTS "questions_updated_at_idx" ON "questions" ("updated_at" DESC);
-CREATE INDEX IF NOT EXISTS "questions_deleted_updated_idx" ON "questions" ("deleted", "updated_at" DESC);
-CREATE INDEX IF NOT EXISTS "questions_deleted_active_updated_idx" ON "questions" ("deleted", "active", "updated_at" DESC);
+CREATE INDEX IF NOT EXISTS "questions_deleted_active_updated_idx" ON "questions" ("deleted", "active", "updated_at");
 CREATE INDEX IF NOT EXISTS "questions_deleted_exam_subject_active_idx" ON "questions" ("deleted", "exam_id", "subject_id", "active");
 CREATE INDEX IF NOT EXISTS "questions_import_sheet_idx" ON "questions" ("import_sheet");
 CREATE INDEX IF NOT EXISTS "questions_source_idx" ON "questions" ("source");

@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { revalidateTag, unstable_cache } from "next/cache";
-import { db, isD1Configured, unwrapD1RowLimitError } from "@/db";
+import { db, getD1Binding, isD1Configured, unwrapD1RowLimitError } from "@/db";
 import {
   DEFAULT_USER_STATS,
   appStats,
@@ -662,6 +662,60 @@ export async function updateUserBookmarkNote(params: {
     .where(eq(users.id, userId));
 }
 
+const QUESTION_SEQ_COUNTERS_KEY = "question-seq-counters";
+
+interface QuestionSeqCountersDoc {
+  globalSeq: number;
+  subjectSeqs: Record<string, number>;
+  topicSeqs: Record<string, number>;
+  indexesCompactedV3?: boolean;
+  updatedAt: string;
+}
+
+const COMPACT_QUESTION_INDEX_DDL: string[] = [
+  `DROP INDEX IF EXISTS "idx_questions_numeric_lookup"`,
+  `DROP INDEX IF EXISTS "idx_questions_id_lookup"`,
+  `DROP INDEX IF EXISTS "questions_subject_seq_idx"`,
+  `DROP INDEX IF EXISTS "idx_questions_subject_seq_v2"`,
+  `DROP INDEX IF EXISTS "idx_questions_topic_seq_v2"`,
+  `DROP INDEX IF EXISTS "idx_questions_global_seq"`,
+  `DROP INDEX IF EXISTS "questions_active_deleted_seq_idx"`,
+  `DROP INDEX IF EXISTS "questions_updated_at_idx"`,
+  `DROP INDEX IF EXISTS "questions_seq_idx"`,
+  `DROP INDEX IF EXISTS "questions_subject_idx"`,
+  `DROP INDEX IF EXISTS "questions_topic_idx"`,
+  `DROP INDEX IF EXISTS "questions_active_deleted_idx"`,
+  `DROP INDEX IF EXISTS "questions_deleted_idx"`,
+  `DROP INDEX IF EXISTS "questions_deleted_updated_idx"`,
+  `CREATE INDEX IF NOT EXISTS "questions_subject_seq_v3_idx" ON "questions" ("subject_id", "deleted", "active", "subject_seq")`,
+  `CREATE INDEX IF NOT EXISTS "questions_global_seq_v2_idx" ON "questions" ("deleted", "active", "global_seq")`,
+];
+
+let compactIndexesDoneInIsolate = false;
+
+/**
+ * Idempotently removes legacy/redundant indexes on `questions` in live D1 databases
+ * and ensures the aligned `questions_subject_seq_v3_idx` / `questions_global_seq_v2_idx`
+ * indexes exist so bulk inserts and test picking minimize row writes & reads.
+ */
+export async function ensureCompactQuestionIndexes(): Promise<boolean> {
+  if (compactIndexesDoneInIsolate) return true;
+  const binding = getD1Binding();
+  if (!binding) {
+    compactIndexesDoneInIsolate = true;
+    return true;
+  }
+  try {
+    const stmts = COMPACT_QUESTION_INDEX_DDL.map((ddl) => binding.prepare(ddl));
+    await binding.batch(stmts);
+    compactIndexesDoneInIsolate = true;
+    return true;
+  } catch (err) {
+    console.warn("[data-service] Index compaction skipped:", err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
 /**
  * Computes the next sequential `topic_seq` value within a topic (or global un-topicked pool)
  * using the `(topic_id, deleted, active, topic_seq)` index.
@@ -669,17 +723,25 @@ export async function updateUserBookmarkNote(params: {
 export async function getNextTopicSeq(topicId: string | null): Promise<number> {
   const rows = await db
     .select({
-      maxSeq: sql<number>`COALESCE(MAX(${questions.topicSeq}), 0)`,
+      topicSeq: questions.topicSeq,
     })
     .from(questions)
-    .where(topicId ? eq(questions.topicId, topicId) : isNull(questions.topicId));
+    .where(
+      and(
+        topicId ? eq(questions.topicId, topicId) : isNull(questions.topicId),
+        eq(questions.deleted, false),
+        eq(questions.active, true)
+      )
+    )
+    .orderBy(desc(questions.topicSeq))
+    .limit(1);
 
-  return (Number(rows[0]?.maxSeq) || 0) + 1;
+  return (Number(rows[0]?.topicSeq) || 0) + 1;
 }
 
 /**
- * Batches `topic_seq` max lookups across multiple topicIds in 1-2 queries
- * instead of querying per-topic inside a loop.
+ * Batches `topic_seq` max lookups across multiple topicIds using the
+ * `(topic_id, deleted, active, topic_seq)` index (1 row read per missing topic).
  */
 export async function getNextTopicSeqBatch(
   topicIds: Array<string | null>
@@ -690,51 +752,179 @@ export async function getNextTopicSeqBatch(
   );
   const needsNull = topicIds.some((t) => !t || t === "__null__");
 
-  for (const tid of uniqueNonNull) {
-    result.set(tid, 1);
-  }
-  if (needsNull) {
-    result.set("__null__", 1);
-  }
-
-  const tasks: Array<Promise<void>> = [];
-  for (let i = 0; i < uniqueNonNull.length; i += 80) {
-    const chunk = uniqueNonNull.slice(i, i + 80);
-    tasks.push(
-      db
-        .select({
-          topicId: questions.topicId,
-          maxSeq: sql<number>`COALESCE(MAX(${questions.topicSeq}), 0)`,
-        })
+  await Promise.all([
+    ...uniqueNonNull.map(async (tid) => {
+      const rows = await db
+        .select({ topicSeq: questions.topicSeq })
         .from(questions)
-        .where(inArray(questions.topicId, chunk))
-        .groupBy(questions.topicId)
-        .then((rows) => {
-          for (const r of rows) {
-            if (r.topicId) {
-              result.set(r.topicId, (Number(r.maxSeq) || 0) + 1);
-            }
-          }
-        })
-    );
-  }
+        .where(and(eq(questions.topicId, tid), eq(questions.deleted, false), eq(questions.active, true)))
+        .orderBy(desc(questions.topicSeq))
+        .limit(1);
+      result.set(tid, (Number(rows[0]?.topicSeq) || 0) + 1);
+    }),
+    ...(needsNull
+      ? [
+          db
+            .select({ topicSeq: questions.topicSeq })
+            .from(questions)
+            .where(and(isNull(questions.topicId), eq(questions.deleted, false), eq(questions.active, true)))
+            .orderBy(desc(questions.topicSeq))
+            .limit(1)
+            .then((rows) => {
+              result.set("__null__", (Number(rows[0]?.topicSeq) || 0) + 1);
+            }),
+        ]
+      : []),
+  ]);
 
-  if (needsNull) {
-    tasks.push(
-      db
-        .select({
-          maxSeq: sql<number>`COALESCE(MAX(${questions.topicSeq}), 0)`,
-        })
-        .from(questions)
-        .where(isNull(questions.topicId))
-        .then((rows) => {
-          result.set("__null__", (Number(rows[0]?.maxSeq) || 0) + 1);
-        })
-    );
-  }
-
-  await Promise.all(tasks);
   return result;
+}
+
+/**
+ * Reserves sequential `(topicSeq, subjectSeq, globalSeq)` tuples for a batch of new questions
+ * using 1 cached row (`catalog_documents["question-seq-counters"]`) instead of scanning `questions`.
+ * Uncached subjects/topics use 1-row indexed `ORDER BY ... DESC LIMIT 1` lookups, while
+ * newly created subjects/topics start directly at 0 with 0 DB reads.
+ */
+export async function reserveQuestionSequences(
+  items: Array<{ subjectId: string; topicId: string | null }>,
+  options?: {
+    knownEmptySubjectIds?: ReadonlySet<string>;
+    knownEmptyTopicIds?: ReadonlySet<string>;
+  }
+): Promise<Array<{ topicSeq: number; subjectSeq: number; globalSeq: number }>> {
+  if (!items.length) return [];
+
+  let doc: QuestionSeqCountersDoc = {
+    globalSeq: 0,
+    subjectSeqs: {},
+    topicSeqs: {},
+    indexesCompactedV3: false,
+    updatedAt: new Date().toISOString(),
+  };
+  let hasPersistedDoc = false;
+
+  try {
+    const existing = await db
+      .select({ data: catalogDocuments.data })
+      .from(catalogDocuments)
+      .where(eq(catalogDocuments.key, QUESTION_SEQ_COUNTERS_KEY))
+      .limit(1);
+    const raw = existing[0]?.data;
+    if (raw) {
+      const parsed = typeof raw === "string" ? (JSON.parse(raw) as Partial<QuestionSeqCountersDoc>) : (raw as Partial<QuestionSeqCountersDoc>);
+      if (parsed && typeof parsed.globalSeq === "number") {
+        doc = {
+          globalSeq: Math.max(0, parsed.globalSeq),
+          subjectSeqs: { ...(parsed.subjectSeqs ?? {}) },
+          topicSeqs: { ...(parsed.topicSeqs ?? {}) },
+          indexesCompactedV3: Boolean(parsed.indexesCompactedV3),
+          updatedAt: parsed.updatedAt ?? new Date().toISOString(),
+        };
+        hasPersistedDoc = true;
+      }
+    }
+  } catch {
+    // Missing table or cold store; initialize below
+  }
+
+  if (!doc.indexesCompactedV3) {
+    const ok = await ensureCompactQuestionIndexes();
+    if (ok) doc.indexesCompactedV3 = true;
+  } else {
+    compactIndexesDoneInIsolate = true;
+  }
+
+  const uniqueSubjects = Array.from(new Set(items.map((it) => it.subjectId).filter(Boolean)));
+  const uniqueTopics = Array.from(new Set(items.map((it) => it.topicId ?? "__null__")));
+
+  const missingSubjects = uniqueSubjects.filter((sid) => {
+    if (options?.knownEmptySubjectIds?.has(sid)) {
+      doc.subjectSeqs[sid] = doc.subjectSeqs[sid] ?? 0;
+      return false;
+    }
+    return doc.subjectSeqs[sid] === undefined;
+  });
+
+  const missingTopics = uniqueTopics.filter((tidKey) => {
+    if (tidKey !== "__null__" && options?.knownEmptyTopicIds?.has(tidKey)) {
+      doc.topicSeqs[tidKey] = doc.topicSeqs[tidKey] ?? 0;
+      return false;
+    }
+    return doc.topicSeqs[tidKey] === undefined;
+  });
+
+  const needGlobalLookup = !hasPersistedDoc;
+  if (needGlobalLookup || missingSubjects.length > 0 || missingTopics.length > 0) {
+    await Promise.all([
+      ...(needGlobalLookup
+        ? [
+            db
+              .select({ globalSeq: questions.globalSeq })
+              .from(questions)
+              .where(and(eq(questions.deleted, false), eq(questions.active, true)))
+              .orderBy(desc(questions.globalSeq))
+              .limit(1)
+              .then((rows) => {
+                doc.globalSeq = Math.max(doc.globalSeq, Number(rows[0]?.globalSeq) || 0);
+              }),
+          ]
+        : []),
+      ...missingSubjects.map(async (sid) => {
+        const rows = await db
+          .select({ subjectSeq: questions.subjectSeq })
+          .from(questions)
+          .where(and(eq(questions.subjectId, sid), eq(questions.deleted, false), eq(questions.active, true)))
+          .orderBy(desc(questions.subjectSeq))
+          .limit(1);
+        doc.subjectSeqs[sid] = Number(rows[0]?.subjectSeq) || 0;
+      }),
+      ...missingTopics.map(async (tidKey) => {
+        const rows = await db
+          .select({ topicSeq: questions.topicSeq })
+          .from(questions)
+          .where(
+            and(
+              tidKey === "__null__" ? isNull(questions.topicId) : eq(questions.topicId, tidKey),
+              eq(questions.deleted, false),
+              eq(questions.active, true)
+            )
+          )
+          .orderBy(desc(questions.topicSeq))
+          .limit(1);
+        doc.topicSeqs[tidKey] = Number(rows[0]?.topicSeq) || 0;
+      }),
+    ]);
+  }
+
+  const assigned = items.map((it) => {
+    const tKey = it.topicId ?? "__null__";
+    const topicSeq = (doc.topicSeqs[tKey] ?? 0) + 1;
+    doc.topicSeqs[tKey] = topicSeq;
+
+    const subjectSeq = (doc.subjectSeqs[it.subjectId] ?? 0) + 1;
+    doc.subjectSeqs[it.subjectId] = subjectSeq;
+
+    doc.globalSeq += 1;
+    const globalSeq = doc.globalSeq;
+
+    return { topicSeq, subjectSeq, globalSeq };
+  });
+
+  doc.updatedAt = new Date().toISOString();
+  try {
+    await db
+      .insert(catalogDocuments)
+      .values({ key: QUESTION_SEQ_COUNTERS_KEY, data: doc, updatedAt: new Date() })
+      .onConflictDoUpdate({
+        target: catalogDocuments.key,
+        set: { data: doc, updatedAt: new Date() },
+      });
+  } catch (err) {
+    console.warn("[data-service] Unable to persist question sequence counters:", err instanceof Error ? err.message : err);
+  }
+
+  return assigned;
 }
 
 export type RandomQuestionPoolFilter = {
