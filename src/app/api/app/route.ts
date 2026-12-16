@@ -1,11 +1,12 @@
 import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { db, runWithD1RowBudget, unwrapD1RowLimitError } from "@/db";
-import { users, questions, examQuestions, testAttempts, newsletterSubscribers, mockTests } from "@/db/schema";
+import { users, questions, examQuestions, testAttempts, newsletterSubscribers, mockTests, leaderboardFakeUsers } from "@/db/schema";
 import { eq, and, inArray, desc, or, sql } from "drizzle-orm";
 import { ensureSeed, slugify } from "@/lib/seed";
 import { getUser, createSession, clearSession, hashPassword, verifyPassword, createPasswordReset, resetPassword } from "@/lib/auth";
 import { getWorkspaceData, safeUser, fullTestQuestion, invalidateActiveMockTestsCache, type QuestionLike } from "@/lib/workspace";
+import { getLeaderboardEntries, normalizeUserStats } from "@/lib/data-service";
 import { savePaymentSettings, validateCustomQrInput, validateUpiVpa, isUserAdFree, getSystemSettings, saveSystemSettings } from "@/lib/youpi";
 import {
   getStaticAllQuestions,
@@ -2031,6 +2032,52 @@ export async function POST(request: NextRequest) {
 
     if (action.startsWith("admin")) {
       if (user.role !== "admin") return error("Administrator access required.", 403);
+
+      if (action === "adminAddLeaderboardFakeUser") {
+        const name = String(body.name ?? "").trim();
+        const correctAnswers = Math.max(0, Math.round(Number(body.correctAnswers) || 0));
+        const avatar = String(body.avatar ?? "").trim() || null;
+        if (!name) return error("Name is required for leaderboard user.");
+        await db.insert(leaderboardFakeUsers).values({ name, correctAnswers, avatar });
+        const leaderboard = await getLeaderboardEntries();
+        return NextResponse.json({ ok: true, leaderboard });
+      }
+
+      if (action === "adminUpdateLeaderboardUser") {
+        const id = String(body.id ?? "").trim();
+        const isFake = Boolean(body.isFake);
+        const name = String(body.name ?? "").trim();
+        const correctAnswers = Math.max(0, Math.round(Number(body.correctAnswers) || 0));
+        const avatar = String(body.avatar ?? "").trim() || null;
+        if (!id || !name) return error("ID and Name are required.");
+
+        if (isFake) {
+          await db
+            .update(leaderboardFakeUsers)
+            .set({ name, correctAnswers, avatar })
+            .where(eq(leaderboardFakeUsers.id, id));
+        } else {
+          const [targetUser] = await db.select().from(users).where(eq(users.id, id)).limit(1);
+          if (targetUser) {
+            const stats = normalizeUserStats(targetUser.stats);
+            stats.correct_answers = correctAnswers;
+            await db
+              .update(users)
+              .set({ name, stats })
+              .where(eq(users.id, id));
+          }
+        }
+        const leaderboard = await getLeaderboardEntries();
+        return NextResponse.json({ ok: true, leaderboard });
+      }
+
+      if (action === "adminDeleteLeaderboardFakeUser") {
+        const id = String(body.id ?? "").trim();
+        if (!id) return error("ID is required.");
+        await db.delete(leaderboardFakeUsers).where(eq(leaderboardFakeUsers.id, id));
+        const leaderboard = await getLeaderboardEntries();
+        return NextResponse.json({ ok: true, leaderboard });
+      }
 
       if (action === "adminCategory") {
         const name = String(body.name ?? "").trim();

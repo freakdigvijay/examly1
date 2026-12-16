@@ -6,6 +6,7 @@ import {
   appStats,
   catalogDocuments,
   examQuestions,
+  leaderboardFakeUsers,
   questions,
   testAttempts,
   users,
@@ -2937,5 +2938,47 @@ export async function getAdminExamAssignedDetail(
     mappings: validMappings,
     questions: Array.from(summaryById.values()),
   };
+}
+
+export type LeaderboardEntry = {
+  id: string;
+  name: string;
+  correctAnswers: number;
+  avatar: string | null;
+  isFake: boolean;
+};
+
+export async function getLeaderboardEntries(): Promise<LeaderboardEntry[]> {
+  try {
+    const [allUsers, fakeUsers] = await Promise.all([
+      db.select({ id: users.id, name: users.name, avatar: users.avatar, stats: users.stats }).from(users),
+      db.select({ id: leaderboardFakeUsers.id, name: leaderboardFakeUsers.name, correctAnswers: leaderboardFakeUsers.correctAnswers, avatar: leaderboardFakeUsers.avatar }).from(leaderboardFakeUsers),
+    ]);
+
+    const realEntries: LeaderboardEntry[] = allUsers.map((u) => {
+      const stats = normalizeUserStats(u.stats);
+      return {
+        id: u.id,
+        name: u.name,
+        correctAnswers: stats.correct_answers,
+        avatar: u.avatar || null,
+        isFake: false,
+      };
+    });
+
+    const fakeEntries: LeaderboardEntry[] = fakeUsers.map((f) => ({
+      id: f.id,
+      name: f.name,
+      correctAnswers: f.correctAnswers,
+      avatar: f.avatar || null,
+      isFake: true,
+    }));
+
+    const combined = [...realEntries, ...fakeEntries];
+    combined.sort((a, b) => b.correctAnswers - a.correctAnswers);
+    return combined;
+  } catch {
+    return [];
+  }
 }
 

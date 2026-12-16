@@ -636,6 +636,8 @@ export default function AdminView({
 }) {
   const [dynamicPreviewQr, setDynamicPreviewQr] = useState("");
   const [confirmDeleteKey, setConfirmDeleteKey] = useState("");
+  const [lbForm, setLbForm] = useState({ id: "", isFake: false, name: "", correctAnswers: 0, avatar: "" });
+  const [editingLbId, setEditingLbId] = useState<string | null>(null);
 
   // Categories
   const [categoryForm, setCategoryForm] = useState<{
@@ -1704,6 +1706,7 @@ export default function AdminView({
           "Examinations",
           "Categories",
           "Exam Updates",
+          "Leaderboard",
           "Support Chat",
           "UPI & QR Settings",
           "Test Defaults",
@@ -4358,6 +4361,179 @@ export default function AdminView({
                   </div>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {adminTab === "Leaderboard" && (
+        <div className="admin-two-col">
+          <div className="card admin-form">
+            <h2>{editingLbId ? "Edit Leaderboard Aspirant" : "Add Fake Leaderboard Aspirant"}</h2>
+            <p className="form-help" style={{ marginBottom: "16px", fontSize: "12px", color: "var(--muted)" }}>
+              {editingLbId ? "Update name, correct answers, or avatar." : "Add a high-performing community aspirant or topper to the daily leaderboard."}
+            </p>
+            <label className="field">
+              <span>Aspirant Name</span>
+              <input
+                type="text"
+                value={lbForm.name}
+                onChange={(e) => setLbForm((f) => ({ ...f, name: e.target.value }))}
+                placeholder="e.g. Rahul Sharma (AIR 1)"
+              />
+            </label>
+            <label className="field">
+              <span>Total Correct Answers</span>
+              <input
+                type="number"
+                min="0"
+                value={lbForm.correctAnswers}
+                onChange={(e) => setLbForm((f) => ({ ...f, correctAnswers: Math.max(0, Number(e.target.value) || 0) }))}
+                placeholder="145"
+              />
+            </label>
+            <label className="field">
+              <span>Avatar URL (Optional)</span>
+              <input
+                type="text"
+                value={lbForm.avatar}
+                onChange={(e) => setLbForm((f) => ({ ...f, avatar: e.target.value }))}
+                placeholder="https://images.unsplash.com/..."
+              />
+            </label>
+            <div style={{ display: "flex", gap: "10px", marginTop: "16px" }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || !lbForm.name.trim()}
+                onClick={() =>
+                  run(async () => {
+                    if (editingLbId) {
+                      await post({
+                        action: "adminUpdateLeaderboardUser",
+                        id: editingLbId,
+                        isFake: lbForm.isFake,
+                        name: lbForm.name.trim(),
+                        correctAnswers: lbForm.correctAnswers,
+                        avatar: lbForm.avatar.trim() || null,
+                      });
+                      setNotice("Leaderboard aspirant updated successfully.");
+                    } else {
+                      await post({
+                        action: "adminAddLeaderboardFakeUser",
+                        name: lbForm.name.trim(),
+                        correctAnswers: lbForm.correctAnswers,
+                        avatar: lbForm.avatar.trim() || null,
+                      });
+                      setNotice("Fake leaderboard aspirant added successfully.");
+                    }
+                    setLbForm({ id: "", isFake: false, name: "", correctAnswers: 0, avatar: "" });
+                    setEditingLbId(null);
+                    await load();
+                  })
+                }
+              >
+                {editingLbId ? "Update Aspirant" : "Add to Leaderboard"}
+              </button>
+              {editingLbId && (
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => {
+                    setEditingLbId(null);
+                    setLbForm({ id: "", isFake: false, name: "", correctAnswers: 0, avatar: "" });
+                  }}
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="card" style={{ padding: "20px" }}>
+            <h2>Leaderboard Entries ({data.leaderboard?.length ?? 0})</h2>
+            <p style={{ fontSize: "12px", color: "var(--muted)", marginBottom: "16px" }}>
+              Only logged-in user accounts and admin-added fake community participants are displayed.
+            </p>
+            <div className="table-scroll">
+              <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "12.5px" }}>
+                <thead>
+                  <tr style={{ borderBottom: "1px solid var(--line)", color: "var(--muted)", fontSize: "11px", textTransform: "uppercase" }}>
+                    <th style={{ padding: "10px" }}>Name & Type</th>
+                    <th style={{ padding: "10px", textAlign: "right" }}>Correct Answers</th>
+                    <th style={{ padding: "10px", textAlign: "right" }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(data.leaderboard ?? []).map((entry) => (
+                    <tr key={entry.id} style={{ borderBottom: "1px solid var(--line)" }}>
+                      <td style={{ padding: "12px 10px", fontWeight: "700" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                          {entry.avatar ? (
+                            <img src={entry.avatar} alt={entry.name} style={{ width: "28px", height: "28px", borderRadius: "50%", objectFit: "cover" }} />
+                          ) : (
+                            <div style={{ width: "28px", height: "28px", borderRadius: "50%", background: "var(--soft)", color: "var(--blue)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "11px", fontWeight: "800" }}>
+                              {entry.name.slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                          <div>
+                            <div>{entry.name}</div>
+                            <span style={{ fontSize: "10px", color: entry.isFake ? "#8b5cf6" : "#10b981", fontWeight: "600" }}>
+                              {entry.isFake ? "Fake / Bot User" : "Real Logged-in User"}
+                            </span>
+                          </div>
+                        </div>
+                      </td>
+                      <td style={{ padding: "12px 10px", textAlign: "right", fontWeight: "800", color: "var(--blue)" }}>
+                        {entry.correctAnswers}
+                      </td>
+                      <td style={{ padding: "12px 10px", textAlign: "right" }}>
+                        <div style={{ display: "inline-flex", gap: "6px" }}>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            onClick={() => {
+                              setEditingLbId(entry.id);
+                              setLbForm({
+                                id: entry.id,
+                                isFake: entry.isFake,
+                                name: entry.name,
+                                correctAnswers: entry.correctAnswers,
+                                avatar: entry.avatar ?? "",
+                              });
+                            }}
+                          >
+                            <Pencil size={13} /> Edit
+                          </button>
+                          {entry.isFake && (
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              style={{ color: "#ef4444", borderColor: "#ef4444" }}
+                              onClick={() =>
+                                run(async () => {
+                                  await post({ action: "adminDeleteLeaderboardFakeUser", id: entry.id });
+                                  setNotice("Fake leaderboard entry deleted.");
+                                  await load();
+                                })
+                              }
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {!(data.leaderboard ?? []).length && (
+                    <tr>
+                      <td colSpan={3} style={{ padding: "20px", textAlign: "center", color: "var(--muted)" }}>
+                        No leaderboard entries found.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>

@@ -31,6 +31,7 @@ import {
 import {
   fetchUserDashboard,
   getAppStats,
+  getLeaderboardEntries,
   getQuestionBankStats,
   normalizeUserStats,
   resolveQuestionsByIntIds,
@@ -188,6 +189,7 @@ export function buildGuestWorkspaceData(
     bookmarkQuestions: [] as Array<never>,
     mistakeQuestions: [] as Array<never>,
     summary: { totalTests: 0, totalQuestions: 0, accuracy: 0, averageScore: 0, studyMinutes: 0, streak: 0 },
+    leaderboard: [] as Array<never>,
     admin: null,
     counts: { questions: staticAllQuestionsCount, users: 0 },
   };
@@ -441,6 +443,8 @@ export async function getWorkspaceData() {
       ? new Date(Math.min(...weeklyMockTimestamps) + 7 * 24 * 60 * 60 * 1000).toISOString()
       : null;
 
+    const leaderboard = await getLeaderboardEntries();
+
     return {
       authOptions: { google: googleConfigured },
       youpiConfigured: isYoupiExternalConfigured(),
@@ -508,6 +512,7 @@ export async function getWorkspaceData() {
         : [],
       mistakeQuestions: canSeeProLists ? mistakeList : [],
       summary: dashboard.summary,
+      leaderboard,
       admin: isAdmin
         ? {
             users: allUsersCount,

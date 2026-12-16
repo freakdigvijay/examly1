@@ -353,4 +353,17 @@ export const appStats = sqliteTable(
   (table) => [check("app_stats_single_row_check", sql`${table.id} = 1`)]
 );
 
+export const leaderboardFakeUsers = sqliteTable(
+  "leaderboard_fake_users",
+  {
+    id: text("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
+    name: text("name").notNull(),
+    correctAnswers: integer("correct_answers").notNull().default(0),
+    avatar: text("avatar"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  },
+  (table) => [index("leaderboard_fake_users_correct_idx").on(table.correctAnswers)]
+);
+
+
 

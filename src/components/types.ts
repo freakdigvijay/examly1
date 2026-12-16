@@ -261,6 +261,14 @@ export type MockTestTemplate = {
   updatedAt: string;
 };
 
+export type LeaderboardEntry = {
+  id: string;
+  name: string;
+  correctAnswers: number;
+  avatar: string | null;
+  isFake: boolean;
+};
+
 export type WorkspaceData = {
   authOptions?: { google: boolean };
   youpiConfigured?: boolean;
@@ -297,6 +305,7 @@ export type WorkspaceData = {
   subjectQuestionCounts?: Record<string, number>;
   examSubjectCounts?: Record<string, Record<string, number>>;
   posts: ExamPost[];
+  leaderboard?: LeaderboardEntry[];
   newsletter?: { subscribers: number; subscribed: boolean };
   paymentOrders?: PaymentOrder[];
   attempts: Attempt[];

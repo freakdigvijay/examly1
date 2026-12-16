@@ -139,6 +139,9 @@ const ExamUpdatesView = dynamic(() => import("./views/ExamUpdatesView"), {
 const MembershipView = dynamic(() => import("./views/MembershipView"), {
   loading: () => <div className="card view-skeleton">Loading membership...</div>,
 });
+const LeaderboardView = dynamic(() => import("./views/LeaderboardView"), {
+  loading: () => <div className="card view-skeleton">Loading leaderboard...</div>,
+});
 const AdminView = dynamic(() => import("./views/AdminView"), {
   loading: () => <div className="card view-skeleton">Loading admin...</div>,
 });
@@ -168,6 +171,7 @@ const nav = [
   { key: "Exam Updates" as const, href: "/latest-job-updates", icon: Newspaper },
   { key: "My Tests" as const, href: null, icon: ClipboardList },
   { key: "Analytics" as const, href: null, icon: BarChart3 },
+  { key: "Leaderboard" as const, href: "/leaderboard", icon: Trophy },
   { key: "Bookmarks" as const, href: null, icon: Bookmark },
   { key: "Mistake Notebook" as const, href: null, icon: BookOpenCheck },
   { key: "Membership" as const, href: "/membership", icon: Crown },
@@ -3752,6 +3756,17 @@ export default function ExamlyApp({
                   setAiQuizForm((f) => ({ ...f, topicName: topic }));
                   setAiQuizOpen(true);
                 }}
+              />
+            )
+          )}
+
+          {page === "Leaderboard" && (
+            dashboardLoading && !data.user ? (
+              <DashboardSkeleton />
+            ) : (
+              <LeaderboardView
+                leaderboard={data?.leaderboard ?? []}
+                lang={lang}
               />
             )
           )}
