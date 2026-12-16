@@ -197,14 +197,16 @@ export function buildGuestWorkspaceData(
 
 const cachedGuestWorkspaceBase = unstable_cache(
   async () => {
-    const [staticAllQuestions, staticDailyCa, statsDoc] = await Promise.all([
+    const [staticAllQuestions, staticDailyCa, statsDoc, leaderboard] = await Promise.all([
       getStaticAllQuestions(),
       getStaticDailyCa(),
       getQuestionBankStats(),
+      getLeaderboardEntries(),
     ]);
     const base = buildGuestWorkspaceData(staticAllQuestions.length, staticDailyCa.length);
     return {
       ...base,
+      leaderboard,
       examQuestionCounts: statsDoc.examQuestionCounts,
       subjectQuestionCounts: statsDoc.subjectQuestionCounts,
       examSubjectCounts: statsDoc.examSubjectCounts ?? {},

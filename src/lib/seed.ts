@@ -56,6 +56,8 @@ const D1_BOOTSTRAP_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS "catalog_documents_updated_idx" ON "catalog_documents" ("updated_at")`,
   `CREATE TABLE IF NOT EXISTS "app_stats" ("id" INTEGER PRIMARY KEY NOT NULL CHECK ("id" = 1), "total_questions" INTEGER NOT NULL DEFAULT 0, "total_users" INTEGER NOT NULL DEFAULT 0, "updated_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000))`,
   `INSERT OR IGNORE INTO "app_stats" ("id", "total_questions", "total_users", "updated_at") VALUES (1, 0, 0, (unixepoch() * 1000))`,
+  `CREATE TABLE IF NOT EXISTS "leaderboard_fake_users" ("id" TEXT PRIMARY KEY NOT NULL, "name" TEXT NOT NULL, "correct_answers" INTEGER NOT NULL DEFAULT 0, "avatar" TEXT, "created_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000))`,
+  `CREATE INDEX IF NOT EXISTS "leaderboard_fake_users_correct_idx" ON "leaderboard_fake_users" ("correct_answers")`,
 ];
 
 async function bootstrapD1SchemaIfMissing(): Promise<boolean> {

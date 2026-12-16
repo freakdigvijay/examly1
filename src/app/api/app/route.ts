@@ -6,7 +6,8 @@ import { eq, and, inArray, desc, or, sql } from "drizzle-orm";
 import { ensureSeed, slugify } from "@/lib/seed";
 import { getUser, createSession, clearSession, hashPassword, verifyPassword, createPasswordReset, resetPassword } from "@/lib/auth";
 import { getWorkspaceData, safeUser, fullTestQuestion, invalidateActiveMockTestsCache, type QuestionLike } from "@/lib/workspace";
-import { getLeaderboardEntries, normalizeUserStats } from "@/lib/data-service";
+import { revalidateTag } from "next/cache";
+import { ensureLeaderboardFakeUsersTable, getLeaderboardEntries, normalizeUserStats } from "@/lib/data-service";
 import { savePaymentSettings, validateCustomQrInput, validateUpiVpa, isUserAdFree, getSystemSettings, saveSystemSettings } from "@/lib/youpi";
 import {
   getStaticAllQuestions,
@@ -2034,16 +2035,19 @@ export async function POST(request: NextRequest) {
       if (user.role !== "admin") return error("Administrator access required.", 403);
 
       if (action === "adminAddLeaderboardFakeUser") {
+        await ensureLeaderboardFakeUsersTable();
         const name = String(body.name ?? "").trim();
         const correctAnswers = Math.max(0, Math.round(Number(body.correctAnswers) || 0));
         const avatar = String(body.avatar ?? "").trim() || null;
         if (!name) return error("Name is required for leaderboard user.");
         await db.insert(leaderboardFakeUsers).values({ name, correctAnswers, avatar });
         const leaderboard = await getLeaderboardEntries();
+        try { revalidateTag("workspace-public", { expire: 0 }); } catch {}
         return NextResponse.json({ ok: true, leaderboard });
       }
 
       if (action === "adminUpdateLeaderboardUser") {
+        await ensureLeaderboardFakeUsersTable();
         const id = String(body.id ?? "").trim();
         const isFake = Boolean(body.isFake);
         const name = String(body.name ?? "").trim();
@@ -2063,19 +2067,22 @@ export async function POST(request: NextRequest) {
             stats.correct_answers = correctAnswers;
             await db
               .update(users)
-              .set({ name, stats })
+              .set({ name, stats, ...(body.avatar !== undefined ? { avatar } : {}) })
               .where(eq(users.id, id));
           }
         }
         const leaderboard = await getLeaderboardEntries();
+        try { revalidateTag("workspace-public", { expire: 0 }); } catch {}
         return NextResponse.json({ ok: true, leaderboard });
       }
 
       if (action === "adminDeleteLeaderboardFakeUser") {
+        await ensureLeaderboardFakeUsersTable();
         const id = String(body.id ?? "").trim();
         if (!id) return error("ID is required.");
         await db.delete(leaderboardFakeUsers).where(eq(leaderboardFakeUsers.id, id));
         const leaderboard = await getLeaderboardEntries();
+        try { revalidateTag("workspace-public", { expire: 0 }); } catch {}
         return NextResponse.json({ ok: true, leaderboard });
       }
 

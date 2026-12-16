@@ -698,20 +698,27 @@ export function getDb(): Database {
   return globalForDb.__examlyMemoryDb;
 }
 
-export async function getDbAsync(): Promise<Database> {
+export async function getD1BindingAsync(): Promise<AnyD1Database | null> {
   try {
     const ctx = await getCloudflareContext({ async: true });
     const rawBinding = (ctx?.env as { DB?: AnyD1Database } | undefined)?.DB;
     if (rawBinding) {
-      const binding = wrapCachedBinding(rawBinding);
-      const cached = d1DbCache.get(binding as unknown as object);
-      if (cached) return cached;
-      const instance = wrapDrizzleWithCallerTracking(drizzle(binding));
-      d1DbCache.set(binding as unknown as object, instance);
-      return instance;
+      return wrapCachedBinding(rawBinding);
     }
   } catch {
     // Outside Cloudflare async context; fall back below
+  }
+  return getD1Binding();
+}
+
+export async function getDbAsync(): Promise<Database> {
+  const binding = await getD1BindingAsync();
+  if (binding) {
+    const cached = d1DbCache.get(binding as unknown as object);
+    if (cached) return cached;
+    const instance = wrapDrizzleWithCallerTracking(drizzle(binding));
+    d1DbCache.set(binding as unknown as object, instance);
+    return instance;
   }
   return getDb();
 }

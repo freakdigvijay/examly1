@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { revalidateTag, unstable_cache } from "next/cache";
-import { db, getD1Binding, isD1Configured, unwrapD1RowLimitError } from "@/db";
+import { db, getD1Binding, getD1BindingAsync, isD1Configured, unwrapD1RowLimitError } from "@/db";
 import {
   DEFAULT_USER_STATS,
   appStats,
@@ -2948,11 +2948,40 @@ export type LeaderboardEntry = {
   isFake: boolean;
 };
 
+let leaderboardTableEnsured = false;
+
+export async function ensureLeaderboardFakeUsersTable(): Promise<void> {
+  if (leaderboardTableEnsured) return;
+  const binding = await getD1BindingAsync();
+  if (!binding) {
+    leaderboardTableEnsured = true;
+    return;
+  }
+  await binding.batch([
+    binding.prepare(
+      `CREATE TABLE IF NOT EXISTS "leaderboard_fake_users" ("id" TEXT PRIMARY KEY NOT NULL, "name" TEXT NOT NULL, "correct_answers" INTEGER NOT NULL DEFAULT 0, "avatar" TEXT, "created_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000))`
+    ),
+    binding.prepare(
+      `CREATE INDEX IF NOT EXISTS "leaderboard_fake_users_correct_idx" ON "leaderboard_fake_users" ("correct_answers")`
+    ),
+  ]);
+  leaderboardTableEnsured = true;
+}
+
 export async function getLeaderboardEntries(): Promise<LeaderboardEntry[]> {
   try {
+    await ensureLeaderboardFakeUsersTable();
     const [allUsers, fakeUsers] = await Promise.all([
-      db.select({ id: users.id, name: users.name, avatar: users.avatar, stats: users.stats }).from(users),
-      db.select({ id: leaderboardFakeUsers.id, name: leaderboardFakeUsers.name, correctAnswers: leaderboardFakeUsers.correctAnswers, avatar: leaderboardFakeUsers.avatar }).from(leaderboardFakeUsers),
+      db.select({ id: users.id, name: users.name, avatar: users.avatar, stats: users.stats }).from(users).limit(500),
+      db
+        .select({
+          id: leaderboardFakeUsers.id,
+          name: leaderboardFakeUsers.name,
+          correctAnswers: leaderboardFakeUsers.correctAnswers,
+          avatar: leaderboardFakeUsers.avatar,
+        })
+        .from(leaderboardFakeUsers)
+        .limit(500),
     ]);
 
     const realEntries: LeaderboardEntry[] = allUsers.map((u) => {
@@ -2977,7 +3006,8 @@ export async function getLeaderboardEntries(): Promise<LeaderboardEntry[]> {
     const combined = [...realEntries, ...fakeEntries];
     combined.sort((a, b) => b.correctAnswers - a.correctAnswers);
     return combined;
-  } catch {
+  } catch (err) {
+    console.warn("[data-service] Failed to load leaderboard entries:", err instanceof Error ? err.message : err);
     return [];
   }
 }

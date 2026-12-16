@@ -1,4 +1,6 @@
-import { Trophy, Medal, Award, Search, UserCheck, Bot } from "lucide-react";
+"use client";
+
+import { Trophy, Medal, Award, Search, UserCheck } from "lucide-react";
 import { PageHeading } from "../SharedUi";
 import { useState } from "react";
 
@@ -60,7 +62,7 @@ export default function LeaderboardView({
               </tr>
             </thead>
             <tbody>
-              {filtered.map((entry, index) => {
+              {filtered.map((entry) => {
                 const rank = leaderboard.findIndex((item) => item.id === entry.id) + 1;
                 return (
                   <tr key={entry.id} style={{ borderBottom: "1px solid var(--line)", transition: "background 0.15s" }}>
@@ -93,15 +95,9 @@ export default function LeaderboardView({
                         <div>
                           <div>{entry.name}</div>
                           <small style={{ fontSize: "10px", color: "var(--muted)", fontWeight: "600" }}>
-                            {entry.isFake ? (
-                              <span style={{ display: "inline-flex", alignItems: "center", gap: "3px", color: "#8b5cf6" }}>
-                                <Bot size={11} /> Community Top Performer
-                              </span>
-                            ) : (
-                              <span style={{ display: "inline-flex", alignItems: "center", gap: "3px", color: "#10b981" }}>
-                                <UserCheck size={11} /> Verified Aspirant
-                              </span>
-                            )}
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: "3px", color: "#10b981" }}>
+                              <UserCheck size={11} /> {lang === "hi" ? "सक्रिय अभ्यर्थी" : "Active Aspirant"}
+                            </span>
                           </small>
                         </div>
                       </div>

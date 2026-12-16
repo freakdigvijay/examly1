@@ -314,3 +314,13 @@ BEGIN
   WHERE "id" = 1;
 END;
 
+CREATE TABLE IF NOT EXISTS "leaderboard_fake_users" (
+  "id" TEXT PRIMARY KEY NOT NULL,
+  "name" TEXT NOT NULL,
+  "correct_answers" INTEGER NOT NULL DEFAULT 0,
+  "avatar" TEXT,
+  "created_at" INTEGER NOT NULL DEFAULT (unixepoch() * 1000)
+);
+
+CREATE INDEX IF NOT EXISTS "leaderboard_fake_users_correct_idx" ON "leaderboard_fake_users" ("correct_answers");
+
