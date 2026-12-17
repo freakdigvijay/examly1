@@ -3308,4 +3308,293 @@ h1,h2,h3,h4{font-family:Manrope,'Noto Sans Devanagari','DM Sans',sans-serif}
   padding-right: 10px;
 }
 
+/* ==========================================================================
+   Detailed Exam Pattern Table & Admin Pattern/Syllabus Editor
+   ========================================================================== */
+
+.exam-pattern-card {
+  margin-top: 20px;
+  margin-bottom: 24px;
+}
+
+.exam-pattern-stages {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.syllabus-stage-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.syllabus-stage-title-wrap strong {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.syllabus-stage-meta {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.syllabus-stage-totals {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--blue);
+  white-space: nowrap;
+  flex: none;
+}
+
+.pattern-table th.num-col,
+.pattern-table td.num-col {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.pattern-table tfoot .pattern-total-row td {
+  background: var(--soft);
+  font-weight: 800;
+  font-size: 12px;
+  color: var(--text);
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+
+.syllabus-subject-counts {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--blue);
+  white-space: nowrap;
+  flex: none;
+}
+
+.syllabus-topics-empty {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.pattern-editor {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  padding: 14px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pattern-editor-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pattern-editor-head strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.pattern-editor-head small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.pattern-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pattern-summary-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+
+.pattern-empty {
+  padding: 14px;
+  border-radius: 9px;
+  border: 1px dashed var(--line);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pattern-empty p,
+.pattern-empty-inline {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.pattern-stage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pattern-stage-card {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  overflow: hidden;
+}
+
+.pattern-stage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+}
+
+.pattern-stage-toggle {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 4px 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.pattern-stage-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pattern-stage-meta {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  flex: none;
+  margin-left: auto;
+}
+
+.pattern-stage-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.pattern-stage-body {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pattern-subjects-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.pattern-subjects-head strong {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.pattern-subjects-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pattern-subject-row {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 12px;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pattern-subject-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+@media (max-width: 760px) {
+  .syllabus-stage-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .pattern-table tfoot {
+    display: block;
+    margin-top: 6px;
+  }
+
+  .pattern-table tfoot .pattern-total-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--soft);
+  }
+
+  .pattern-table tfoot .pattern-total-row td {
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .pattern-stage-meta {
+    display: none;
+  }
+}
+
+
 

@@ -42,7 +42,10 @@ import {
   X,
 } from "lucide-react";
 import { PageHeading, StatCard } from "../SharedUi";
+import ExamPatternEditor from "../ExamPatternEditor";
 import AdminSupportView from "./AdminSupportView";
+import type { SyllabusSection } from "@/db/schema";
+import { computeExamOverallTotals } from "@/lib/exam-pattern";
 import {
   DEFAULT_EXAM_CATEGORIES,
   NEGATIVE_MARK_OPTIONS,
@@ -67,6 +70,7 @@ export type AdminFormState = {
   description: string;
   defaultNegativeMark: number;
   subjectWeightages: ExamSubjectWeightage[];
+  syllabus: SyllabusSection[];
   examId: string;
   subjectId: string;
   text: string;
@@ -120,11 +124,7 @@ export type PostFormState = {
   featured: boolean;
   importantDates: Array<{ labelEn: string; labelHi: string; dateEn: string; dateHi: string }>;
   vacancyBreakdown: Array<{ postEn: string; postHi: string; count: string; eligibilityEn: string; eligibilityHi: string }>;
-  syllabus: Array<{
-    stageEn: string;
-    stageHi: string;
-    subjects: Array<{ nameEn: string; nameHi: string; marks: string; topicsEn: string[]; topicsHi: string[] }>;
-  }>;
+  syllabus: SyllabusSection[];
   faqs?: Array<{ questionEn: string; questionHi: string; answerEn: string; answerHi: string }>;
 };
 
@@ -667,8 +667,62 @@ export default function AdminView({
   const [aiPostSources, setAiPostSources] = useState<Array<{ title: string; url: string }>>([]);
   const [postListSearch, setPostListSearch] = useState("");
   const [postListCategory, setPostListCategory] = useState("all");
-  const [structuredSectionTab, setStructuredSectionTab] = useState<"seo" | "dates" | "vacancies" | "faqs">("seo");
+  const [structuredSectionTab, setStructuredSectionTab] = useState<"seo" | "dates" | "vacancies" | "syllabus" | "faqs">("seo");
   const postEditorRef = useRef<HTMLDivElement | null>(null);
+
+  const buildCatalogSyllabusForExam = (targetExamId: string, weightages?: ExamSubjectWeightage[]): SyllabusSection[] => {
+    const examObj = data.exams.find((e) => e.id === targetExamId);
+    if (examObj?.syllabus && examObj.syllabus.length > 0) {
+      return examObj.syllabus.map((st) => ({
+        ...st,
+        subjects: (st.subjects ?? []).map((sub) => ({
+          ...sub,
+          topicsEn: [...(sub.topicsEn ?? [])],
+          topicsHi: [...(sub.topicsHi ?? [])],
+        })),
+      }));
+    }
+    const chosenWeightages = (weightages && weightages.length > 0 ? weightages : examObj?.subjectWeightages) ?? [];
+    const subjectIdsFromWeightage = chosenWeightages.map((w) => w.subjectId);
+    const matchingSubjects = subjectIdsFromWeightage.length
+      ? data.subjects.filter((s) => !s.deleted && subjectIdsFromWeightage.includes(s.id))
+      : data.subjects.filter((s) => !s.deleted && s.examId === targetExamId);
+    if (!matchingSubjects.length) return [];
+    const totalQuestionsDefault = matchingSubjects.length * 25;
+    const totalMarksDefault = matchingSubjects.length * 50;
+    return [
+      {
+        stageEn: `${examObj?.name || "Exam"} Pattern & Detailed Syllabus`,
+        stageHi: `${examObj?.name || "परीक्षा"} पैटर्न एवं विस्तृत सिलेबस`,
+        modeEn: "Online CBT",
+        modeHi: "ऑनलाइन CBT",
+        durationEn: "60 Minutes",
+        durationHi: "60 मिनट",
+        negativeMarkingEn: formatNegativeMarkTag(resolveExamDefaultNegativeMark(examObj, 0.25)),
+        negativeMarkingHi: formatNegativeMarkTag(resolveExamDefaultNegativeMark(examObj, 0.25), "hi"),
+        totalQuestions: totalQuestionsDefault,
+        totalMarks: totalMarksDefault,
+        subjects: matchingSubjects.map((sub) => {
+          const wObj = chosenWeightages.find((w) => w.subjectId === sub.id);
+          const excluded = new Set((wObj?.excludedSubtopics ?? []).map((x) => x.trim().toLowerCase()));
+          const subTopics = data.topics.filter((tp) => !tp.deleted && tp.subjectId === sub.id);
+          const topicLines = subTopics.map((tp) => {
+            const activeSubs = (tp.subtopics ?? []).filter((st) => !excluded.has(st.trim().toLowerCase()));
+            return activeSubs.length ? `${tp.name}: ${activeSubs.join(", ")}` : tp.name;
+          });
+          return {
+            nameEn: sub.name,
+            nameHi: sub.name,
+            questionCount: 25,
+            totalMarks: 50,
+            marks: "50 Marks (25 Qs)",
+            topicsEn: topicLines,
+            topicsHi: topicLines,
+          };
+        }),
+      },
+    ];
+  };
 
   const toPostSlug = (raw: string) =>
     raw
@@ -2563,6 +2617,23 @@ export default function AdminView({
               )}
             </div>
 
+            <ExamPatternEditor
+              value={adminForm.syllabus}
+              onChange={(nextSyllabus) => setAdminForm((f) => ({ ...f, syllabus: nextSyllabus }))}
+              title="Detailed Exam Pattern & Syllabus (Optional)"
+              helperText="Set exam stages/tiers, no. of questions, total marks, duration, negative marking & topic-wise syllabus shown on the exam page."
+              onImportFromExam={() => {
+                const imported = buildCatalogSyllabusForExam(adminForm.id, adminForm.subjectWeightages);
+                if (!imported.length) {
+                  setError("Select or save subjects for this exam first to import their topics.");
+                  return;
+                }
+                setAdminForm((f) => ({ ...f, syllabus: imported }));
+                setNotice("Imported exam subjects and topics into Exam Pattern & Syllabus. Review question counts & marks below.");
+              }}
+              importButtonLabel="Populate from Exam Subjects"
+            />
+
             <div className="admin-form-actions">
               <button
                 className="btn btn-primary"
@@ -2576,12 +2647,13 @@ export default function AdminView({
                       description: "",
                       defaultNegativeMark: 0.25,
                       subjectWeightages: [],
+                      syllabus: [],
                       id: "",
                     }));
                     setCustomExcludedSubtopicDraft({});
                     setExamSubjectPickId("");
                     await load();
-                    setNotice("Examination saved. Click \"Add from Question Bank\" on any exam to assign questions.");
+                    setNotice("Examination & pattern saved. Click \"Add from Question Bank\" on any exam to assign questions.");
                   })
                 }
               >
@@ -2607,6 +2679,7 @@ export default function AdminView({
                         description: "",
                         defaultNegativeMark: 0.25,
                         subjectWeightages: [],
+                        syllabus: [],
                       }));
                       setCustomExcludedSubtopicDraft({});
                       setExamSubjectPickId("");
@@ -2640,6 +2713,7 @@ export default function AdminView({
                 (n, w) => n + (w.excludedSubtopics?.length ?? 0),
                 0
               );
+              const patternStats = computeExamOverallTotals(e.syllabus);
               return (
                 <div className="admin-list-row exam-row-enhanced" key={e.id}>
                   <span className={`exam-icon ${e.color}`}><BookOpen size={18} /></span>
@@ -2647,6 +2721,9 @@ export default function AdminView({
                     <strong>{e.name}</strong>
                     <small>
                       {e.category} · {mappedCount} question{mappedCount === 1 ? "" : "s"} · {formatNegativeMarkTag(examNegRatio)}
+                      {patternStats.stagesCount > 0
+                        ? ` · ${patternStats.stagesCount} stage${patternStats.stagesCount === 1 ? "" : "s"} (${patternStats.totalQuestions} Qs / ${patternStats.totalMarks} Marks)`
+                        : ""}
                       {weightageCount > 0 ? ` · ${weightageCount} weighted subject${weightageCount === 1 ? "" : "s"}` : ""}
                       {excludedSubtopicCount > 0 ? ` · ${excludedSubtopicCount} subtopic${excludedSubtopicCount === 1 ? "" : "s"} removed` : ""}
                     </small>
@@ -2661,7 +2738,7 @@ export default function AdminView({
                   <span className={`tag ${e.active ? "success" : "neutral"}`}>{e.active ? "Active" : "Inactive"}</span>
                   <button
                     className="icon-button"
-                    title="Edit"
+                    title="Edit exam, pattern & syllabus"
                     onClick={() => {
                       setAdminForm((f) => ({
                         ...f,
@@ -2674,6 +2751,14 @@ export default function AdminView({
                           subjectId: w.subjectId,
                           percentage: w.percentage,
                           excludedSubtopics: [...(w.excludedSubtopics ?? [])],
+                        })),
+                        syllabus: (e.syllabus ?? []).map((st) => ({
+                          ...st,
+                          subjects: (st.subjects ?? []).map((sub) => ({
+                            ...sub,
+                            topicsEn: [...(sub.topicsEn ?? [])],
+                            topicsHi: [...(sub.topicsHi ?? [])],
+                          })),
                         })),
                       }));
                       setCustomExcludedSubtopicDraft({});
@@ -4844,6 +4929,9 @@ export default function AdminView({
                 <button type="button" className={structuredSectionTab === "seo" ? "active" : ""} onClick={() => setStructuredSectionTab("seo")}>
                   SEO &amp; SERP Preview
                 </button>
+                <button type="button" className={structuredSectionTab === "syllabus" ? "active" : ""} onClick={() => setStructuredSectionTab("syllabus")}>
+                  Pattern &amp; Syllabus ({postForm.syllabus.length})
+                </button>
                 <button type="button" className={structuredSectionTab === "dates" ? "active" : ""} onClick={() => setStructuredSectionTab("dates")}>
                   Dates ({postForm.importantDates.length})
                 </button>
@@ -5182,6 +5270,31 @@ export default function AdminView({
                 </div>
               )}
 
+              {structuredSectionTab === "syllabus" && (
+                <div className="admin-seo-pane">
+                  <ExamPatternEditor
+                    value={postForm.syllabus}
+                    onChange={(nextSyllabus) => setPostForm((f) => ({ ...f, syllabus: nextSyllabus }))}
+                    title="Exam Pattern & Detailed Syllabus"
+                    helperText="Edit tiers/papers, total questions, total marks, duration, negative marking & topic-by-topic syllabus for this article."
+                    onImportFromExam={
+                      postForm.examId
+                        ? () => {
+                            const imported = buildCatalogSyllabusForExam(postForm.examId);
+                            if (!imported.length) {
+                              setError("The linked exam has no configured pattern or subjects yet.");
+                              return;
+                            }
+                            setPostForm((f) => ({ ...f, syllabus: imported }));
+                            setNotice("Loaded Exam Pattern & Detailed Syllabus from the linked exam.");
+                          }
+                        : undefined
+                    }
+                    importButtonLabel="Load from Linked Exam"
+                  />
+                </div>
+              )}
+
               {structuredSectionTab === "faqs" && (
                 <div className="admin-seo-pane">
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
@@ -5288,35 +5401,6 @@ export default function AdminView({
                 </div>
               )}
             </div>
-
-            {postForm.syllabus.length > 0 && (
-              <div
-                style={{
-                  padding: "12px 14px",
-                  borderRadius: "10px",
-                  border: "1px solid var(--line)",
-                  background: "var(--bg)",
-                  marginBottom: "14px",
-                  fontSize: "12px",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: "10px",
-                  flexWrap: "wrap",
-                }}
-              >
-                <span>
-                  Syllabus Stages Attached: <strong>{postForm.syllabus.length}</strong> stages
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-outline btn-sm"
-                  onClick={() => setPostForm((f) => ({ ...f, syllabus: [] }))}
-                >
-                  Clear syllabus
-                </button>
-              </div>
-            )}
 
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
               <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", cursor: "pointer" }}>

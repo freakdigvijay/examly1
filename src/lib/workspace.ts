@@ -5,6 +5,7 @@ import {
   newsletterSubscribers,
   paymentOrders,
   mockTests,
+  type SyllabusSection,
 } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
 import { ensureSeed } from "@/lib/seed";
@@ -142,7 +143,7 @@ export function buildGuestWorkspaceData(
     user: null,
     previewUser: null,
     categories: [] as Array<{ id: string; name: string; slug: string; description: string | null; active: boolean; deleted?: boolean }>,
-    exams: [] as Array<{ id: string; name: string; slug: string; category: string; description: string | null; icon: string; color: string; defaultNegativeMark?: number; subjectWeightages?: Array<{ subjectId: string; percentage: number; excludedSubtopics?: string[] }>; active: boolean; deleted?: boolean; createdAt: string }>,
+    exams: [] as Array<{ id: string; name: string; slug: string; category: string; description: string | null; icon: string; color: string; defaultNegativeMark?: number; subjectWeightages?: Array<{ subjectId: string; percentage: number; excludedSubtopics?: string[] }>; syllabus?: SyllabusSection[]; active: boolean; deleted?: boolean; createdAt: string }>,
     subjects: [] as Array<{ id: string; examId: string | null; name: string; deleted?: boolean }>,
     topics: [] as Array<{ id: string; subjectId: string; name: string; subtopics?: string[]; deleted?: boolean }>,
     examQuestions: [] as Array<{ id: string; examId: string; questionId: string; questionOrder: number; marksOverride: number | null; negativeMarksOverride: number | null }>,
@@ -178,7 +179,7 @@ export function buildGuestWorkspaceData(
       examDateLabel: string;
       importantDates: Array<{ labelEn: string; labelHi: string; dateEn: string; dateHi: string }>;
       vacancyBreakdown: Array<{ postEn: string; postHi: string; count: string; eligibilityEn: string; eligibilityHi: string }>;
-      syllabus: Array<{ stageEn: string; stageHi: string; subjects: Array<{ nameEn: string; nameHi: string; marks: string; topicsEn: string[]; topicsHi: string[] }> }>;
+      syllabus: SyllabusSection[];
       featured: boolean;
       publishedAt: string;
     }>,

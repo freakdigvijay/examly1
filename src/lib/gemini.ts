@@ -375,7 +375,24 @@ export type GeneratedExamPostDraft = {
   syllabus: Array<{
     stageEn: string;
     stageHi: string;
-    subjects: Array<{ nameEn: string; nameHi: string; marks: string; topicsEn: string[]; topicsHi: string[] }>;
+    durationEn?: string;
+    durationHi?: string;
+    negativeMarkingEn?: string;
+    negativeMarkingHi?: string;
+    modeEn?: string;
+    modeHi?: string;
+    totalQuestions?: number | null;
+    totalMarks?: number | null;
+    subjects: Array<{
+      nameEn: string;
+      nameHi: string;
+      questionCount?: number | null;
+      totalMarks?: number | null;
+      durationEn?: string;
+      marks: string;
+      topicsEn: string[];
+      topicsHi: string[];
+    }>;
   }>;
 };
 
@@ -547,6 +564,14 @@ export async function generateAdminExamPost({
           properties: {
             stageEn: { type: "string" },
             stageHi: { type: "string" },
+            durationEn: { type: "string" },
+            durationHi: { type: "string" },
+            negativeMarkingEn: { type: "string" },
+            negativeMarkingHi: { type: "string" },
+            modeEn: { type: "string" },
+            modeHi: { type: "string" },
+            totalQuestions: { type: "number" },
+            totalMarks: { type: "number" },
             subjects: {
               type: "array",
               items: {
@@ -554,15 +579,18 @@ export async function generateAdminExamPost({
                 properties: {
                   nameEn: { type: "string" },
                   nameHi: { type: "string" },
+                  questionCount: { type: "number" },
+                  totalMarks: { type: "number" },
+                  durationEn: { type: "string" },
                   marks: { type: "string" },
                   topicsEn: { type: "array", items: { type: "string" } },
                   topicsHi: { type: "array", items: { type: "string" } },
                 },
-                required: ["nameEn", "nameHi", "marks", "topicsEn", "topicsHi"],
+                required: ["nameEn", "nameHi", "questionCount", "totalMarks", "marks", "topicsEn", "topicsHi"],
               },
             },
           },
-          required: ["stageEn", "stageHi", "subjects"],
+          required: ["stageEn", "stageHi", "durationEn", "negativeMarkingEn", "modeEn", "totalQuestions", "totalMarks", "subjects"],
         },
       },
     },
@@ -611,7 +639,7 @@ export async function generateAdminExamPost({
     `- Generate a crisp kebab-case SEO URL slug (no dates stamps unless year like 2026/2027 helps search intent).`,
     `- Keep seoTitle ~45-60 characters and seoDescription ~125-158 characters for high Google CTR.`,
     `- Include accurate official portal https:// URL if known (or official commission domain like https://ssc.gov.in).`,
-    `- Provide realistic, helpful importantDates (3-5 entries), vacancyBreakdown (2-5 entries if applicable, or post/stage summary), and syllabus breakdown (1-2 stages with subjects & key topics in both English and Hindi).`,
+    `- Provide realistic, helpful importantDates (3-5 entries), vacancyBreakdown (2-5 entries if applicable, or post/stage summary), and a detailed Exam Pattern + Syllabus breakdown (1-3 stages) with exact durationEn, modeEn, negativeMarkingEn, totalQuestions, totalMarks, and for each subject exact questionCount, totalMarks, marks summary (e.g. "50 Marks (25 Qs)"), and 5-10 detailed topic/subtopic entries in both English and Hindi.`,
     `- Only cite facts verified from the provided text or live search; clearly mark tentative/unannounced schedules as "To be notified" rather than inventing false dates.`,
   ]
     .filter(Boolean)
@@ -745,23 +773,57 @@ export async function generateAdminExamPost({
         }))
       : [],
     syllabus: Array.isArray(parsed.syllabus)
-      ? parsed.syllabus.slice(0, 4).map((st) => ({
-          stageEn: String(st?.stageEn ?? "").trim(),
-          stageHi: String(st?.stageHi ?? st?.stageEn ?? "").trim(),
-          subjects: Array.isArray(st?.subjects)
-            ? st.subjects.slice(0, 8).map((sub) => ({
-                nameEn: String(sub?.nameEn ?? "").trim(),
-                nameHi: String(sub?.nameHi ?? sub?.nameEn ?? "").trim(),
-                marks: String(sub?.marks ?? "").trim(),
-                topicsEn: Array.isArray(sub?.topicsEn) ? sub.topicsEn.map((t) => String(t).trim()).filter(Boolean).slice(0, 10) : [],
-                topicsHi: Array.isArray(sub?.topicsHi)
-                  ? sub.topicsHi.map((t) => String(t).trim()).filter(Boolean).slice(0, 10)
-                  : Array.isArray(sub?.topicsEn)
-                  ? sub.topicsEn.map((t) => String(t).trim()).filter(Boolean).slice(0, 10)
-                  : [],
-              }))
-            : [],
-        }))
+      ? parsed.syllabus.slice(0, 6).map((st) => {
+          const subjects = Array.isArray(st?.subjects)
+            ? st.subjects.slice(0, 12).map((sub) => {
+                const qCount = typeof sub?.questionCount === "number" && Number.isFinite(sub.questionCount) ? sub.questionCount : null;
+                const mCount = typeof sub?.totalMarks === "number" && Number.isFinite(sub.totalMarks) ? sub.totalMarks : null;
+                const fallbackMarks =
+                  mCount !== null && qCount !== null
+                    ? `${mCount} Marks (${qCount} Qs)`
+                    : mCount !== null
+                    ? `${mCount} Marks`
+                    : String(sub?.marks ?? "").trim();
+                const topicsEn = Array.isArray(sub?.topicsEn)
+                  ? sub.topicsEn.map((t) => String(t).trim()).filter(Boolean).slice(0, 20)
+                  : [];
+                const topicsHi = Array.isArray(sub?.topicsHi)
+                  ? sub.topicsHi.map((t) => String(t).trim()).filter(Boolean).slice(0, 20)
+                  : topicsEn;
+                return {
+                  nameEn: String(sub?.nameEn ?? "").trim(),
+                  nameHi: String(sub?.nameHi ?? sub?.nameEn ?? "").trim(),
+                  ...(qCount !== null ? { questionCount: qCount } : {}),
+                  ...(mCount !== null ? { totalMarks: mCount } : {}),
+                  ...(sub?.durationEn ? { durationEn: String(sub.durationEn).trim() } : {}),
+                  marks: String(sub?.marks ?? "").trim() || fallbackMarks,
+                  topicsEn,
+                  topicsHi,
+                };
+              })
+            : [];
+          const totalQ =
+            typeof st?.totalQuestions === "number" && Number.isFinite(st.totalQuestions)
+              ? st.totalQuestions
+              : subjects.reduce((n, s) => n + (s.questionCount ?? 0), 0) || null;
+          const totalM =
+            typeof st?.totalMarks === "number" && Number.isFinite(st.totalMarks)
+              ? st.totalMarks
+              : subjects.reduce((n, s) => n + (s.totalMarks ?? 0), 0) || null;
+          return {
+            stageEn: String(st?.stageEn ?? "").trim(),
+            stageHi: String(st?.stageHi ?? st?.stageEn ?? "").trim(),
+            ...(st?.durationEn ? { durationEn: String(st.durationEn).trim() } : {}),
+            ...(st?.durationHi || st?.durationEn ? { durationHi: String(st?.durationHi ?? st?.durationEn ?? "").trim() } : {}),
+            ...(st?.negativeMarkingEn ? { negativeMarkingEn: String(st.negativeMarkingEn).trim() } : {}),
+            ...(st?.negativeMarkingHi || st?.negativeMarkingEn ? { negativeMarkingHi: String(st?.negativeMarkingHi ?? st?.negativeMarkingEn ?? "").trim() } : {}),
+            ...(st?.modeEn ? { modeEn: String(st.modeEn).trim() } : {}),
+            ...(st?.modeHi || st?.modeEn ? { modeHi: String(st?.modeHi ?? st?.modeEn ?? "").trim() } : {}),
+            ...(totalQ !== null ? { totalQuestions: totalQ } : {}),
+            ...(totalM !== null ? { totalMarks: totalM } : {}),
+            subjects,
+          };
+        })
       : [],
   };
 

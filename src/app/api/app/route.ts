@@ -9,6 +9,7 @@ import { getWorkspaceData, safeUser, fullTestQuestion, invalidateActiveMockTests
 import { revalidateTag } from "next/cache";
 import { ensureLeaderboardFakeUsersTable, getLeaderboardEntries, normalizeUserStats } from "@/lib/data-service";
 import { savePaymentSettings, validateCustomQrInput, validateUpiVpa, isUserAdFree, getSystemSettings, saveSystemSettings } from "@/lib/youpi";
+import { sanitizeSyllabusSections } from "@/lib/exam-pattern";
 import {
   getStaticAllQuestions,
   getStaticCatalog,
@@ -2178,6 +2179,8 @@ export async function POST(request: NextRequest) {
         const sanitizedWeightages = hasWeightagesField
           ? sanitizeExamSubjectWeightages(body.subjectWeightages, catalog.subjects)
           : undefined;
+        const hasSyllabusField = Object.prototype.hasOwnProperty.call(body, "syllabus");
+        const sanitizedSyllabus = hasSyllabusField ? sanitizeSyllabusSections(body.syllabus) : undefined;
         if (
           hasWeightagesField &&
           sanitizedWeightages &&
@@ -2190,6 +2193,7 @@ export async function POST(request: NextRequest) {
         if (rawId) {
           const existing = catalog.exams.find((e) => e.id === rawId);
           const nextWeightages = hasWeightagesField ? sanitizedWeightages : existing?.subjectWeightages;
+          const nextSyllabus = hasSyllabusField ? sanitizedSyllabus : existing?.syllabus;
           const nextExams = existing
             ? catalog.exams.map((e) =>
                 e.id === rawId
@@ -2201,6 +2205,7 @@ export async function POST(request: NextRequest) {
                       description,
                       defaultNegativeMark,
                       subjectWeightages: nextWeightages,
+                      ...(nextSyllabus && nextSyllabus.length > 0 ? { syllabus: nextSyllabus } : { syllabus: undefined }),
                       active: body.active !== false,
                     }
                   : e
@@ -2217,6 +2222,7 @@ export async function POST(request: NextRequest) {
                   color: "blue",
                   defaultNegativeMark,
                   ...(nextWeightages ? { subjectWeightages: nextWeightages } : {}),
+                  ...(nextSyllabus && nextSyllabus.length > 0 ? { syllabus: nextSyllabus } : {}),
                   active: body.active !== false,
                   createdAt: new Date().toISOString(),
                 },
@@ -2241,6 +2247,7 @@ export async function POST(request: NextRequest) {
                 color: "blue",
                 defaultNegativeMark,
                 ...(sanitizedWeightages ? { subjectWeightages: sanitizedWeightages } : {}),
+                ...(sanitizedSyllabus && sanitizedSyllabus.length > 0 ? { syllabus: sanitizedSyllabus } : {}),
                 active: body.active !== false,
                 createdAt: new Date().toISOString(),
               },
@@ -3661,13 +3668,7 @@ export async function POST(request: NextRequest) {
         const rawVacancyBreakdown = Array.isArray(body.vacancyBreakdown)
           ? (body.vacancyBreakdown as Array<{ postEn?: unknown; postHi?: unknown; count?: unknown; eligibilityEn?: unknown; eligibilityHi?: unknown }>)
           : [];
-        const rawSyllabus = Array.isArray(body.syllabus)
-          ? (body.syllabus as Array<{
-              stageEn?: unknown;
-              stageHi?: unknown;
-              subjects?: Array<{ nameEn?: unknown; nameHi?: unknown; marks?: unknown; topicsEn?: unknown[]; topicsHi?: unknown[] }>;
-            }>)
-          : [];
+        const cleanSyllabus = sanitizeSyllabusSections(body.syllabus);
         const rawFaqs = Array.isArray(body.faqs)
           ? (body.faqs as Array<{ questionEn?: unknown; questionHi?: unknown; answerEn?: unknown; answerHi?: unknown }>)
               .map((fq) => ({
@@ -3737,15 +3738,21 @@ export async function POST(request: NextRequest) {
             count: v.count,
             eligibilityEn: v.eligibilityEn,
           })),
-          syllabus: rawSyllabus.map((st) => ({
-            stageEn: String(st.stageEn ?? ""),
-            subjects: Array.isArray(st.subjects)
-              ? st.subjects.map((sub) => ({
-                  nameEn: String(sub.nameEn ?? ""),
-                  marks: String(sub.marks ?? ""),
-                  topicsEn: Array.isArray(sub.topicsEn) ? sub.topicsEn.map(String) : [],
-                }))
-              : [],
+          syllabus: cleanSyllabus.map((st) => ({
+            stageEn: st.stageEn,
+            ...(st.durationEn ? { durationEn: st.durationEn } : {}),
+            ...(st.negativeMarkingEn ? { negativeMarkingEn: st.negativeMarkingEn } : {}),
+            ...(st.modeEn ? { modeEn: st.modeEn } : {}),
+            ...(st.totalQuestions !== undefined && st.totalQuestions !== null ? { totalQuestions: st.totalQuestions } : {}),
+            ...(st.totalMarks !== undefined && st.totalMarks !== null ? { totalMarks: st.totalMarks } : {}),
+            subjects: st.subjects.map((sub) => ({
+              nameEn: sub.nameEn,
+              ...(sub.questionCount !== undefined && sub.questionCount !== null ? { questionCount: sub.questionCount } : {}),
+              ...(sub.totalMarks !== undefined && sub.totalMarks !== null ? { totalMarks: sub.totalMarks } : {}),
+              ...(sub.durationEn ? { durationEn: sub.durationEn } : {}),
+              marks: sub.marks,
+              topicsEn: sub.topicsEn,
+            })),
           })),
           ...(rawFaqs.length ? { faqs: rawFaqs.map((fq) => ({ questionEn: fq.questionEn, answerEn: fq.answerEn })) } : {}),
           ...(seoTitle ? { seoTitle } : {}),
@@ -3778,18 +3785,15 @@ export async function POST(request: NextRequest) {
             postHi: v.postHi,
             eligibilityHi: v.eligibilityHi,
           })),
-          syllabusHi: rawSyllabus.map((st) => ({
-            stageHi: String(st.stageHi ?? st.stageEn ?? ""),
-            subjectsHi: Array.isArray(st.subjects)
-              ? st.subjects.map((sub) => ({
-                  nameHi: String(sub.nameHi ?? sub.nameEn ?? ""),
-                  topicsHi: Array.isArray(sub.topicsHi)
-                    ? sub.topicsHi.map(String)
-                    : Array.isArray(sub.topicsEn)
-                    ? sub.topicsEn.map(String)
-                    : [],
-                }))
-              : [],
+          syllabusHi: cleanSyllabus.map((st) => ({
+            stageHi: st.stageHi || st.stageEn,
+            ...(st.durationHi ? { durationHi: st.durationHi } : {}),
+            ...(st.negativeMarkingHi ? { negativeMarkingHi: st.negativeMarkingHi } : {}),
+            ...(st.modeHi ? { modeHi: st.modeHi } : {}),
+            subjectsHi: st.subjects.map((sub) => ({
+              nameHi: sub.nameHi || sub.nameEn,
+              topicsHi: sub.topicsHi.length ? sub.topicsHi : sub.topicsEn,
+            })),
           })),
           ...(rawFaqs.length ? { faqsHi: rawFaqs.map((fq) => ({ questionHi: fq.questionHi, answerHi: fq.answerHi })) } : {}),
         };

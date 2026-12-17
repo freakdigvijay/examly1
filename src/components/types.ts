@@ -91,6 +91,7 @@ export type Exam = {
   color: string;
   defaultNegativeMark?: number;
   subjectWeightages?: ExamSubjectWeightage[];
+  syllabus?: SyllabusSection[];
   active: boolean;
   deleted?: boolean;
 };

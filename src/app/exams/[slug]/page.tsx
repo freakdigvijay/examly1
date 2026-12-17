@@ -67,6 +67,29 @@ export default async function ExamDetailPage({ params }: { params: Promise<{ slu
             <li key={s.id}>{s.name}</li>
           ))}
         </ul>
+        {Array.isArray(exam.syllabus) && exam.syllabus.length > 0 && (
+          <section>
+            <h2>Detailed Exam Pattern &amp; Syllabus</h2>
+            {exam.syllabus.map((st, idx) => (
+              <div key={idx}>
+                <h3>
+                  {st.stageEn}
+                  {st.durationEn ? ` · ${st.durationEn}` : ""}
+                  {st.totalQuestions ? ` · ${st.totalQuestions} Questions` : ""}
+                  {st.totalMarks ? ` · ${st.totalMarks} Total Marks` : ""}
+                </h3>
+                {st.negativeMarkingEn && <p>Negative Marking: {st.negativeMarkingEn}</p>}
+                <ul>
+                  {(st.subjects ?? []).map((s, j) => (
+                    <li key={j}>
+                      {s.nameEn} ({s.marks}): {(s.topicsEn ?? []).join(", ")}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </section>
+        )}
         <Link href="/exams" prefetch={false}>All Examinations</Link>
         <Link href="/latest-job-updates" prefetch={false}>Latest Job Updates</Link>
       </article>

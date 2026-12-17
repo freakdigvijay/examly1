@@ -58,7 +58,24 @@ export type VacancyRow = { postEn: string; postHi: string; count: string; eligib
 export type SyllabusSection = {
   stageEn: string;
   stageHi: string;
-  subjects: Array<{ nameEn: string; nameHi: string; marks: string; topicsEn: string[]; topicsHi: string[] }>;
+  durationEn?: string;
+  durationHi?: string;
+  negativeMarkingEn?: string;
+  negativeMarkingHi?: string;
+  modeEn?: string;
+  modeHi?: string;
+  totalQuestions?: number | null;
+  totalMarks?: number | null;
+  subjects: Array<{
+    nameEn: string;
+    nameHi: string;
+    questionCount?: number | null;
+    totalMarks?: number | null;
+    durationEn?: string;
+    marks: string;
+    topicsEn: string[];
+    topicsHi: string[];
+  }>;
 };
 
 export const users = sqliteTable(

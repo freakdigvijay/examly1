@@ -99,6 +99,8 @@ import {
   resolveExamDefaultNegativeMark,
 } from "./types";
 import type { AdminFormState, PostFormState } from "./views/AdminView";
+import ExamPatternDisplay from "./ExamPatternDisplay";
+import { computeExamOverallTotals } from "@/lib/exam-pattern";
 import {
   getDailyCaBundle,
   getStaticCatalogBundle,
@@ -326,6 +328,7 @@ export default function ExamlyApp({
     description: "",
     defaultNegativeMark: 0.25,
     subjectWeightages: [],
+    syllabus: [],
     examId: "",
     subjectId: "",
     text: "",
@@ -950,10 +953,21 @@ export default function ExamlyApp({
           return {
             stageEn: st.stageEn,
             stageHi: stHi?.stageHi ?? st.stageEn,
+            ...(st.durationEn ? { durationEn: st.durationEn } : {}),
+            ...(stHi?.durationHi || st.durationEn ? { durationHi: stHi?.durationHi ?? st.durationEn } : {}),
+            ...(st.negativeMarkingEn ? { negativeMarkingEn: st.negativeMarkingEn } : {}),
+            ...(stHi?.negativeMarkingHi || st.negativeMarkingEn ? { negativeMarkingHi: stHi?.negativeMarkingHi ?? st.negativeMarkingEn } : {}),
+            ...(st.modeEn ? { modeEn: st.modeEn } : {}),
+            ...(stHi?.modeHi || st.modeEn ? { modeHi: stHi?.modeHi ?? st.modeEn } : {}),
+            ...(st.totalQuestions !== undefined ? { totalQuestions: st.totalQuestions } : {}),
+            ...(st.totalMarks !== undefined ? { totalMarks: st.totalMarks } : {}),
             subjects: st.subjects.map((sub, subIdx) => {
               const subHi = stHi?.subjectsHi?.[subIdx];
               return {
                 nameEn: sub.nameEn,
+                ...(sub.questionCount !== undefined ? { questionCount: sub.questionCount } : {}),
+                ...(sub.totalMarks !== undefined ? { totalMarks: sub.totalMarks } : {}),
+                ...(sub.durationEn ? { durationEn: sub.durationEn } : {}),
                 marks: sub.marks,
                 topicsEn: sub.topicsEn,
                 nameHi: subHi?.nameHi ?? sub.nameEn,
@@ -3390,39 +3404,67 @@ export default function ExamlyApp({
                 action={<button className="btn btn-primary" onClick={() => openConfig(matchedExamDetail?.id || "")}><Plus size={17} /> {t.customTest}</button>}
               />
 
-              {matchedExamDetail && (
-                <section className="card exam-detail-banner">
-                  <div className="exam-detail-copy">
-                    <span className="eyebrow">{examDisplayCategory(matchedExamDetail)}</span>
-                    <h2>{examDisplayName(matchedExamDetail)}</h2>
-                    <p>{examDisplayDesc(matchedExamDetail)}</p>
-                    <div className="exam-detail-subjects">
-                      {mergedSubjects.filter((s) => s.examId === matchedExamDetail.id).map((s) => (
-                        <button
-                          key={s.id}
-                          type="button"
-                          className="subject-chip-button"
-                          onClick={() => openConfig(matchedExamDetail.id, "subject", "all", s.id)}
-                          title={`${s.name} Sectional Test`}
-                        >
-                          <BookOpen size={13} />
-                          <span>{s.name}</span>
-                          <span className="pill-cta">{t.takeSubjectTest}</span>
+              {matchedExamDetail && (() => {
+                const linkedPostSyllabus = mergedPosts.find(
+                  (p) => p.examId === matchedExamDetail.id && Array.isArray(p.syllabus) && p.syllabus.length > 0
+                )?.syllabus;
+                const examPatternSections =
+                  matchedExamDetail.syllabus && matchedExamDetail.syllabus.length > 0
+                    ? matchedExamDetail.syllabus
+                    : (linkedPostSyllabus ?? []);
+                const patternTotals = computeExamOverallTotals(examPatternSections);
+                return (
+                  <>
+                    <section className="card exam-detail-banner">
+                      <div className="exam-detail-copy">
+                        <span className="eyebrow">{examDisplayCategory(matchedExamDetail)}</span>
+                        <h2>{examDisplayName(matchedExamDetail)}</h2>
+                        <p>{examDisplayDesc(matchedExamDetail)}</p>
+                        <div className="exam-detail-subjects">
+                          {mergedSubjects.filter((s) => s.examId === matchedExamDetail.id).map((s) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              className="subject-chip-button"
+                              onClick={() => openConfig(matchedExamDetail.id, "subject", "all", s.id)}
+                              title={`${s.name} Sectional Test`}
+                            >
+                              <BookOpen size={13} />
+                              <span>{s.name}</span>
+                              <span className="pill-cta">{t.takeSubjectTest}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="exam-detail-actions">
+                        <Link href="/exams" prefetch={false} className="btn btn-outline btn-sm">{t.viewAllExams}</Link>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => openConfig(matchedExamDetail.id)}>
+                          <SlidersHorizontal size={14} /> {t.customTest}
                         </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="exam-detail-actions">
-                    <Link href="/exams" prefetch={false} className="btn btn-outline btn-sm">{t.viewAllExams}</Link>
-                    <button type="button" className="btn btn-outline btn-sm" onClick={() => openConfig(matchedExamDetail.id)}>
-                      <SlidersHorizontal size={14} /> {t.customTest}
-                    </button>
-                    <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void startQuickExamPractice(matchedExamDetail)}>
-                      <Play size={15} /> {t.startPractice}
-                    </button>
-                  </div>
-                </section>
-              )}
+                        <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void startQuickExamPractice(matchedExamDetail)}>
+                          <Play size={15} /> {t.startPractice}
+                        </button>
+                      </div>
+                    </section>
+                    {examPatternSections.length > 0 && (
+                      <section className="card section-card exam-pattern-card">
+                        <div className="card-heading">
+                          <div>
+                            <h2>{t.syllabusTitle}</h2>
+                            <p className="tabular-nums">
+                              {patternTotals.stagesCount} {lang === "hi" ? "चरण" : `Stage${patternTotals.stagesCount === 1 ? "" : "s"}`}
+                              {patternTotals.totalQuestions > 0 ? ` · ${patternTotals.totalQuestions} ${lang === "hi" ? "कुल प्रश्न" : "Total Questions"}` : ""}
+                              {patternTotals.totalMarks > 0 ? ` · ${patternTotals.totalMarks} ${lang === "hi" ? "कुल अंक" : "Total Marks"}` : ""}
+                            </p>
+                          </div>
+                          <span className="tiny-icon purple"><BookOpen size={18} /></span>
+                        </div>
+                        <ExamPatternDisplay sections={examPatternSections} lang={lang} />
+                      </section>
+                    )}
+                  </>
+                );
+              })()}
 
               {!isAdFree && <AdBanner label={t.adLabel} title={t.adBannerTitle} body={t.adBannerBody} cta={t.removeAdsCta} />}
 
@@ -5088,11 +5130,12 @@ function ExamCard({
   onStartPractice: () => void;
   onCustomTest: () => void;
 }) {
+  const patternSummary = computeExamOverallTotals(exam.syllabus);
   return (
     <div className="exam-card">
       <div className="exam-card-top">
         <span className={`exam-icon ${exam.color}`}><ExamIcon icon={exam.icon} /></span>
-        <Link href={`/exams/${exam.slug}`} prefetch={false} className="exam-card-arrow" aria-label={`View ${exam.name} details`}><ArrowUpRight size={18} /></Link>
+        <Link href={`/exams/${exam.slug}`} prefetch={false} className="exam-card-arrow" aria-label={`View ${exam.name} pattern & syllabus`}><ArrowUpRight size={18} /></Link>
       </div>
       <div className="exam-card-content">
         <span className="exam-category">{exam.category}</span>
@@ -5100,7 +5143,12 @@ function ExamCard({
         <p>{exam.description}</p>
       </div>
       <div className="exam-card-bottom">
-        <span className="exam-card-meta tabular-nums"><BookOpen size={14} /> {questions} {questionsUnit}</span>
+        <span className="exam-card-meta tabular-nums">
+          <BookOpen size={14} /> {questions} {questionsUnit}
+          {patternSummary.totalQuestions > 0 || patternSummary.totalMarks > 0
+            ? ` · ${patternSummary.totalQuestions > 0 ? `${patternSummary.totalQuestions} Qs` : ""}${patternSummary.totalQuestions > 0 && patternSummary.totalMarks > 0 ? " / " : ""}${patternSummary.totalMarks > 0 ? `${patternSummary.totalMarks} Marks` : ""}`
+            : ""}
+        </span>
         <div className="exam-card-actions">
           <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={onStartPractice}>
             <Play size={13} /> {ctaLabel}

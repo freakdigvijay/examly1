@@ -178,13 +178,24 @@ export default async function LatestJobPostDetailPage({ params }: { params: Prom
         )}
         {post.syllabus.length > 0 && (
           <section>
-            <h2>Syllabus</h2>
+            <h2>Exam Pattern &amp; Detailed Syllabus</h2>
             {post.syllabus.map((st, idx) => (
               <div key={idx}>
-                <h3>{st.stageEn}</h3>
+                <h3>
+                  {st.stageEn}
+                  {st.durationEn ? ` · ${st.durationEn}` : ""}
+                  {st.totalQuestions ? ` · ${st.totalQuestions} Questions` : ""}
+                  {st.totalMarks ? ` · ${st.totalMarks} Total Marks` : ""}
+                </h3>
+                {st.negativeMarkingEn && <p>Negative Marking: {st.negativeMarkingEn}</p>}
                 <ul>
                   {st.subjects.map((s, j) => (
-                    <li key={j}>{s.nameEn} ({s.marks}): {s.topicsEn.join(", ")}</li>
+                    <li key={j}>
+                      {s.nameEn}
+                      {s.questionCount ? ` (${s.questionCount} Qs` : " ("}
+                      {s.totalMarks ? `${s.questionCount ? ", " : ""}${s.totalMarks} Marks)` : `${s.marks})`}
+                      : {s.topicsEn.join(", ")}
+                    </li>
                   ))}
                 </ul>
               </div>

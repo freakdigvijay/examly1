@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import type { Lang } from "@/lib/i18n";
 import { AdBanner, Empty, PageHeading } from "../SharedUi";
+import ExamPatternDisplay from "../ExamPatternDisplay";
 import type { Dict, Exam, ExamPost } from "../types";
 
 export default function ExamUpdatesView({
@@ -280,32 +281,7 @@ export default function ExamUpdatesView({
               <div><h2>{t.syllabusTitle}</h2></div>
               <span className="tiny-icon purple"><ListChecks size={18} /></span>
             </div>
-            {selectedPost.syllabus.map((stage, i) => (
-              <div className="syllabus-stage" key={i}>
-                <div className="syllabus-stage-head">
-                  <span>{bilingualReader ? `${stage.stageEn} · ${stage.stageHi}` : (lang === "hi" ? stage.stageHi : stage.stageEn)}</span>
-                </div>
-                <div className="syllabus-subjects">
-                  {stage.subjects.map((sub, j) => (
-                    <div className="syllabus-subject" key={j}>
-                      <div className="syllabus-subject-top">
-                        <strong>{bilingualReader ? `${sub.nameEn} / ${sub.nameHi}` : (lang === "hi" ? sub.nameHi : sub.nameEn)}</strong>
-                        <span className="tag neutral tabular-nums">{sub.marks}</span>
-                      </div>
-                      <ul className="syllabus-topics">
-                        {sub.topicsEn.map((topicEn, k) => (
-                          <li key={k}>
-                            {bilingualReader
-                              ? `${topicEn} (${sub.topicsHi[k] ?? ""})`
-                              : (lang === "hi" ? (sub.topicsHi[k] ?? topicEn) : topicEn)}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
+            <ExamPatternDisplay sections={selectedPost.syllabus} lang={lang} bilingual={bilingualReader} />
           </section>
         )}
 

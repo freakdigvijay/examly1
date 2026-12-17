@@ -30,7 +30,22 @@ export type RawPostEn = {
   examDateLabel: string;
   importantDates: Array<{ labelEn: string; dateEn: string }>;
   vacancyBreakdown: Array<{ postEn: string; count: string; eligibilityEn: string }>;
-  syllabus: Array<{ stageEn: string; subjects: Array<{ nameEn: string; marks: string; topicsEn: string[] }> }>;
+  syllabus: Array<{
+    stageEn: string;
+    durationEn?: string;
+    negativeMarkingEn?: string;
+    modeEn?: string;
+    totalQuestions?: number | null;
+    totalMarks?: number | null;
+    subjects: Array<{
+      nameEn: string;
+      questionCount?: number | null;
+      totalMarks?: number | null;
+      durationEn?: string;
+      marks: string;
+      topicsEn: string[];
+    }>;
+  }>;
   faqs?: Array<{ questionEn: string; answerEn: string }>;
   seoTitle?: string | null;
   seoDescription?: string | null;
@@ -58,7 +73,13 @@ export type RawUpdatesHi = Record<
     statusBadgeHi?: string | null;
     importantDatesHi?: Array<{ labelHi: string; dateHi: string }>;
     vacancyBreakdownHi?: Array<{ postHi: string; eligibilityHi: string }>;
-    syllabusHi?: Array<{ stageHi: string; subjectsHi: Array<{ nameHi: string; topicsHi: string[] }> }>;
+    syllabusHi?: Array<{
+      stageHi: string;
+      durationHi?: string;
+      negativeMarkingHi?: string;
+      modeHi?: string;
+      subjectsHi: Array<{ nameHi: string; topicsHi: string[] }>;
+    }>;
     faqsHi?: Array<{ questionHi: string; answerHi: string }>;
   }
 >;
