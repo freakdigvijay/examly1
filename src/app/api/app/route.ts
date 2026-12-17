@@ -3635,7 +3635,8 @@ export async function POST(request: NextRequest) {
         const rawCategory = String(body.category ?? "latest_jobs");
         const category = (ALLOWED_POST_CATEGORIES as readonly string[]).includes(rawCategory) ? rawCategory : "latest_jobs";
         const { en: enList, hi: hiMap } = await getStaticUpdatesRaw();
-        const baseSlug = slugify(titleEn);
+        const requestedSlug = String(body.slug ?? "").trim();
+        const baseSlug = slugify(requestedSlug || titleEn);
         const slugTaken = enList.some((p) => p.slug === baseSlug);
         const slug = slugTaken ? `${baseSlug}-${Date.now().toString(36).slice(-4)}` : baseSlug;
         const postId = randomUUID();
@@ -3653,6 +3654,13 @@ export async function POST(request: NextRequest) {
               subjects?: Array<{ nameEn?: unknown; nameHi?: unknown; marks?: unknown; topicsEn?: unknown[]; topicsHi?: unknown[] }>;
             }>)
           : [];
+        const rawKeywords = Array.isArray(body.seoKeywords)
+          ? (body.seoKeywords as unknown[]).map((k) => String(k).trim()).filter(Boolean).slice(0, 15)
+          : typeof body.seoKeywords === "string"
+          ? String(body.seoKeywords).split(",").map((k: string) => k.trim()).filter(Boolean).slice(0, 15)
+          : [];
+        const seoTitle = body.seoTitle ? String(body.seoTitle).trim().slice(0, 80) : null;
+        const seoDescription = body.seoDescription ? String(body.seoDescription).trim().slice(0, 180) : null;
 
         const newPostEn: RawPostEn = {
           id: postId,
@@ -3691,6 +3699,9 @@ export async function POST(request: NextRequest) {
                 }))
               : [],
           })),
+          ...(seoTitle ? { seoTitle } : {}),
+          ...(seoDescription ? { seoDescription } : {}),
+          ...(rawKeywords.length ? { seoKeywords: rawKeywords } : {}),
           featured: Boolean(body.featured),
           publishedAt: new Date().toISOString(),
         };

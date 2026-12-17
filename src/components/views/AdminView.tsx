@@ -13,13 +13,16 @@ import {
   Crown,
   Database,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FileJson,
   FileSpreadsheet,
   FolderTree,
+  Globe,
   Image as ImageIcon,
   Layers3,
+  Link2,
   ListChecks,
   MessageSquare,
   Newspaper,
@@ -81,6 +84,7 @@ export type AdminFormState = {
 
 export type PostFormState = {
   examId: string;
+  slug: string;
   category: string;
   organizationEn: string;
   organizationHi: string;
@@ -104,6 +108,17 @@ export type PostFormState = {
   statusBadgeHi: string;
   applyDeadline: string;
   examDateLabel: string;
+  seoTitle: string;
+  seoDescription: string;
+  seoKeywords: string;
+  featured: boolean;
+  importantDates: Array<{ labelEn: string; labelHi: string; dateEn: string; dateHi: string }>;
+  vacancyBreakdown: Array<{ postEn: string; postHi: string; count: string; eligibilityEn: string; eligibilityHi: string }>;
+  syllabus: Array<{
+    stageEn: string;
+    stageHi: string;
+    subjects: Array<{ nameEn: string; nameHi: string; marks: string; topicsEn: string[]; topicsHi: string[] }>;
+  }>;
 };
 
 type QuestionBankFormState = {
@@ -638,6 +653,173 @@ export default function AdminView({
   const [confirmDeleteKey, setConfirmDeleteKey] = useState("");
   const [lbForm, setLbForm] = useState({ id: "", isFake: false, name: "", correctAnswers: 0, avatar: "" });
   const [editingLbId, setEditingLbId] = useState<string | null>(null);
+  const [aiPostPrompt, setAiPostPrompt] = useState("");
+  const [aiPostSourceText, setAiPostSourceText] = useState("");
+  const [aiPostUseWebSearch, setAiPostUseWebSearch] = useState(true);
+  const [aiPostBusy, setAiPostBusy] = useState(false);
+  const [aiPostSources, setAiPostSources] = useState<Array<{ title: string; url: string }>>([]);
+
+  const toPostSlug = (raw: string) =>
+    raw
+      .toLowerCase()
+      .replace(/&/g, " and ")
+      .replace(/\+/g, " plus ")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 96);
+
+  const resetPostForm = () => {
+    setPostForm({
+      examId: "",
+      slug: "",
+      category: "latest_jobs",
+      organizationEn: "",
+      organizationHi: "",
+      titleEn: "",
+      titleHi: "",
+      summaryEn: "",
+      summaryHi: "",
+      bodyEn: "",
+      bodyHi: "",
+      vacancies: "",
+      eligibilityEn: "",
+      eligibilityHi: "",
+      applicationFeeEn: "",
+      applicationFeeHi: "",
+      ageLimitEn: "",
+      ageLimitHi: "",
+      selectionProcessEn: "",
+      selectionProcessHi: "",
+      officialUrl: "",
+      statusBadgeEn: "",
+      statusBadgeHi: "",
+      applyDeadline: "",
+      examDateLabel: "",
+      seoTitle: "",
+      seoDescription: "",
+      seoKeywords: "",
+      featured: false,
+      importantDates: [],
+      vacancyBreakdown: [],
+      syllabus: [],
+    });
+    setAiPostSources([]);
+  };
+
+  const handleAiGenerateExamPost = async () => {
+    if (!aiPostPrompt.trim() && !aiPostSourceText.trim()) {
+      setError("Enter an exam update topic or paste notification text first.");
+      return;
+    }
+    setAiPostBusy(true);
+    setError("");
+    try {
+      const selectedExam = data.exams.find((e) => e.id === postForm.examId);
+      const res = await fetch("/api/ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "adminGenerateExamPost",
+          prompt: aiPostPrompt.trim(),
+          sourceText: aiPostSourceText.trim(),
+          category: postForm.category,
+          examName: selectedExam?.name ?? "",
+          useWebSearch: aiPostUseWebSearch,
+        }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        draft?: {
+          slug?: string;
+          category?: string;
+          organizationEn?: string;
+          organizationHi?: string;
+          titleEn?: string;
+          titleHi?: string;
+          summaryEn?: string;
+          summaryHi?: string;
+          bodyEn?: string;
+          bodyHi?: string;
+          vacancies?: string;
+          eligibilityEn?: string;
+          eligibilityHi?: string;
+          applicationFeeEn?: string;
+          applicationFeeHi?: string;
+          ageLimitEn?: string;
+          ageLimitHi?: string;
+          selectionProcessEn?: string;
+          selectionProcessHi?: string;
+          officialUrl?: string;
+          statusBadgeEn?: string;
+          statusBadgeHi?: string;
+          applyDeadline?: string;
+          examDateLabel?: string;
+          seoTitle?: string;
+          seoDescription?: string;
+          seoKeywords?: string[];
+          suggestedExamName?: string;
+          importantDates?: PostFormState["importantDates"];
+          vacancyBreakdown?: PostFormState["vacancyBreakdown"];
+          syllabus?: PostFormState["syllabus"];
+        };
+        sources?: Array<{ title: string; url: string }>;
+      };
+      if (!res.ok || !json.draft) {
+        throw new Error(json.error || "Failed to generate AI exam post.");
+      }
+      const d = json.draft;
+      let matchedExamId = postForm.examId;
+      if (!matchedExamId && d.suggestedExamName) {
+        const needle = d.suggestedExamName.toLowerCase();
+        const found = data.exams.find((e) => {
+          const nm = e.name.toLowerCase();
+          return nm === needle || nm.includes(needle) || needle.includes(nm);
+        });
+        if (found) matchedExamId = found.id;
+      }
+
+      setPostForm((prev) => ({
+        ...prev,
+        examId: matchedExamId,
+        slug: d.slug || toPostSlug(d.titleEn || prev.titleEn),
+        category: d.category || prev.category,
+        organizationEn: d.organizationEn || prev.organizationEn,
+        organizationHi: d.organizationHi || prev.organizationHi,
+        titleEn: d.titleEn || prev.titleEn,
+        titleHi: d.titleHi || prev.titleHi,
+        summaryEn: d.summaryEn || prev.summaryEn,
+        summaryHi: d.summaryHi || prev.summaryHi,
+        bodyEn: d.bodyEn || prev.bodyEn,
+        bodyHi: d.bodyHi || prev.bodyHi,
+        vacancies: d.vacancies || prev.vacancies,
+        eligibilityEn: d.eligibilityEn || prev.eligibilityEn,
+        eligibilityHi: d.eligibilityHi || prev.eligibilityHi,
+        applicationFeeEn: d.applicationFeeEn || prev.applicationFeeEn,
+        applicationFeeHi: d.applicationFeeHi || prev.applicationFeeHi,
+        ageLimitEn: d.ageLimitEn || prev.ageLimitEn,
+        ageLimitHi: d.ageLimitHi || prev.ageLimitHi,
+        selectionProcessEn: d.selectionProcessEn || prev.selectionProcessEn,
+        selectionProcessHi: d.selectionProcessHi || prev.selectionProcessHi,
+        officialUrl: d.officialUrl || prev.officialUrl,
+        statusBadgeEn: d.statusBadgeEn || prev.statusBadgeEn,
+        statusBadgeHi: d.statusBadgeHi || prev.statusBadgeHi,
+        applyDeadline: d.applyDeadline || prev.applyDeadline,
+        examDateLabel: d.examDateLabel || prev.examDateLabel,
+        seoTitle: d.seoTitle || "",
+        seoDescription: d.seoDescription || "",
+        seoKeywords: Array.isArray(d.seoKeywords) ? d.seoKeywords.join(", ") : "",
+        importantDates: Array.isArray(d.importantDates) ? d.importantDates : [],
+        vacancyBreakdown: Array.isArray(d.vacancyBreakdown) ? d.vacancyBreakdown : [],
+        syllabus: Array.isArray(d.syllabus) ? d.syllabus : [],
+      }));
+      setAiPostSources(Array.isArray(json.sources) ? json.sources : []);
+      setNotice("AI bilingual SEO draft generated! Review the fields below and click Publish update.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "AI generation failed.");
+    } finally {
+      setAiPostBusy(false);
+    }
+  };
 
   // Categories
   const [categoryForm, setCategoryForm] = useState<{
@@ -4306,11 +4488,139 @@ export default function AdminView({
       {adminTab === "Exam Updates" && (
         <div className="admin-two-col">
           <div className="card admin-form">
-            <h2>Publish Latest Job / Exam Update</h2>
-            <div className="field-grid">
-              <label className="field"><span>Related exam</span><select value={postForm.examId} onChange={(e) => setPostForm((f) => ({ ...f, examId: e.target.value }))}><option value="">General</option>{data.exams.map((e) => <option value={e.id} key={e.id}>{e.name}</option>)}</select></label>
-              <label className="field"><span>Board Category</span><select value={postForm.category} onChange={(e) => setPostForm((f) => ({ ...f, category: e.target.value }))}><option value="latest_jobs">Latest Jobs</option><option value="admit_card">Admit Card</option><option value="result">Result</option><option value="answer_key">Answer Key</option><option value="syllabus">Syllabus</option></select></label>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexWrap: "wrap", marginBottom: "14px" }}>
+              <h2 style={{ margin: 0 }}>Publish Latest Job / Exam Update</h2>
+              <span className="tag blue">SEO + Direct Exam Link Ready</span>
             </div>
+
+            {/* Dedicated AI Latest Exam Post Generator (isolated EXAM_POST_GEMINI_API_KEY) */}
+            <div
+              style={{
+                padding: "16px",
+                borderRadius: "14px",
+                border: "1px solid rgba(72, 104, 237, 0.24)",
+                background: "rgba(72, 104, 237, 0.05)",
+                marginBottom: "18px",
+                display: "flex",
+                flexDirection: "column",
+                gap: "12px",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <Sparkles size={17} color="#4868ed" />
+                  <strong style={{ fontSize: "14px" }}>AI SEO Exam Post Generator</strong>
+                </div>
+                <span className="tag neutral" style={{ fontSize: "11px" }}>Dedicated Exam-Post Gemini Key</span>
+              </div>
+              <p style={{ margin: 0, fontSize: "12px", color: "var(--muted)", lineHeight: 1.5 }}>
+                Generate a complete bilingual (EN + हिंदी) SEO article, clean URL slug, metadata, dates, vacancy table &amp; syllabus from a topic or pasted notification. Uses only the admin exam-post Gemini key.
+              </p>
+              <label className="field" style={{ marginBottom: 0 }}>
+                <span>Exam Update Topic or Notification Prompt</span>
+                <input
+                  placeholder="e.g. SSC CGL 2026 Notification, 17,727 vacancies, eligibility, apply dates & Tier syllabus"
+                  value={aiPostPrompt}
+                  onChange={(e) => setAiPostPrompt(e.target.value)}
+                />
+              </label>
+              <label className="field" style={{ marginBottom: 0 }}>
+                <span>Paste Official Notification Text / Key Notes (Optional)</span>
+                <textarea
+                  rows={3}
+                  placeholder="Paste any raw press release, eligibility criteria, or official schedule notes for even higher factual precision..."
+                  value={aiPostSourceText}
+                  onChange={(e) => setAiPostSourceText(e.target.value)}
+                />
+              </label>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
+                <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={aiPostUseWebSearch}
+                    onChange={(e) => setAiPostUseWebSearch(e.target.checked)}
+                  />
+                  <Globe size={14} /> Search official sources live (Google Grounding)
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={aiPostBusy || busy}
+                  onClick={() => void handleAiGenerateExamPost()}
+                >
+                  <Sparkles size={14} /> {aiPostBusy ? "Generating SEO Draft..." : "Generate Post with AI"}
+                </button>
+              </div>
+              {aiPostSources.length > 0 && (
+                <div style={{ paddingTop: "8px", borderTop: "1px solid var(--line)" }}>
+                  <small style={{ display: "block", fontWeight: 700, marginBottom: "6px", color: "var(--muted)" }}>
+                    Grounded Sources ({aiPostSources.length}):
+                  </small>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                    {aiPostSources.slice(0, 6).map((src, idx) => (
+                      <a
+                        key={idx}
+                        href={src.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="tag neutral"
+                        style={{ display: "inline-flex", alignItems: "center", gap: "4px", textDecoration: "none", fontSize: "11px" }}
+                      >
+                        <ExternalLink size={11} /> {src.title.slice(0, 42)}
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="field-grid">
+              <label className="field">
+                <span>Related exam (enables &quot;Go to Exam&quot; button)</span>
+                <select value={postForm.examId} onChange={(e) => setPostForm((f) => ({ ...f, examId: e.target.value }))}>
+                  <option value="">General (No linked exam)</option>
+                  {data.exams.map((e) => <option value={e.id} key={e.id}>{e.name}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                <span>Board Category</span>
+                <select value={postForm.category} onChange={(e) => setPostForm((f) => ({ ...f, category: e.target.value }))}>
+                  <option value="latest_jobs">Latest Jobs</option>
+                  <option value="admit_card">Admit Card</option>
+                  <option value="result">Result</option>
+                  <option value="answer_key">Answer Key</option>
+                  <option value="syllabus">Syllabus</option>
+                </select>
+              </label>
+            </div>
+
+            {(() => {
+              const linkedExam = data.exams.find((e) => e.id === postForm.examId);
+              const previewSlug = toPostSlug(postForm.slug || postForm.titleEn || "your-exam-post-slug");
+              return (
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginBottom: "12px" }}>
+                  <label className="field" style={{ marginBottom: 0 }}>
+                    <span>SEO Friendly URL Slug (auto-generated from title or customize)</span>
+                    <input
+                      placeholder="e.g. ssc-cgl-2026-notification-apply-online"
+                      value={postForm.slug}
+                      onChange={(e) => setPostForm((f) => ({ ...f, slug: e.target.value }))}
+                    />
+                  </label>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", fontSize: "12px", color: "var(--muted)" }}>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                      <Link2 size={13} /> URL: <code>/latest-job-updates/{previewSlug}</code>
+                    </span>
+                    {linkedExam && (
+                      <Link href={`/exams/${linkedExam.slug || toPostSlug(linkedExam.name)}`} prefetch={false} className="text-action" style={{ fontSize: "12px" }}>
+                        Linked exam: <strong>{linkedExam.name}</strong> (/exams/{linkedExam.slug || toPostSlug(linkedExam.name)})
+                      </Link>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+
             <div className="field-grid">
               <label className="field"><span>Organization (EN)</span><input placeholder="e.g. RSMSSB / SSC" value={postForm.organizationEn} onChange={(e) => setPostForm((f) => ({ ...f, organizationEn: e.target.value }))} /></label>
               <label className="field"><span>संगठन (हिंदी)</span><input placeholder="जैसे: कर्मचारी चयन आयोग" value={postForm.organizationHi} onChange={(e) => setPostForm((f) => ({ ...f, organizationHi: e.target.value }))} /></label>
@@ -4323,44 +4633,142 @@ export default function AdminView({
               <label className="field"><span>Exam Window</span><input placeholder="e.g. Jul 2027" value={postForm.examDateLabel} onChange={(e) => setPostForm((f) => ({ ...f, examDateLabel: e.target.value }))} /></label>
             </div>
             <div className="field-grid">
+              <label className="field"><span>Eligibility (EN)</span><input placeholder="e.g. Bachelor's Degree in any discipline" value={postForm.eligibilityEn} onChange={(e) => setPostForm((f) => ({ ...f, eligibilityEn: e.target.value }))} /></label>
+              <label className="field"><span>योग्यता (हिंदी)</span><input placeholder="जैसे: किसी भी विषय में स्नातक" value={postForm.eligibilityHi} onChange={(e) => setPostForm((f) => ({ ...f, eligibilityHi: e.target.value }))} /></label>
+            </div>
+            <div className="field-grid">
               <label className="field"><span>Application Fee (EN)</span><input placeholder="e.g. Gen: ₹100 · SC/ST: ₹0" value={postForm.applicationFeeEn} onChange={(e) => setPostForm((f) => ({ ...f, applicationFeeEn: e.target.value }))} /></label>
               <label className="field"><span>Age Limit (EN)</span><input placeholder="e.g. 18–32 Years" value={postForm.ageLimitEn} onChange={(e) => setPostForm((f) => ({ ...f, ageLimitEn: e.target.value }))} /></label>
             </div>
             <div className="field-grid">
-              <label className="field"><span>Status Label (EN)</span><input placeholder="e.g. Apply Online Open" value={postForm.statusBadgeEn} onChange={(e) => setPostForm((f) => ({ ...f, statusBadgeEn: e.target.value }))} /></label>
+              <label className="field"><span>Selection Process (EN)</span><input placeholder="e.g. Tier-I CBT → Tier-II CBT → DV" value={postForm.selectionProcessEn} onChange={(e) => setPostForm((f) => ({ ...f, selectionProcessEn: e.target.value }))} /></label>
               <label className="field"><span>Official URL (https://)</span><input placeholder="https://ssc.gov.in" value={postForm.officialUrl} onChange={(e) => setPostForm((f) => ({ ...f, officialUrl: e.target.value }))} /></label>
             </div>
-            <label className="field"><span>Summary &amp; Syllabus Notes (English)</span><textarea placeholder="Key details, eligibility, and syllabus highlights..." value={postForm.summaryEn} onChange={(e) => setPostForm((f) => ({ ...f, summaryEn: e.target.value }))} /></label>
-            <label className="field"><span>सारांश एवं सिलेबस (हिंदी)</span><textarea placeholder="मुख्य विवरण, योग्यता और सिलेबस..." value={postForm.summaryHi} onChange={(e) => setPostForm((f) => ({ ...f, summaryHi: e.target.value }))} /></label>
-            <button
-              className="btn btn-primary"
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  await post({ action: "adminPost", ...postForm });
-                  setPostForm({ examId: "", category: "latest_jobs", organizationEn: "", organizationHi: "", titleEn: "", titleHi: "", summaryEn: "", summaryHi: "", bodyEn: "", bodyHi: "", vacancies: "", eligibilityEn: "", eligibilityHi: "", applicationFeeEn: "", applicationFeeHi: "", ageLimitEn: "", ageLimitHi: "", selectionProcessEn: "", selectionProcessHi: "", officialUrl: "", statusBadgeEn: "", statusBadgeHi: "", applyDeadline: "", examDateLabel: "" });
-                  await load();
-                  setNotice("Job update published");
-                })
-              }
-            >
-              Publish update
-            </button>
+            <div className="field-grid">
+              <label className="field"><span>Status Label (EN)</span><input placeholder="e.g. Apply Online Open" value={postForm.statusBadgeEn} onChange={(e) => setPostForm((f) => ({ ...f, statusBadgeEn: e.target.value }))} /></label>
+              <label className="field"><span>स्थिति लेबल (हिंदी)</span><input placeholder="जैसे: आवेदन शुरू" value={postForm.statusBadgeHi} onChange={(e) => setPostForm((f) => ({ ...f, statusBadgeHi: e.target.value }))} /></label>
+            </div>
+            <label className="field"><span>Summary (English · 120–160 chars ideal for SEO)</span><textarea rows={2} placeholder="Key details, eligibility, and highlights..." value={postForm.summaryEn} onChange={(e) => setPostForm((f) => ({ ...f, summaryEn: e.target.value }))} /></label>
+            <label className="field"><span>सारांश (हिंदी)</span><textarea rows={2} placeholder="मुख्य विवरण, योग्यता और सारांश..." value={postForm.summaryHi} onChange={(e) => setPostForm((f) => ({ ...f, summaryHi: e.target.value }))} /></label>
+            <label className="field"><span>Full Article Overview (English)</span><textarea rows={4} placeholder="Complete post details, how to apply, dates & pattern..." value={postForm.bodyEn} onChange={(e) => setPostForm((f) => ({ ...f, bodyEn: e.target.value }))} /></label>
+            <label className="field"><span>पूरा विवरण लेख (हिंदी)</span><textarea rows={4} placeholder="संपूर्ण विवरण, आवेदन प्रक्रिया और परीक्षा पैटर्न..." value={postForm.bodyHi} onChange={(e) => setPostForm((f) => ({ ...f, bodyHi: e.target.value }))} /></label>
+
+            <div className="field-grid">
+              <label className="field">
+                <span>SEO Meta Title ({postForm.seoTitle.length}/60)</span>
+                <input
+                  placeholder="Optional concise search title (auto-falls back to Title)"
+                  value={postForm.seoTitle}
+                  onChange={(e) => setPostForm((f) => ({ ...f, seoTitle: e.target.value }))}
+                />
+              </label>
+              <label className="field">
+                <span>SEO Keywords (comma-separated)</span>
+                <input
+                  placeholder="ssc cgl 2026, ssc notification, sarkari exam"
+                  value={postForm.seoKeywords}
+                  onChange={(e) => setPostForm((f) => ({ ...f, seoKeywords: e.target.value }))}
+                />
+              </label>
+            </div>
+            <label className="field">
+              <span>SEO Meta Description ({postForm.seoDescription.length}/160)</span>
+              <textarea
+                rows={2}
+                placeholder="120–160 char meta description shown in Google search snippets..."
+                value={postForm.seoDescription}
+                onChange={(e) => setPostForm((f) => ({ ...f, seoDescription: e.target.value }))}
+              />
+            </label>
+
+            {(postForm.importantDates.length > 0 || postForm.vacancyBreakdown.length > 0 || postForm.syllabus.length > 0) && (
+              <div
+                style={{
+                  padding: "12px 14px",
+                  borderRadius: "10px",
+                  border: "1px solid var(--line)",
+                  background: "var(--bg)",
+                  marginBottom: "14px",
+                  fontSize: "12px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "10px",
+                  flexWrap: "wrap",
+                }}
+              >
+                <span>
+                  Structured SEO Tables Attached: <strong>{postForm.importantDates.length}</strong> Dates ·{" "}
+                  <strong>{postForm.vacancyBreakdown.length}</strong> Vacancy Rows ·{" "}
+                  <strong>{postForm.syllabus.length}</strong> Syllabus Stages
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setPostForm((f) => ({ ...f, importantDates: [], vacancyBreakdown: [], syllabus: [] }))}
+                >
+                  Clear tables
+                </button>
+              </div>
+            )}
+
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
+              <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={postForm.featured}
+                  onChange={(e) => setPostForm((f) => ({ ...f, featured: e.target.checked }))}
+                />
+                Pin as Featured Update
+              </label>
+              <div style={{ display: "flex", gap: "8px" }}>
+                <button type="button" className="btn btn-outline btn-sm" onClick={resetPostForm}>
+                  Reset
+                </button>
+                <button
+                  className="btn btn-primary"
+                  disabled={busy || !postForm.titleEn.trim()}
+                  onClick={() =>
+                    run(async () => {
+                      await post({
+                        action: "adminPost",
+                        ...postForm,
+                        slug: toPostSlug(postForm.slug || postForm.titleEn),
+                      });
+                      resetPostForm();
+                      await load();
+                      setNotice("SEO job update published!");
+                    })
+                  }
+                >
+                  Publish update
+                </button>
+              </div>
+            </div>
           </div>
           <div className="card admin-table">
             <h2>Published articles <span>({allPosts.length})</span></h2>
             <div className="question-admin-list">
-              {allPosts.map((p) => (
-                <div className="admin-question-row" key={p.id}>
-                  <span className={`tag ${postCategoryTag(p.category).cls}`}>{postCategoryTag(p.category).label}</span>
-                  <strong>{p.titleEn}</strong>
-                  <small>{p.titleHi}</small>
-                  <div>
-                    <Link href={`/latest-job-updates/${p.slug}`} prefetch={false} className="text-action"><Eye size={14} /> View</Link>
-                    <button onClick={() => run(async () => { await post({ action: "adminDeletePost", id: p.id }); await load(); setNotice("Post deleted"); })}><Trash2 size={14} /> Delete</button>
+              {allPosts.map((p) => {
+                const linkedExam = p.examId ? data.exams.find((e) => e.id === p.examId) : null;
+                return (
+                  <div className="admin-question-row" key={p.id}>
+                    <span className={`tag ${postCategoryTag(p.category).cls}`}>{postCategoryTag(p.category).label}</span>
+                    <strong>{p.titleEn}</strong>
+                    <small>{p.titleHi}</small>
+                    <small style={{ color: "var(--muted)" }}>/latest-job-updates/{p.slug}</small>
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                      <Link href={`/latest-job-updates/${p.slug}`} prefetch={false} className="text-action"><Eye size={14} /> View Post</Link>
+                      {linkedExam && (
+                        <Link href={`/exams/${linkedExam.slug || toPostSlug(linkedExam.name)}`} prefetch={false} className="text-action">
+                          <BookOpen size={14} /> {linkedExam.name}
+                        </Link>
+                      )}
+                      <button onClick={() => run(async () => { await post({ action: "adminDeletePost", id: p.id }); await load(); setNotice("Post deleted"); })}><Trash2 size={14} /> Delete</button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>

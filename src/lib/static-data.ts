@@ -120,6 +120,9 @@ export type StaticExamPost = {
   importantDates: ExamDateItem[];
   vacancyBreakdown: VacancyRow[];
   syllabus: SyllabusSection[];
+  seoTitle?: string | null;
+  seoDescription?: string | null;
+  seoKeywords?: string[];
   featured: boolean;
   publishedAt: string;
 };
@@ -160,6 +163,9 @@ export type RawPostEn = {
   importantDates: Array<{ labelEn: string; dateEn: string }>;
   vacancyBreakdown: Array<{ postEn: string; count: string; eligibilityEn: string }>;
   syllabus: Array<{ stageEn: string; subjects: Array<{ nameEn: string; marks: string; topicsEn: string[] }> }>;
+  seoTitle?: string | null;
+  seoDescription?: string | null;
+  seoKeywords?: string[];
   featured: boolean;
   publishedAt: string;
 };
@@ -476,6 +482,9 @@ export const getStaticUpdates = reactCache(async (): Promise<StaticExamPost[]> =
           }),
         };
       }),
+      seoTitle: p.seoTitle ?? null,
+      seoDescription: p.seoDescription ?? null,
+      seoKeywords: Array.isArray(p.seoKeywords) ? p.seoKeywords : [],
       featured: p.featured,
       publishedAt: p.publishedAt,
     };

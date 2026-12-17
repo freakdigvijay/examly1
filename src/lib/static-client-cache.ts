@@ -31,6 +31,9 @@ export type RawPostEn = {
   importantDates: Array<{ labelEn: string; dateEn: string }>;
   vacancyBreakdown: Array<{ postEn: string; count: string; eligibilityEn: string }>;
   syllabus: Array<{ stageEn: string; subjects: Array<{ nameEn: string; marks: string; topicsEn: string[] }> }>;
+  seoTitle?: string | null;
+  seoDescription?: string | null;
+  seoKeywords?: string[];
   featured: boolean;
   publishedAt: string;
 };

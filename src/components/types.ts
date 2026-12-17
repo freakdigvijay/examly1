@@ -221,6 +221,9 @@ export type ExamPost = {
   importantDates: ExamDateItem[];
   vacancyBreakdown: VacancyRow[];
   syllabus: SyllabusSection[];
+  seoTitle?: string | null;
+  seoDescription?: string | null;
+  seoKeywords?: string[];
   featured: boolean;
   publishedAt: string;
 };

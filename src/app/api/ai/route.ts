@@ -12,6 +12,7 @@ import { questionInputToJsonbColumns, rebuildQuestionBankStats, reserveQuestionS
 import { normalizeNegativeMarkRatio } from "@/lib/negative-marking";
 import {
   consumeAiQuota,
+  generateAdminExamPost,
   generateAiStudyPlan,
   generateQuestionAiExplanation,
   generateWeakTopicQuiz,
@@ -197,6 +198,30 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ plan, quota });
     }
 
+    if (action === "adminGenerateExamPost") {
+      if (user.role !== "admin") {
+        return err("Admin privileges required to generate exam updates.", 403);
+      }
+      const prompt = String(body.prompt ?? "").trim();
+      const sourceText = String(body.sourceText ?? "").trim();
+      if (!prompt && !sourceText) {
+        return err("Enter an exam topic or paste official notification details.");
+      }
+      const category = String(body.category ?? "auto").trim();
+      const examName = String(body.examName ?? "").trim();
+      const useWebSearch = body.useWebSearch !== false;
+
+      const { draft, sources } = await generateAdminExamPost({
+        prompt: prompt || `Create a structured exam update from the provided notification details.`,
+        sourceText,
+        category,
+        examName,
+        useWebSearch,
+      });
+
+      return NextResponse.json({ draft, sources });
+    }
+
     return err("Unsupported AI action.", 400);
     } catch (e) {
       const guardErr = unwrapD1RowLimitError(e);
@@ -219,7 +244,7 @@ export async function POST(request: NextRequest) {
       }
       console.error(e);
       const msg = e instanceof Error ? e.message : "AI service unavailable.";
-      const status = msg.includes("fair-usage limit") ? 429 : msg.includes("GEMINI_API_KEY") ? 503 : 500;
+      const status = msg.includes("fair-usage limit") ? 429 : (msg.includes("GEMINI_API_KEY") || msg.includes("EXAM_POST_GEMINI_API_KEY")) ? 503 : 500;
       return err(msg, status);
     }
   });

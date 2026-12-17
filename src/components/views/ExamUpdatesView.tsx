@@ -4,6 +4,7 @@ import Link from "next/link";
 import {
   ArrowRight,
   Award,
+  BookOpen,
   Briefcase,
   CalendarClock,
   Check,
@@ -21,7 +22,7 @@ import {
 } from "lucide-react";
 import type { Lang } from "@/lib/i18n";
 import { AdBanner, Empty, PageHeading } from "../SharedUi";
-import type { Dict, ExamPost } from "../types";
+import type { Dict, Exam, ExamPost } from "../types";
 
 export default function ExamUpdatesView({
   t,
@@ -48,6 +49,8 @@ export default function ExamUpdatesView({
   onSubscribeNewsletter,
   sharePost,
   openConfig,
+  onStartExamPractice,
+  exams = [],
   postCategoryTag,
 }: {
   t: Dict;
@@ -74,9 +77,27 @@ export default function ExamUpdatesView({
   onSubscribeNewsletter: () => void;
   sharePost: (item: ExamPost) => Promise<void>;
   openConfig: (examId?: string) => void;
+  onStartExamPractice?: (exam: Exam) => void;
+  exams?: Exam[];
   postCategoryTag: (cat: string) => { label: string; cls: string };
 }) {
+  const resolveExamTarget = (examId: string | null) => {
+    if (!examId) return null;
+    const exam = exams.find((e) => e.id === examId);
+    if (!exam) return null;
+    const slug =
+      exam.slug ||
+      exam.name
+        .toLowerCase()
+        .replace(/&/g, " and ")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "") ||
+      exam.id;
+    return { exam, href: `/exams/${slug}` };
+  };
+
   if (selectedPost) {
+    const selectedExamTarget = resolveExamTarget(selectedPost.examId);
     return (
       <div className="article-wrap">
         <div className="article-topbar">
@@ -94,6 +115,11 @@ export default function ExamUpdatesView({
               <a href={selectedPost.officialUrl} target="_blank" rel="noopener noreferrer" className="btn btn-outline btn-sm">
                 <ExternalLink size={14} /> {t.officialPortalBtn}
               </a>
+            )}
+            {selectedExamTarget && (
+              <Link href={selectedExamTarget.href} prefetch={false} className="btn btn-outline btn-sm">
+                <BookOpen size={14} /> {t.goToExamBtn}: {selectedExamTarget.exam.name}
+              </Link>
             )}
             {selectedPost.examId && (
               <button type="button" className="btn btn-primary btn-sm" onClick={() => openConfig(selectedPost.examId ?? "")}>
@@ -125,6 +151,50 @@ export default function ExamUpdatesView({
             <div className="update-meta-item"><small>{t.deadlineLabel}</small><strong>{selectedPost.applyDeadline}</strong></div>
             <div className="update-meta-item"><small>{t.eligibilityLabel}</small><strong>{lang === "hi" ? selectedPost.eligibilityHi : selectedPost.eligibilityEn}</strong></div>
           </div>
+
+          {selectedExamTarget && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "14px",
+                flexWrap: "wrap",
+                padding: "14px 16px",
+                marginBottom: "16px",
+                borderRadius: "12px",
+                border: "1px solid rgba(72, 104, 237, 0.25)",
+                background: "rgba(72, 104, 237, 0.06)",
+              }}
+            >
+              <div>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px" }}>
+                  <BookOpen size={15} color="#4868ed" />
+                  <strong style={{ fontSize: "14px" }}>
+                    {t.practiceLinkedExamTitle}: {selectedExamTarget.exam.name}
+                  </strong>
+                </div>
+                <p style={{ margin: 0, fontSize: "12px", color: "var(--muted)" }}>{t.practiceLinkedExamDesc}</p>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={busy}
+                  onClick={() =>
+                    onStartExamPractice
+                      ? onStartExamPractice(selectedExamTarget.exam)
+                      : openConfig(selectedExamTarget.exam.id)
+                  }
+                >
+                  <Play size={14} /> {t.startExamPracticeBtn}: {selectedExamTarget.exam.name}
+                </button>
+                <Link href={selectedExamTarget.href} prefetch={false} className="btn btn-outline btn-sm">
+                  <BookOpen size={14} /> {t.goToExamBtn}
+                </Link>
+              </div>
+            </div>
+          )}
 
           {(selectedPost.applicationFeeEn || selectedPost.ageLimitEn || selectedPost.selectionProcessEn) && (
             <div className="article-facts-grid">
@@ -356,6 +426,7 @@ export default function ExamUpdatesView({
           {filteredPosts.map((p) => {
             const tag = postCategoryTag(p.category);
             const statusLabel = lang === "hi" ? p.statusBadgeHi : p.statusBadgeEn;
+            const examTarget = resolveExamTarget(p.examId);
             return (
               <article className="card update-card" key={p.id}>
                 <div className="update-card-top">
@@ -374,7 +445,24 @@ export default function ExamUpdatesView({
                     {t.readFullGuide} <ArrowRight size={14} />
                   </Link>
                   <div className="update-card-actions">
-                    {p.examId && (
+                    {examTarget && (
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        disabled={busy}
+                        onClick={() =>
+                          onStartExamPractice ? onStartExamPractice(examTarget.exam) : openConfig(examTarget.exam.id)
+                        }
+                      >
+                        <Play size={13} /> {t.startExamPracticeBtn}: {examTarget.exam.name}
+                      </button>
+                    )}
+                    {examTarget && (
+                      <Link href={examTarget.href} prefetch={false} className="btn btn-outline btn-sm">
+                        <BookOpen size={13} /> {t.goToExamBtn}
+                      </Link>
+                    )}
+                    {!examTarget && p.examId && (
                       <button type="button" className="btn btn-outline btn-sm" onClick={() => openConfig(p.examId ?? "")}>
                         <Play size={13} /> {t.practiceExamCta}
                       </button>

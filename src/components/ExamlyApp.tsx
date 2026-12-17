@@ -341,6 +341,7 @@ export default function ExamlyApp({
   });
   const [postForm, setPostForm] = useState<PostFormState>({
     examId: "",
+    slug: "",
     category: "latest_jobs",
     organizationEn: "",
     organizationHi: "",
@@ -364,6 +365,13 @@ export default function ExamlyApp({
     statusBadgeHi: "",
     applyDeadline: "",
     examDateLabel: "",
+    seoTitle: "",
+    seoDescription: "",
+    seoKeywords: "",
+    featured: false,
+    importantDates: [],
+    vacancyBreakdown: [],
+    syllabus: [],
   });
   const [upiForm, setUpiForm] = useState(() => ({
     upiVpa: initialData?.upiSettings?.upiVpa ?? "allindiamocktest@upi",
@@ -940,6 +948,9 @@ export default function ExamlyApp({
             }),
           };
         }),
+        seoTitle: p.seoTitle ?? null,
+        seoDescription: p.seoDescription ?? null,
+        seoKeywords: Array.isArray(p.seoKeywords) ? p.seoKeywords : [],
         featured: p.featured,
         publishedAt: p.publishedAt,
       });
@@ -3339,6 +3350,8 @@ export default function ExamlyApp({
               }}
               sharePost={sharePost}
               openConfig={openConfig}
+              onStartExamPractice={(exam) => void startQuickExamPractice(exam)}
+              exams={mergedExams}
               postCategoryTag={postCategoryTag}
             />
           )}
