@@ -403,6 +403,69 @@ function parseJsonSafe<T>(rawText: string): Partial<T> {
 }
 
 const ALLOWED_POST_CATS = ["latest_jobs", "admit_card", "result", "answer_key", "syllabus"] as const;
+const EXAM_POST_PRIMARY_MODEL = "gemini-3.5-flash-lite";
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function classifyGeminiError(err: unknown): {
+  status: number;
+  retryable: boolean;
+  message: string;
+} {
+  const rawMsg = err instanceof Error ? err.message : String(err ?? "AI service unavailable.");
+  const statusProp =
+    err && typeof err === "object" && "status" in err && typeof (err as { status?: unknown }).status === "number"
+      ? (err as { status: number }).status
+      : 0;
+
+  let parsedMsg = rawMsg;
+  let parsedCode = statusProp;
+  try {
+    const jsonMatch = rawMsg.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      const parsed = JSON.parse(jsonMatch[0]) as { error?: { code?: number; message?: string; status?: string } };
+      if (parsed.error?.message) parsedMsg = parsed.error.message;
+      if (typeof parsed.error?.code === "number") parsedCode = parsed.error.code;
+    }
+  } catch {
+    // Keep raw message when not JSON
+  }
+
+  const lower = `${rawMsg} ${parsedMsg}`.toLowerCase();
+  const isRateLimit =
+    parsedCode === 429 ||
+    lower.includes("429") ||
+    lower.includes("resource_exhausted") ||
+    lower.includes("quota");
+  const isHighDemand =
+    parsedCode === 503 ||
+    lower.includes("503") ||
+    lower.includes("unavailable") ||
+    lower.includes("high demand") ||
+    lower.includes("overloaded");
+
+  if (isRateLimit) {
+    return {
+      status: 429,
+      retryable: true,
+      message: `Gemini API rate/quota limit (429) on EXAM_POST_GEMINI_API_KEY: ${parsedMsg}`,
+    };
+  }
+  if (isHighDemand) {
+    return {
+      status: 503,
+      retryable: true,
+      message: `Gemini model temporarily overloaded (503): ${parsedMsg}`,
+    };
+  }
+  return {
+    status: parsedCode >= 400 && parsedCode < 600 ? parsedCode : 500,
+    retryable: parsedCode === 500 || parsedCode === 502 || parsedCode === 504,
+    message: parsedMsg,
+  };
+}
 
 export async function generateAdminExamPost({
   prompt,
@@ -416,7 +479,7 @@ export async function generateAdminExamPost({
   category?: string;
   examName?: string;
   useWebSearch?: boolean;
-}): Promise<{ draft: GeneratedExamPostDraft; sources: GroundedSourceLink[] }> {
+}): Promise<{ draft: GeneratedExamPostDraft; sources: GroundedSourceLink[]; searchFallbackUsed: boolean }> {
   const ai = getExamPostGeminiClient();
 
   const examPostSchema = {
@@ -554,19 +617,56 @@ export async function generateAdminExamPost({
     .filter(Boolean)
     .join("\n\n");
 
-  const interaction = await ai.interactions.create({
-    model: GEMINI_MODEL,
-    input: userPrompt,
-    system_instruction:
-      "You are the Chief Editor of an Indian competitive exam & Sarkari job portal (like Tayari24 / Sarkari Result). You produce accurate, trustworthy, bilingual (English + Hindi) recruitment notifications, admit card alerts, results, answer keys, and syllabus guides optimized for Google Search SEO.",
-    tools: useWebSearch ? [{ type: "google_search" }] : undefined,
-    response_format: {
-      type: "text",
-      mime_type: "application/json",
-      schema: examPostSchema,
-    },
-    store: false,
-  });
+  const attempts: Array<{ model: string; useSearch: boolean }> = useWebSearch
+    ? [
+        { model: EXAM_POST_PRIMARY_MODEL, useSearch: true },
+        { model: EXAM_POST_PRIMARY_MODEL, useSearch: false },
+        { model: GEMINI_MODEL, useSearch: false },
+      ]
+    : [
+        { model: EXAM_POST_PRIMARY_MODEL, useSearch: false },
+        { model: GEMINI_MODEL, useSearch: false },
+      ];
+
+  let interaction: Awaited<ReturnType<typeof ai.interactions.create>> | null = null;
+  let lastClassified: { status: number; retryable: boolean; message: string } | null = null;
+  let searchFallbackUsed = false;
+
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
+    try {
+      interaction = await ai.interactions.create({
+        model: attempt.model,
+        input: userPrompt,
+        system_instruction:
+          "You are the Chief Editor of an Indian competitive exam & Sarkari job portal (like Tayari24 / Sarkari Result). You produce accurate, trustworthy, bilingual (English + Hindi) recruitment notifications, admit card alerts, results, answer keys, and syllabus guides optimized for Google Search SEO.",
+        tools: attempt.useSearch ? [{ type: "google_search" }] : undefined,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: examPostSchema,
+        },
+        store: false,
+      });
+      searchFallbackUsed = useWebSearch && !attempt.useSearch;
+      break;
+    } catch (err) {
+      const classified = classifyGeminiError(err);
+      lastClassified = classified;
+      if (!classified.retryable || i === attempts.length - 1) {
+        const finalErr = new Error(classified.message) as Error & { httpStatus?: number };
+        finalErr.httpStatus = classified.status;
+        throw finalErr;
+      }
+      await waitMs(600);
+    }
+  }
+
+  if (!interaction) {
+    const fallbackErr = new Error(lastClassified?.message || "Gemini service unavailable.") as Error & { httpStatus?: number };
+    fallbackErr.httpStatus = lastClassified?.status || 503;
+    throw fallbackErr;
+  }
 
   const parsed = parseJsonSafe<GeneratedExamPostDraft>(interaction.output_text ?? "{}");
 
@@ -665,6 +765,6 @@ export async function generateAdminExamPost({
       : [],
   };
 
-  return { draft, sources };
+  return { draft, sources, searchFallbackUsed };
 }
 

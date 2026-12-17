@@ -211,7 +211,7 @@ export async function POST(request: NextRequest) {
       const examName = String(body.examName ?? "").trim();
       const useWebSearch = body.useWebSearch !== false;
 
-      const { draft, sources } = await generateAdminExamPost({
+      const { draft, sources, searchFallbackUsed } = await generateAdminExamPost({
         prompt: prompt || `Create a structured exam update from the provided notification details.`,
         sourceText,
         category,
@@ -219,7 +219,7 @@ export async function POST(request: NextRequest) {
         useWebSearch,
       });
 
-      return NextResponse.json({ draft, sources });
+      return NextResponse.json({ draft, sources, searchFallbackUsed });
     }
 
     return err("Unsupported AI action.", 400);
@@ -244,7 +244,17 @@ export async function POST(request: NextRequest) {
       }
       console.error(e);
       const msg = e instanceof Error ? e.message : "AI service unavailable.";
-      const status = msg.includes("fair-usage limit") ? 429 : (msg.includes("GEMINI_API_KEY") || msg.includes("EXAM_POST_GEMINI_API_KEY")) ? 503 : 500;
+      const explicitStatus =
+        e && typeof e === "object" && "httpStatus" in e && typeof (e as { httpStatus?: unknown }).httpStatus === "number"
+          ? (e as { httpStatus: number }).httpStatus
+          : 0;
+      const status =
+        explicitStatus ||
+        (msg.includes("fair-usage limit") || msg.includes("(429)")
+          ? 429
+          : msg.includes("GEMINI_API_KEY") || msg.includes("EXAM_POST_GEMINI_API_KEY") || msg.includes("(503)")
+          ? 503
+          : 500);
       return err(msg, status);
     }
   });

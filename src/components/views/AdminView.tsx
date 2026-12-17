@@ -763,6 +763,7 @@ export default function AdminView({
           syllabus?: PostFormState["syllabus"];
         };
         sources?: Array<{ title: string; url: string }>;
+        searchFallbackUsed?: boolean;
       };
       if (!res.ok || !json.draft) {
         throw new Error(json.error || "Failed to generate AI exam post.");
@@ -813,7 +814,11 @@ export default function AdminView({
         syllabus: Array.isArray(d.syllabus) ? d.syllabus : [],
       }));
       setAiPostSources(Array.isArray(json.sources) ? json.sources : []);
-      setNotice("AI bilingual SEO draft generated! Review the fields below and click Publish update.");
+      setNotice(
+        json.searchFallbackUsed
+          ? "AI bilingual SEO draft generated (without live web search due to Search Grounding quota). Please verify official dates/URL before publishing."
+          : "AI bilingual SEO draft generated! Review the fields below and click Publish update."
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "AI generation failed.");
     } finally {
