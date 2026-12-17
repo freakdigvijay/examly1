@@ -101,10 +101,10 @@ export default function ExamUpdatesView({
     return (
       <div className="article-wrap">
         <div className="article-topbar">
-          <Link href="/latest-job-updates" prefetch={false} className="btn btn-outline btn-sm" onClick={() => setSelectedPost(null)}>
+          <Link href="/latest-job-updates" prefetch={false} className="btn btn-outline btn-sm article-back-btn" onClick={() => setSelectedPost(null)}>
             <ChevronLeft size={16} /> {t.backToUpdates}
           </Link>
-          <div className="heading-actions">
+          <div className="article-topbar-actions">
             <button type="button" className="btn btn-outline btn-sm" onClick={() => void sharePost(selectedPost)}>
               <Share2 size={14} /> {t.sharePost}
             </button>
@@ -117,12 +117,12 @@ export default function ExamUpdatesView({
               </a>
             )}
             {selectedExamTarget && (
-              <Link href={selectedExamTarget.href} prefetch={false} className="btn btn-outline btn-sm">
-                <BookOpen size={14} /> {t.goToExamBtn}: {selectedExamTarget.exam.name}
+              <Link href={selectedExamTarget.href} prefetch={false} className="btn btn-outline btn-sm article-exam-link">
+                <BookOpen size={14} /> <span className="btn-truncate">{t.goToExamBtn}: {selectedExamTarget.exam.name}</span>
               </Link>
             )}
             {selectedPost.examId && (
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => openConfig(selectedPost.examId ?? "")}>
+              <button type="button" className="btn btn-primary btn-sm article-practice-btn" onClick={() => openConfig(selectedPost.examId ?? "")}>
                 <Play size={14} /> {t.practiceExamCta}
               </button>
             )}
@@ -149,34 +149,21 @@ export default function ExamUpdatesView({
           <div className="update-meta-grid article-meta-spacer tabular-nums">
             <div className="update-meta-item"><small>{t.vacanciesLabel}</small><strong>{selectedPost.vacancies}</strong></div>
             <div className="update-meta-item"><small>{t.deadlineLabel}</small><strong>{selectedPost.applyDeadline}</strong></div>
-            <div className="update-meta-item"><small>{t.eligibilityLabel}</small><strong>{lang === "hi" ? selectedPost.eligibilityHi : selectedPost.eligibilityEn}</strong></div>
+            <div className="update-meta-item update-meta-item-wide"><small>{t.eligibilityLabel}</small><strong>{lang === "hi" ? selectedPost.eligibilityHi : selectedPost.eligibilityEn}</strong></div>
           </div>
 
           {selectedExamTarget && (
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "14px",
-                flexWrap: "wrap",
-                padding: "14px 16px",
-                marginBottom: "16px",
-                borderRadius: "12px",
-                border: "1px solid rgba(72, 104, 237, 0.25)",
-                background: "rgba(72, 104, 237, 0.06)",
-              }}
-            >
-              <div>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px" }}>
-                  <BookOpen size={15} color="#4868ed" />
-                  <strong style={{ fontSize: "14px" }}>
+            <div className="linked-exam-callout">
+              <div className="linked-exam-callout-copy">
+                <div className="linked-exam-callout-title">
+                  <BookOpen size={16} />
+                  <strong>
                     {t.practiceLinkedExamTitle}: {selectedExamTarget.exam.name}
                   </strong>
                 </div>
-                <p style={{ margin: 0, fontSize: "12px", color: "var(--muted)" }}>{t.practiceLinkedExamDesc}</p>
+                <p>{t.practiceLinkedExamDesc}</p>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <div className="linked-exam-callout-actions">
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
@@ -187,7 +174,7 @@ export default function ExamUpdatesView({
                       : openConfig(selectedExamTarget.exam.id)
                   }
                 >
-                  <Play size={14} /> {t.startExamPracticeBtn}: {selectedExamTarget.exam.name}
+                  <Play size={14} /> <span className="btn-truncate">{t.startExamPracticeBtn}: {selectedExamTarget.exam.name}</span>
                 </button>
                 <Link href={selectedExamTarget.href} prefetch={false} className="btn btn-outline btn-sm">
                   <BookOpen size={14} /> {t.goToExamBtn}
@@ -211,7 +198,7 @@ export default function ExamUpdatesView({
                 </div>
               )}
               {selectedPost.selectionProcessEn && (
-                <div className="article-fact-box">
+                <div className="article-fact-box article-fact-box-wide">
                   <small>{t.selectionLabel}</small>
                   <strong>{lang === "hi" ? (selectedPost.selectionProcessHi || selectedPost.selectionProcessEn) : selectedPost.selectionProcessEn}</strong>
                 </div>
@@ -270,13 +257,13 @@ export default function ExamUpdatesView({
                 <tbody>
                   {selectedPost.vacancyBreakdown.map((v, i) => (
                     <tr key={i}>
-                      <td>
+                      <td data-label={t.postColumn}>
                         <strong>{lang === "hi" ? v.postHi : v.postEn}</strong>
                         {bilingualReader && <span className="bilingual-sub">{lang === "hi" ? v.postEn : v.postHi}</span>}
                       </td>
-                      <td><span className="tag success">{v.count}</span></td>
-                      <td>
-                        {lang === "hi" ? v.eligibilityHi : v.eligibilityEn}
+                      <td data-label={t.countColumn}><span className="tag success">{v.count}</span></td>
+                      <td data-label={t.eligibilityColumn}>
+                        <span>{lang === "hi" ? v.eligibilityHi : v.eligibilityEn}</span>
                         {bilingualReader && <span className="bilingual-sub">{lang === "hi" ? v.eligibilityEn : v.eligibilityHi}</span>}
                       </td>
                     </tr>
@@ -321,12 +308,43 @@ export default function ExamUpdatesView({
             ))}
           </section>
         )}
+
+        {selectedPost.faqs && selectedPost.faqs.length > 0 && (
+          <section className="card section-card">
+            <div className="card-heading">
+              <div><h2>{lang === "hi" ? "अक्सर पूछे जाने वाले प्रश्न (FAQ)" : "Frequently Asked Questions (FAQ)"}</h2></div>
+              <span className="tiny-icon indigo"><BookOpen size={18} /></span>
+            </div>
+            <div className="post-faq-list">
+              {selectedPost.faqs.map((fq, idx) => (
+                <details className="post-faq-item" key={idx} open={idx === 0}>
+                  <summary className="post-faq-summary">
+                    <span>{lang === "hi" ? (fq.questionHi || fq.questionEn) : fq.questionEn}</span>
+                    {bilingualReader && (
+                      <small className="bilingual-sub">
+                        {lang === "hi" ? fq.questionEn : (fq.questionHi || fq.questionEn)}
+                      </small>
+                    )}
+                  </summary>
+                  <div className="post-faq-answer">
+                    <p>{lang === "hi" ? (fq.answerHi || fq.answerEn) : fq.answerEn}</p>
+                    {bilingualReader && (
+                      <p className="bilingual-sub">
+                        {lang === "hi" ? fq.answerEn : (fq.answerHi || fq.answerEn)}
+                      </p>
+                    )}
+                  </div>
+                </details>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
     );
   }
 
   return (
-    <>
+    <div className="exam-updates-page">
       <PageHeading
         eyebrow={t.updatesEyebrow}
         title={t.updatesTitle}
@@ -354,8 +372,8 @@ export default function ExamUpdatesView({
             <div className="tayari-board-list">
               {board.items.slice(0, 4).map((p) => (
                 <Link key={p.id} href={`/latest-job-updates/${p.slug}`} prefetch={false} className="tayari-board-link">
-                  <span>
-                    {lang === "hi" ? p.titleHi.slice(0, 54) : p.titleEn.slice(0, 54)}…
+                  <span className="tayari-board-copy">
+                    <span className="tayari-board-title">{lang === "hi" ? p.titleHi : p.titleEn}</span>
                     <small>{lang === "hi" ? p.organizationHi : p.organizationEn} · {p.vacancies}</small>
                   </span>
                   <span className="tayari-status">{(lang === "hi" ? p.statusBadgeHi : p.statusBadgeEn) || p.applyDeadline}</span>
@@ -407,13 +425,13 @@ export default function ExamUpdatesView({
       </section>
 
       <div className="updates-toolbar">
-        <div className="updates-tabs">
-          <button className={`updates-tab ${postFilter === "all" ? "active" : ""}`} onClick={() => setPostFilter("all")}>{t.filterAll}</button>
-          <button className={`updates-tab ${postFilter === "latest_jobs" ? "active" : ""}`} onClick={() => setPostFilter("latest_jobs")}>{t.filterLatestJobs}</button>
-          <button className={`updates-tab ${postFilter === "admit_card" ? "active" : ""}`} onClick={() => setPostFilter("admit_card")}>{t.filterAdmitCard}</button>
-          <button className={`updates-tab ${postFilter === "result" ? "active" : ""}`} onClick={() => setPostFilter("result")}>{t.filterResult}</button>
-          <button className={`updates-tab ${postFilter === "answer_key" ? "active" : ""}`} onClick={() => setPostFilter("answer_key")}>{t.filterAnswerKey}</button>
-          <button className={`updates-tab ${postFilter === "syllabus" ? "active" : ""}`} onClick={() => setPostFilter("syllabus")}>{t.filterSyllabus}</button>
+        <div className="updates-tabs" role="tablist" aria-label="Exam update categories">
+          <button type="button" className={`updates-tab ${postFilter === "all" ? "active" : ""}`} onClick={() => setPostFilter("all")}>{t.filterAll}</button>
+          <button type="button" className={`updates-tab ${postFilter === "latest_jobs" ? "active" : ""}`} onClick={() => setPostFilter("latest_jobs")}>{t.filterLatestJobs}</button>
+          <button type="button" className={`updates-tab ${postFilter === "admit_card" ? "active" : ""}`} onClick={() => setPostFilter("admit_card")}>{t.filterAdmitCard}</button>
+          <button type="button" className={`updates-tab ${postFilter === "result" ? "active" : ""}`} onClick={() => setPostFilter("result")}>{t.filterResult}</button>
+          <button type="button" className={`updates-tab ${postFilter === "answer_key" ? "active" : ""}`} onClick={() => setPostFilter("answer_key")}>{t.filterAnswerKey}</button>
+          <button type="button" className={`updates-tab ${postFilter === "syllabus" ? "active" : ""}`} onClick={() => setPostFilter("syllabus")}>{t.filterSyllabus}</button>
         </div>
         <div className="explore-search">
           <Search size={18} />
@@ -438,23 +456,23 @@ export default function ExamUpdatesView({
                 <div className="update-meta-grid tabular-nums">
                   <div className="update-meta-item"><small>{t.vacanciesLabel}</small><strong>{p.vacancies}</strong></div>
                   <div className="update-meta-item"><small>{t.deadlineLabel}</small><strong>{p.applyDeadline}</strong></div>
-                  <div className="update-meta-item"><small>{t.examDateLabel}</small><strong>{p.examDateLabel}</strong></div>
+                  <div className="update-meta-item update-meta-item-wide"><small>{t.examDateLabel}</small><strong>{p.examDateLabel}</strong></div>
                 </div>
                 <div className="update-card-footer">
-                  <Link href={`/latest-job-updates/${p.slug}`} prefetch={false} className="btn btn-primary btn-sm">
+                  <Link href={`/latest-job-updates/${p.slug}`} prefetch={false} className="btn btn-primary btn-sm update-card-read">
                     {t.readFullGuide} <ArrowRight size={14} />
                   </Link>
                   <div className="update-card-actions">
                     {examTarget && (
                       <button
                         type="button"
-                        className="btn btn-outline btn-sm"
+                        className="btn btn-outline btn-sm update-action-practice"
                         disabled={busy}
                         onClick={() =>
                           onStartExamPractice ? onStartExamPractice(examTarget.exam) : openConfig(examTarget.exam.id)
                         }
                       >
-                        <Play size={13} /> {t.startExamPracticeBtn}: {examTarget.exam.name}
+                        <Play size={13} /> <span className="btn-truncate">{t.startExamPracticeBtn}: {examTarget.exam.name}</span>
                       </button>
                     )}
                     {examTarget && (
@@ -463,7 +481,7 @@ export default function ExamUpdatesView({
                       </Link>
                     )}
                     {!examTarget && p.examId && (
-                      <button type="button" className="btn btn-outline btn-sm" onClick={() => openConfig(p.examId ?? "")}>
+                      <button type="button" className="btn btn-outline btn-sm update-action-practice" onClick={() => openConfig(p.examId ?? "")}>
                         <Play size={13} /> {t.practiceExamCta}
                       </button>
                     )}
@@ -484,6 +502,6 @@ export default function ExamUpdatesView({
       ) : (
         <Empty text={lang === "hi" ? "कोई परीक्षा समाचार नहीं मिला।" : "No exam updates matched your filter."} />
       )}
-    </>
+    </div>
   );
 }

@@ -34,6 +34,7 @@ import {
   Shield,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Tag,
   Trash2,
   Upload,
@@ -83,6 +84,7 @@ export type AdminFormState = {
 };
 
 export type PostFormState = {
+  id?: string;
   examId: string;
   slug: string;
   category: string;
@@ -111,6 +113,10 @@ export type PostFormState = {
   seoTitle: string;
   seoDescription: string;
   seoKeywords: string;
+  focusKeyword?: string;
+  canonicalUrl?: string;
+  ogImage?: string;
+  noIndex?: boolean;
   featured: boolean;
   importantDates: Array<{ labelEn: string; labelHi: string; dateEn: string; dateHi: string }>;
   vacancyBreakdown: Array<{ postEn: string; postHi: string; count: string; eligibilityEn: string; eligibilityHi: string }>;
@@ -119,6 +125,7 @@ export type PostFormState = {
     stageHi: string;
     subjects: Array<{ nameEn: string; nameHi: string; marks: string; topicsEn: string[]; topicsHi: string[] }>;
   }>;
+  faqs?: Array<{ questionEn: string; questionHi: string; answerEn: string; answerHi: string }>;
 };
 
 type QuestionBankFormState = {
@@ -658,6 +665,10 @@ export default function AdminView({
   const [aiPostUseWebSearch, setAiPostUseWebSearch] = useState(true);
   const [aiPostBusy, setAiPostBusy] = useState(false);
   const [aiPostSources, setAiPostSources] = useState<Array<{ title: string; url: string }>>([]);
+  const [postListSearch, setPostListSearch] = useState("");
+  const [postListCategory, setPostListCategory] = useState("all");
+  const [structuredSectionTab, setStructuredSectionTab] = useState<"seo" | "dates" | "vacancies" | "faqs">("seo");
+  const postEditorRef = useRef<HTMLDivElement | null>(null);
 
   const toPostSlug = (raw: string) =>
     raw
@@ -670,6 +681,7 @@ export default function AdminView({
 
   const resetPostForm = () => {
     setPostForm({
+      id: "",
       examId: "",
       slug: "",
       category: "latest_jobs",
@@ -698,12 +710,152 @@ export default function AdminView({
       seoTitle: "",
       seoDescription: "",
       seoKeywords: "",
+      focusKeyword: "",
+      canonicalUrl: "",
+      ogImage: "",
+      noIndex: false,
       featured: false,
       importantDates: [],
       vacancyBreakdown: [],
       syllabus: [],
+      faqs: [],
     });
     setAiPostSources([]);
+  };
+
+  const startEditPost = (p: ExamPost) => {
+    setPostForm({
+      id: p.id,
+      examId: p.examId ?? "",
+      slug: p.slug || toPostSlug(p.titleEn),
+      category: p.category || "latest_jobs",
+      organizationEn: p.organizationEn || "",
+      organizationHi: p.organizationHi || "",
+      titleEn: p.titleEn || "",
+      titleHi: p.titleHi || "",
+      summaryEn: p.summaryEn || "",
+      summaryHi: p.summaryHi || "",
+      bodyEn: p.bodyEn || "",
+      bodyHi: p.bodyHi || "",
+      vacancies: p.vacancies || "",
+      eligibilityEn: p.eligibilityEn || "",
+      eligibilityHi: p.eligibilityHi || "",
+      applicationFeeEn: p.applicationFeeEn ?? "",
+      applicationFeeHi: p.applicationFeeHi ?? "",
+      ageLimitEn: p.ageLimitEn ?? "",
+      ageLimitHi: p.ageLimitHi ?? "",
+      selectionProcessEn: p.selectionProcessEn ?? "",
+      selectionProcessHi: p.selectionProcessHi ?? "",
+      officialUrl: p.officialUrl ?? "",
+      statusBadgeEn: p.statusBadgeEn ?? "",
+      statusBadgeHi: p.statusBadgeHi ?? "",
+      applyDeadline: p.applyDeadline || "",
+      examDateLabel: p.examDateLabel || "",
+      seoTitle: p.seoTitle ?? "",
+      seoDescription: p.seoDescription ?? "",
+      seoKeywords: Array.isArray(p.seoKeywords) ? p.seoKeywords.join(", ") : "",
+      focusKeyword: p.focusKeyword ?? "",
+      canonicalUrl: p.canonicalUrl ?? "",
+      ogImage: p.ogImage ?? "",
+      noIndex: Boolean(p.noIndex),
+      featured: Boolean(p.featured),
+      importantDates: (p.importantDates ?? []).map((d) => ({ ...d })),
+      vacancyBreakdown: (p.vacancyBreakdown ?? []).map((v) => ({ ...v })),
+      syllabus: (p.syllabus ?? []).map((st) => ({
+        ...st,
+        subjects: (st.subjects ?? []).map((sub) => ({
+          ...sub,
+          topicsEn: [...(sub.topicsEn ?? [])],
+          topicsHi: [...(sub.topicsHi ?? [])],
+        })),
+      })),
+      faqs: (p.faqs ?? []).map((fq) => ({ ...fq })),
+    });
+    setAiPostSources([]);
+    setNotice(`Editing "${p.titleEn}". Update details or SEO fields below and click Save Changes.`);
+    postEditorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const autoFillSeoFromPost = () => {
+    const title = postForm.titleEn.trim();
+    if (!title) {
+      setError("Enter an English title first so SEO fields can be generated.");
+      return;
+    }
+    const org = postForm.organizationEn.trim();
+    const catLabel =
+      postForm.category === "admit_card"
+        ? "Admit Card"
+        : postForm.category === "result"
+        ? "Result"
+        : postForm.category === "answer_key"
+        ? "Answer Key"
+        : postForm.category === "syllabus"
+        ? "Syllabus"
+        : "Notification";
+    const linkedExam = data.exams.find((e) => e.id === postForm.examId);
+    const shortTitle = title.length <= 58 ? title : `${title.slice(0, 55).trim()}...`;
+    const vacPart = postForm.vacancies.trim() ? `${postForm.vacancies.trim()}, ` : "";
+    const deadlinePart = postForm.applyDeadline.trim() ? `Apply / Status: ${postForm.applyDeadline.trim()}. ` : "";
+    const eligPart = postForm.eligibilityEn.trim() ? `Eligibility: ${postForm.eligibilityEn.trim()}. ` : "";
+    const rawDesc = `Check ${title} details — ${vacPart}${eligPart}${deadlinePart}Read full bilingual syllabus & practice free mock tests.`;
+    const seoDesc = rawDesc.length <= 158 ? rawDesc : `${rawDesc.slice(0, 155).trim()}...`;
+    const focus = (linkedExam?.name ? `${linkedExam.name} ${catLabel}` : title.split(/[:|–-]/)[0]).trim().slice(0, 60);
+    const kwList = Array.from(
+      new Set(
+        [
+          focus,
+          org,
+          `${org} ${catLabel}`.trim(),
+          linkedExam?.name || "",
+          linkedExam ? `${linkedExam.name} mock test` : "",
+          "latest government exam updates",
+          "sarkari exam syllabus",
+        ]
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
+    setPostForm((prev) => ({
+      ...prev,
+      slug: prev.slug.trim() || toPostSlug(title),
+      seoTitle: shortTitle,
+      seoDescription: seoDesc,
+      focusKeyword: prev.focusKeyword?.trim() || focus,
+      seoKeywords: kwList.join(", "),
+    }));
+    setNotice("SEO title, description, focus keyword, and keywords auto-filled from article.");
+  };
+
+  const generateStarterFaqs = () => {
+    const title = postForm.titleEn.trim() || "this exam update";
+    const titleHi = postForm.titleHi.trim() || title;
+    const starter: Array<{ questionEn: string; questionHi: string; answerEn: string; answerHi: string }> = [
+      {
+        questionEn: `What is the last date or status for ${title}?`,
+        questionHi: `${titleHi} की अंतिम तिथि या स्थिति क्या है?`,
+        answerEn: `${postForm.applyDeadline.trim() || "Check the official portal for dates."} Exam window: ${postForm.examDateLabel.trim() || "Upcoming"}.`,
+        answerHi: `${postForm.applyDeadline.trim() || "आधिकारिक पोर्टल देखें।"} परीक्षा समय: ${postForm.examDateLabel.trim() || "आगामी"}।`,
+      },
+      {
+        questionEn: `What is the eligibility criteria and total vacancies for ${title}?`,
+        questionHi: `${titleHi} के लिए पात्रता और कुल पद कितने हैं?`,
+        answerEn: `Total vacancies: ${postForm.vacancies.trim() || "As per notification"}. Eligibility: ${postForm.eligibilityEn.trim() || "See official notification"}. Age limit: ${postForm.ageLimitEn.trim() || "As per govt rules"}.`,
+        answerHi: `कुल पद: ${postForm.vacancies.trim() || "अधिसूचना के अनुसार"}। योग्यता: ${postForm.eligibilityHi.trim() || postForm.eligibilityEn.trim() || "आधिकारिक अधिसूचना देखें"}।`,
+      },
+      {
+        questionEn: `What is the selection process and how to prepare for ${title}?`,
+        questionHi: `${titleHi} की चयन प्रक्रिया क्या है और तैयारी कैसे करें?`,
+        answerEn: `Selection involves ${postForm.selectionProcessEn.trim() || "written CBT / merit evaluation"}. Practice bilingual mock tests and review the syllabus above on AllIndiamocktest.`,
+        answerHi: `चयन प्रक्रिया में ${postForm.selectionProcessHi.trim() || postForm.selectionProcessEn.trim() || "लिखित परीक्षा / मेरिट"} शामिल है। AllIndiamocktest पर द्विभाषी मॉक टेस्ट का अभ्यास करें।`,
+      },
+    ];
+    setPostForm((prev) => ({
+      ...prev,
+      faqs: [...(prev.faqs ?? []), ...starter].slice(0, 10),
+    }));
+    setStructuredSectionTab("faqs");
+    setNotice("3 bilingual FAQ Schema items added! Review or customize them below.");
   };
 
   const handleAiGenerateExamPost = async () => {
@@ -4492,11 +4644,34 @@ export default function AdminView({
 
       {adminTab === "Exam Updates" && (
         <div className="admin-two-col">
-          <div className="card admin-form">
+          <div className="card admin-form" ref={postEditorRef}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", flexWrap: "wrap", marginBottom: "14px" }}>
-              <h2 style={{ margin: 0 }}>Publish Latest Job / Exam Update</h2>
-              <span className="tag blue">SEO + Direct Exam Link Ready</span>
+              <h2 style={{ margin: 0 }}>
+                {postForm.id ? "Edit Exam Update & SEO Settings" : "Publish Latest Job / Exam Update"}
+              </h2>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                {postForm.id && (
+                  <button type="button" className="btn btn-outline btn-sm" onClick={resetPostForm}>
+                    <X size={13} /> Cancel Edit
+                  </button>
+                )}
+                <span className={`tag ${postForm.id ? "warning" : "info"}`}>
+                  {postForm.id ? "Editing Existing Article" : "SEO + Direct Exam Link Ready"}
+                </span>
+              </div>
             </div>
+
+            {postForm.id && (
+              <div className="admin-editing-banner">
+                <div>
+                  <strong>Editing: {postForm.titleEn || "Untitled Article"}</strong>
+                  <small>Changes update the live SEO article, Google JSON-LD schema, and sitemap.</small>
+                </div>
+                <Link href={`/latest-job-updates/${toPostSlug(postForm.slug || postForm.titleEn)}`} prefetch={false} className="btn btn-outline btn-sm">
+                  <Eye size={13} /> View Live
+                </Link>
+              </div>
+            )}
 
             {/* Dedicated AI Latest Exam Post Generator (isolated EXAM_POST_GEMINI_API_KEY) */}
             <div
@@ -4613,11 +4788,11 @@ export default function AdminView({
                     />
                   </label>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", fontSize: "12px", color: "var(--muted)" }}>
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
-                      <Link2 size={13} /> URL: <code>/latest-job-updates/{previewSlug}</code>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", minWidth: 0, maxWidth: "100%", overflowWrap: "anywhere" }}>
+                      <Link2 size={13} style={{ flex: "none" }} /> URL: <code style={{ wordBreak: "break-all" }}>/latest-job-updates/{previewSlug}</code>
                     </span>
                     {linkedExam && (
-                      <Link href={`/exams/${linkedExam.slug || toPostSlug(linkedExam.name)}`} prefetch={false} className="text-action" style={{ fontSize: "12px" }}>
+                      <Link href={`/exams/${linkedExam.slug || toPostSlug(linkedExam.name)}`} prefetch={false} className="text-action" style={{ fontSize: "12px", overflowWrap: "anywhere" }}>
                         Linked exam: <strong>{linkedExam.name}</strong> (/exams/{linkedExam.slug || toPostSlug(linkedExam.name)})
                       </Link>
                     )}
@@ -4643,50 +4818,478 @@ export default function AdminView({
             </div>
             <div className="field-grid">
               <label className="field"><span>Application Fee (EN)</span><input placeholder="e.g. Gen: ₹100 · SC/ST: ₹0" value={postForm.applicationFeeEn} onChange={(e) => setPostForm((f) => ({ ...f, applicationFeeEn: e.target.value }))} /></label>
+              <label className="field"><span>आवेदन शुल्क (हिंदी)</span><input placeholder="जैसे: सामान्य ₹100 · SC/ST ₹0" value={postForm.applicationFeeHi} onChange={(e) => setPostForm((f) => ({ ...f, applicationFeeHi: e.target.value }))} /></label>
+            </div>
+            <div className="field-grid">
               <label className="field"><span>Age Limit (EN)</span><input placeholder="e.g. 18–32 Years" value={postForm.ageLimitEn} onChange={(e) => setPostForm((f) => ({ ...f, ageLimitEn: e.target.value }))} /></label>
+              <label className="field"><span>आयु सीमा (हिंदी)</span><input placeholder="जैसे: 18–32 वर्ष" value={postForm.ageLimitHi} onChange={(e) => setPostForm((f) => ({ ...f, ageLimitHi: e.target.value }))} /></label>
             </div>
             <div className="field-grid">
               <label className="field"><span>Selection Process (EN)</span><input placeholder="e.g. Tier-I CBT → Tier-II CBT → DV" value={postForm.selectionProcessEn} onChange={(e) => setPostForm((f) => ({ ...f, selectionProcessEn: e.target.value }))} /></label>
-              <label className="field"><span>Official URL (https://)</span><input placeholder="https://ssc.gov.in" value={postForm.officialUrl} onChange={(e) => setPostForm((f) => ({ ...f, officialUrl: e.target.value }))} /></label>
+              <label className="field"><span>चयन प्रक्रिया (हिंदी)</span><input placeholder="जैसे: टियर-1 परीक्षा → टियर-2 → दस्तावेज़ सत्यापन" value={postForm.selectionProcessHi} onChange={(e) => setPostForm((f) => ({ ...f, selectionProcessHi: e.target.value }))} /></label>
             </div>
             <div className="field-grid">
+              <label className="field"><span>Official URL (https://)</span><input placeholder="https://ssc.gov.in" value={postForm.officialUrl} onChange={(e) => setPostForm((f) => ({ ...f, officialUrl: e.target.value }))} /></label>
               <label className="field"><span>Status Label (EN)</span><input placeholder="e.g. Apply Online Open" value={postForm.statusBadgeEn} onChange={(e) => setPostForm((f) => ({ ...f, statusBadgeEn: e.target.value }))} /></label>
-              <label className="field"><span>स्थिति लेबल (हिंदी)</span><input placeholder="जैसे: आवेदन शुरू" value={postForm.statusBadgeHi} onChange={(e) => setPostForm((f) => ({ ...f, statusBadgeHi: e.target.value }))} /></label>
             </div>
+            <label className="field"><span>स्थिति लेबल (हिंदी)</span><input placeholder="जैसे: आवेदन शुरू" value={postForm.statusBadgeHi} onChange={(e) => setPostForm((f) => ({ ...f, statusBadgeHi: e.target.value }))} /></label>
             <label className="field"><span>Summary (English · 120–160 chars ideal for SEO)</span><textarea rows={2} placeholder="Key details, eligibility, and highlights..." value={postForm.summaryEn} onChange={(e) => setPostForm((f) => ({ ...f, summaryEn: e.target.value }))} /></label>
             <label className="field"><span>सारांश (हिंदी)</span><textarea rows={2} placeholder="मुख्य विवरण, योग्यता और सारांश..." value={postForm.summaryHi} onChange={(e) => setPostForm((f) => ({ ...f, summaryHi: e.target.value }))} /></label>
             <label className="field"><span>Full Article Overview (English)</span><textarea rows={4} placeholder="Complete post details, how to apply, dates & pattern..." value={postForm.bodyEn} onChange={(e) => setPostForm((f) => ({ ...f, bodyEn: e.target.value }))} /></label>
             <label className="field"><span>पूरा विवरण लेख (हिंदी)</span><textarea rows={4} placeholder="संपूर्ण विवरण, आवेदन प्रक्रिया और परीक्षा पैटर्न..." value={postForm.bodyHi} onChange={(e) => setPostForm((f) => ({ ...f, bodyHi: e.target.value }))} /></label>
 
-            <div className="field-grid">
-              <label className="field">
-                <span>SEO Meta Title ({postForm.seoTitle.length}/60)</span>
-                <input
-                  placeholder="Optional concise search title (auto-falls back to Title)"
-                  value={postForm.seoTitle}
-                  onChange={(e) => setPostForm((f) => ({ ...f, seoTitle: e.target.value }))}
-                />
-              </label>
-              <label className="field">
-                <span>SEO Keywords (comma-separated)</span>
-                <input
-                  placeholder="ssc cgl 2026, ssc notification, sarkari exam"
-                  value={postForm.seoKeywords}
-                  onChange={(e) => setPostForm((f) => ({ ...f, seoKeywords: e.target.value }))}
-                />
-              </label>
-            </div>
-            <label className="field">
-              <span>SEO Meta Description ({postForm.seoDescription.length}/160)</span>
-              <textarea
-                rows={2}
-                placeholder="120–160 char meta description shown in Google search snippets..."
-                value={postForm.seoDescription}
-                onChange={(e) => setPostForm((f) => ({ ...f, seoDescription: e.target.value }))}
-              />
-            </label>
+            {/* SEO & Structured Tables Toolkit */}
+            <div className="admin-seo-toolkit">
+              <div className="admin-seo-tabs" role="tablist" aria-label="SEO and structured editors">
+                <button type="button" className={structuredSectionTab === "seo" ? "active" : ""} onClick={() => setStructuredSectionTab("seo")}>
+                  SEO &amp; SERP Preview
+                </button>
+                <button type="button" className={structuredSectionTab === "dates" ? "active" : ""} onClick={() => setStructuredSectionTab("dates")}>
+                  Dates ({postForm.importantDates.length})
+                </button>
+                <button type="button" className={structuredSectionTab === "vacancies" ? "active" : ""} onClick={() => setStructuredSectionTab("vacancies")}>
+                  Vacancies ({postForm.vacancyBreakdown.length})
+                </button>
+                <button type="button" className={structuredSectionTab === "faqs" ? "active" : ""} onClick={() => setStructuredSectionTab("faqs")}>
+                  FAQ Schema ({(postForm.faqs ?? []).length})
+                </button>
+              </div>
 
-            {(postForm.importantDates.length > 0 || postForm.vacancyBreakdown.length > 0 || postForm.syllabus.length > 0) && (
+              {structuredSectionTab === "seo" && (() => {
+                const effectiveSlug = toPostSlug(postForm.slug || postForm.titleEn || "exam-update-slug");
+                const effectiveTitle = (postForm.seoTitle || postForm.titleEn || "Exam Notification Title").trim();
+                const effectiveDesc = (postForm.seoDescription || postForm.summaryEn || "Enter a concise summary or SEO meta description to preview how this article appears on Google.").trim();
+                const focus = (postForm.focusKeyword || "").trim().toLowerCase();
+                const hasFocusInTitle = !focus || effectiveTitle.toLowerCase().includes(focus);
+                const hasFocusInDesc = !focus || effectiveDesc.toLowerCase().includes(focus);
+                const titleLen = (postForm.seoTitle || postForm.titleEn).trim().length;
+                const descLen = (postForm.seoDescription || postForm.summaryEn).trim().length;
+                const kwCount = postForm.seoKeywords.split(",").map((k) => k.trim()).filter(Boolean).length;
+                return (
+                  <div className="admin-seo-pane">
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+                      <strong style={{ fontSize: "12.5px" }}>Search Engine Optimization &amp; Social Cards</strong>
+                      <button type="button" className="btn btn-outline btn-sm" onClick={autoFillSeoFromPost}>
+                        <Sparkles size={13} /> Auto-fill SEO from Article
+                      </button>
+                    </div>
+
+                    <div className="serp-preview" aria-label="Google Search result preview">
+                      <div className="serp-url">allindiamocktest.com › latest-job-updates › {effectiveSlug}</div>
+                      <div className="serp-title">{effectiveTitle} | AllIndiamocktest</div>
+                      <div className="serp-desc">{effectiveDesc}</div>
+                    </div>
+
+                    <div className="seo-checklist tabular-nums">
+                      <span className={titleLen >= 30 && titleLen <= 65 ? "ok" : "warn"}>
+                        Title {titleLen}/60 chars
+                      </span>
+                      <span className={descLen >= 110 && descLen <= 165 ? "ok" : "warn"}>
+                        Meta {descLen}/160 chars
+                      </span>
+                      <span className={kwCount >= 3 ? "ok" : "warn"}>
+                        Keywords: {kwCount}
+                      </span>
+                      {focus && (
+                        <span className={hasFocusInTitle && hasFocusInDesc ? "ok" : "warn"}>
+                          Focus keyword {hasFocusInTitle && hasFocusInDesc ? "matched" : "missing in title/meta"}
+                        </span>
+                      )}
+                      <span className={postForm.examId ? "ok" : "warn"}>
+                        {postForm.examId ? "Exam linked" : "No linked exam"}
+                      </span>
+                      <span className={(postForm.faqs?.length ?? 0) > 0 ? "ok" : "warn"}>
+                        {(postForm.faqs?.length ?? 0) > 0 ? `FAQ Schema (${postForm.faqs?.length})` : "No FAQs yet"}
+                      </span>
+                    </div>
+
+                    <div className="field-grid">
+                      <label className="field">
+                        <span>Focus Keyword</span>
+                        <input
+                          placeholder="e.g. SSC CGL 2026 Notification"
+                          value={postForm.focusKeyword ?? ""}
+                          onChange={(e) => setPostForm((f) => ({ ...f, focusKeyword: e.target.value }))}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>SEO Meta Title ({postForm.seoTitle.length}/60)</span>
+                        <input
+                          placeholder="Optional concise search title (30–60 chars)"
+                          value={postForm.seoTitle}
+                          onChange={(e) => setPostForm((f) => ({ ...f, seoTitle: e.target.value }))}
+                        />
+                      </label>
+                    </div>
+                    <label className="field">
+                      <span>SEO Meta Description ({postForm.seoDescription.length}/160)</span>
+                      <textarea
+                        rows={2}
+                        placeholder="120–160 char meta description shown in Google search snippets..."
+                        value={postForm.seoDescription}
+                        onChange={(e) => setPostForm((f) => ({ ...f, seoDescription: e.target.value }))}
+                      />
+                    </label>
+                    <label className="field">
+                      <span>SEO Keywords (comma-separated)</span>
+                      <input
+                        placeholder="ssc cgl 2026, ssc notification, sarkari exam"
+                        value={postForm.seoKeywords}
+                        onChange={(e) => setPostForm((f) => ({ ...f, seoKeywords: e.target.value }))}
+                      />
+                    </label>
+                    <div className="field-grid">
+                      <label className="field">
+                        <span>Canonical URL Override (Optional)</span>
+                        <input
+                          placeholder={`/latest-job-updates/${effectiveSlug}`}
+                          value={postForm.canonicalUrl ?? ""}
+                          onChange={(e) => setPostForm((f) => ({ ...f, canonicalUrl: e.target.value }))}
+                        />
+                      </label>
+                      <label className="field">
+                        <span>Custom OpenGraph Image URL (Optional)</span>
+                        <input
+                          placeholder="/og-image.png or https://..."
+                          value={postForm.ogImage ?? ""}
+                          onChange={(e) => setPostForm((f) => ({ ...f, ogImage: e.target.value }))}
+                        />
+                      </label>
+                    </div>
+                    <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(postForm.noIndex)}
+                        onChange={(e) => setPostForm((f) => ({ ...f, noIndex: e.target.checked }))}
+                      />
+                      NoIndex Draft (Exclude from Google search indexing &amp; sitemap.xml)
+                    </label>
+                  </div>
+                );
+              })()}
+
+              {structuredSectionTab === "dates" && (
+                <div className="admin-seo-pane">
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+                    <strong style={{ fontSize: "12.5px" }}>Important Dates Table</strong>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() =>
+                        setPostForm((f) => ({
+                          ...f,
+                          importantDates: [...f.importantDates, { labelEn: "", labelHi: "", dateEn: "", dateHi: "" }],
+                        }))
+                      }
+                    >
+                      <Plus size={13} /> Add Date Row
+                    </button>
+                  </div>
+                  {postForm.importantDates.length === 0 ? (
+                    <p style={{ margin: 0, fontSize: "12px", color: "var(--muted)" }}>
+                      No important date rows yet. Add rows for Notification Release, Last Date, Exam Date, or Result Date.
+                    </p>
+                  ) : (
+                    postForm.importantDates.map((d, idx) => (
+                      <div className="admin-structured-row" key={idx}>
+                        <div className="field-grid">
+                          <label className="field">
+                            <span>Label (EN)</span>
+                            <input
+                              placeholder="Application Last Date"
+                              value={d.labelEn}
+                              onChange={(e) =>
+                                setPostForm((f) => ({
+                                  ...f,
+                                  importantDates: f.importantDates.map((row, i) => (i === idx ? { ...row, labelEn: e.target.value } : row)),
+                                }))
+                              }
+                            />
+                          </label>
+                          <label className="field">
+                            <span>लेबल (हिंदी)</span>
+                            <input
+                              placeholder="आवेदन की अंतिम तिथि"
+                              value={d.labelHi}
+                              onChange={(e) =>
+                                setPostForm((f) => ({
+                                  ...f,
+                                  importantDates: f.importantDates.map((row, i) => (i === idx ? { ...row, labelHi: e.target.value } : row)),
+                                }))
+                              }
+                            />
+                          </label>
+                        </div>
+                        <div className="field-grid">
+                          <label className="field">
+                            <span>Date (EN)</span>
+                            <input
+                              placeholder="24 Jul 2026"
+                              value={d.dateEn}
+                              onChange={(e) =>
+                                setPostForm((f) => ({
+                                  ...f,
+                                  importantDates: f.importantDates.map((row, i) => (i === idx ? { ...row, dateEn: e.target.value } : row)),
+                                }))
+                              }
+                            />
+                          </label>
+                          <label className="field">
+                            <span>तिथि (हिंदी)</span>
+                            <input
+                              placeholder="24 जुलाई 2026"
+                              value={d.dateHi}
+                              onChange={(e) =>
+                                setPostForm((f) => ({
+                                  ...f,
+                                  importantDates: f.importantDates.map((row, i) => (i === idx ? { ...row, dateHi: e.target.value } : row)),
+                                }))
+                              }
+                            />
+                          </label>
+                        </div>
+                        <button
+                          type="button"
+                          className="text-action"
+                          style={{ color: "#e0787c" }}
+                          onClick={() =>
+                            setPostForm((f) => ({
+                              ...f,
+                              importantDates: f.importantDates.filter((_, i) => i !== idx),
+                            }))
+                          }
+                        >
+                          <Trash2 size={13} /> Remove Date Row
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {structuredSectionTab === "vacancies" && (
+                <div className="admin-seo-pane">
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+                    <strong style={{ fontSize: "12.5px" }}>Vacancy Breakdown Table</strong>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() =>
+                        setPostForm((f) => ({
+                          ...f,
+                          vacancyBreakdown: [
+                            ...f.vacancyBreakdown,
+                            { postEn: "", postHi: "", count: "", eligibilityEn: "", eligibilityHi: "" },
+                          ],
+                        }))
+                      }
+                    >
+                      <Plus size={13} /> Add Vacancy Row
+                    </button>
+                  </div>
+                  {postForm.vacancyBreakdown.length === 0 ? (
+                    <p style={{ margin: 0, fontSize: "12px", color: "var(--muted)" }}>
+                      No post-wise vacancy rows added yet.
+                    </p>
+                  ) : (
+                    postForm.vacancyBreakdown.map((v, idx) => (
+                      <div className="admin-structured-row" key={idx}>
+                        <div className="field-grid triple">
+                          <label className="field">
+                            <span>Post Name (EN)</span>
+                            <input
+                              placeholder="Assistant Audit Officer"
+                              value={v.postEn}
+                              onChange={(e) =>
+                                setPostForm((f) => ({
+                                  ...f,
+                                  vacancyBreakdown: f.vacancyBreakdown.map((row, i) => (i === idx ? { ...row, postEn: e.target.value } : row)),
+                                }))
+                              }
+                            />
+                          </label>
+                          <label className="field">
+                            <span>पद नाम (हिंदी)</span>
+                            <input
+                              placeholder="सहायक लेखा परीक्षा अधिकारी"
+                              value={v.postHi}
+                              onChange={(e) =>
+                                setPostForm((f) => ({
+                                  ...f,
+                                  vacancyBreakdown: f.vacancyBreakdown.map((row, i) => (i === idx ? { ...row, postHi: e.target.value } : row)),
+                                }))
+                              }
+                            />
+                          </label>
+                          <label className="field">
+                            <span>Vacancy Count</span>
+                            <input
+                              placeholder="1,250"
+                              value={v.count}
+                              onChange={(e) =>
+                                setPostForm((f) => ({
+                                  ...f,
+                                  vacancyBreakdown: f.vacancyBreakdown.map((row, i) => (i === idx ? { ...row, count: e.target.value } : row)),
+                                }))
+                              }
+                            />
+                          </label>
+                        </div>
+                        <div className="field-grid">
+                          <label className="field">
+                            <span>Eligibility (EN)</span>
+                            <input
+                              placeholder="Bachelor's Degree"
+                              value={v.eligibilityEn}
+                              onChange={(e) =>
+                                setPostForm((f) => ({
+                                  ...f,
+                                  vacancyBreakdown: f.vacancyBreakdown.map((row, i) => (i === idx ? { ...row, eligibilityEn: e.target.value } : row)),
+                                }))
+                              }
+                            />
+                          </label>
+                          <label className="field">
+                            <span>योग्यता (हिंदी)</span>
+                            <input
+                              placeholder="स्नातक डिग्री"
+                              value={v.eligibilityHi}
+                              onChange={(e) =>
+                                setPostForm((f) => ({
+                                  ...f,
+                                  vacancyBreakdown: f.vacancyBreakdown.map((row, i) => (i === idx ? { ...row, eligibilityHi: e.target.value } : row)),
+                                }))
+                              }
+                            />
+                          </label>
+                        </div>
+                        <button
+                          type="button"
+                          className="text-action"
+                          style={{ color: "#e0787c" }}
+                          onClick={() =>
+                            setPostForm((f) => ({
+                              ...f,
+                              vacancyBreakdown: f.vacancyBreakdown.filter((_, i) => i !== idx),
+                            }))
+                          }
+                        >
+                          <Trash2 size={13} /> Remove Vacancy Row
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {structuredSectionTab === "faqs" && (
+                <div className="admin-seo-pane">
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+                    <strong style={{ fontSize: "12.5px" }}>SEO FAQ Schema (Google Rich Snippets)</strong>
+                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                      <button type="button" className="btn btn-outline btn-sm" onClick={generateStarterFaqs}>
+                        <Sparkles size={13} /> Generate Starter FAQs
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() =>
+                          setPostForm((f) => ({
+                            ...f,
+                            faqs: [...(f.faqs ?? []), { questionEn: "", questionHi: "", answerEn: "", answerHi: "" }],
+                          }))
+                        }
+                      >
+                        <Plus size={13} /> Add FAQ
+                      </button>
+                    </div>
+                  </div>
+                  {(postForm.faqs ?? []).length === 0 ? (
+                    <p style={{ margin: 0, fontSize: "12px", color: "var(--muted)" }}>
+                      Add bilingual FAQs to automatically inject Schema.org FAQPage JSON-LD and render expandable Q&amp;As on the article page.
+                    </p>
+                  ) : (
+                    (postForm.faqs ?? []).map((fq, idx) => (
+                      <div className="admin-structured-row" key={idx}>
+                        <div className="field-grid">
+                          <label className="field">
+                            <span>Question (EN)</span>
+                            <input
+                              placeholder="What is the age limit for this exam?"
+                              value={fq.questionEn}
+                              onChange={(e) =>
+                                setPostForm((f) => ({
+                                  ...f,
+                                  faqs: (f.faqs ?? []).map((row, i) => (i === idx ? { ...row, questionEn: e.target.value } : row)),
+                                }))
+                              }
+                            />
+                          </label>
+                          <label className="field">
+                            <span>प्रश्न (हिंदी)</span>
+                            <input
+                              placeholder="इस परीक्षा के लिए आयु सीमा क्या है?"
+                              value={fq.questionHi}
+                              onChange={(e) =>
+                                setPostForm((f) => ({
+                                  ...f,
+                                  faqs: (f.faqs ?? []).map((row, i) => (i === idx ? { ...row, questionHi: e.target.value } : row)),
+                                }))
+                              }
+                            />
+                          </label>
+                        </div>
+                        <div className="field-grid">
+                          <label className="field">
+                            <span>Answer (EN)</span>
+                            <textarea
+                              rows={2}
+                              placeholder="Concise answer shown to students and Google..."
+                              value={fq.answerEn}
+                              onChange={(e) =>
+                                setPostForm((f) => ({
+                                  ...f,
+                                  faqs: (f.faqs ?? []).map((row, i) => (i === idx ? { ...row, answerEn: e.target.value } : row)),
+                                }))
+                              }
+                            />
+                          </label>
+                          <label className="field">
+                            <span>उत्तर (हिंदी)</span>
+                            <textarea
+                              rows={2}
+                              placeholder="संक्षिप्त हिंदी उत्तर..."
+                              value={fq.answerHi}
+                              onChange={(e) =>
+                                setPostForm((f) => ({
+                                  ...f,
+                                  faqs: (f.faqs ?? []).map((row, i) => (i === idx ? { ...row, answerHi: e.target.value } : row)),
+                                }))
+                              }
+                            />
+                          </label>
+                        </div>
+                        <button
+                          type="button"
+                          className="text-action"
+                          style={{ color: "#e0787c" }}
+                          onClick={() =>
+                            setPostForm((f) => ({
+                              ...f,
+                              faqs: (f.faqs ?? []).filter((_, i) => i !== idx),
+                            }))
+                          }
+                        >
+                          <Trash2 size={13} /> Remove FAQ
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+
+            {postForm.syllabus.length > 0 && (
               <div
                 style={{
                   padding: "12px 14px",
@@ -4703,16 +5306,14 @@ export default function AdminView({
                 }}
               >
                 <span>
-                  Structured SEO Tables Attached: <strong>{postForm.importantDates.length}</strong> Dates ·{" "}
-                  <strong>{postForm.vacancyBreakdown.length}</strong> Vacancy Rows ·{" "}
-                  <strong>{postForm.syllabus.length}</strong> Syllabus Stages
+                  Syllabus Stages Attached: <strong>{postForm.syllabus.length}</strong> stages
                 </span>
                 <button
                   type="button"
                   className="btn btn-outline btn-sm"
-                  onClick={() => setPostForm((f) => ({ ...f, importantDates: [], vacancyBreakdown: [], syllabus: [] }))}
+                  onClick={() => setPostForm((f) => ({ ...f, syllabus: [] }))}
                 >
-                  Clear tables
+                  Clear syllabus
                 </button>
               </div>
             )}
@@ -4726,15 +5327,16 @@ export default function AdminView({
                 />
                 Pin as Featured Update
               </label>
-              <div style={{ display: "flex", gap: "8px" }}>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                 <button type="button" className="btn btn-outline btn-sm" onClick={resetPostForm}>
-                  Reset
+                  {postForm.id ? "Cancel Edit" : "Reset"}
                 </button>
                 <button
                   className="btn btn-primary"
                   disabled={busy || !postForm.titleEn.trim()}
                   onClick={() =>
                     run(async () => {
+                      const isEditing = Boolean(postForm.id);
                       await post({
                         action: "adminPost",
                         ...postForm,
@@ -4742,38 +5344,98 @@ export default function AdminView({
                       });
                       resetPostForm();
                       await load();
-                      setNotice("SEO job update published!");
+                      setNotice(isEditing ? "Exam update article & SEO changes saved!" : "SEO job update published!");
                     })
                   }
                 >
-                  Publish update
+                  <Save size={14} /> {postForm.id ? "Save Changes" : "Publish update"}
                 </button>
               </div>
             </div>
           </div>
           <div className="card admin-table">
-            <h2>Published articles <span>({allPosts.length})</span></h2>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap", marginBottom: "12px" }}>
+              <h2 style={{ margin: 0 }}>Published articles <span>({allPosts.length})</span></h2>
+            </div>
+            <div className="field-grid" style={{ marginBottom: "12px" }}>
+              <label className="field" style={{ marginBottom: 0 }}>
+                <input
+                  placeholder="Search title, org, slug..."
+                  value={postListSearch}
+                  onChange={(e) => setPostListSearch(e.target.value)}
+                />
+              </label>
+              <label className="field" style={{ marginBottom: 0 }}>
+                <select value={postListCategory} onChange={(e) => setPostListCategory(e.target.value)}>
+                  <option value="all">All Categories</option>
+                  <option value="latest_jobs">Latest Jobs</option>
+                  <option value="admit_card">Admit Card</option>
+                  <option value="result">Result</option>
+                  <option value="answer_key">Answer Key</option>
+                  <option value="syllabus">Syllabus</option>
+                </select>
+              </label>
+            </div>
             <div className="question-admin-list">
-              {allPosts.map((p) => {
-                const linkedExam = p.examId ? data.exams.find((e) => e.id === p.examId) : null;
-                return (
-                  <div className="admin-question-row" key={p.id}>
-                    <span className={`tag ${postCategoryTag(p.category).cls}`}>{postCategoryTag(p.category).label}</span>
-                    <strong>{p.titleEn}</strong>
-                    <small>{p.titleHi}</small>
-                    <small style={{ color: "var(--muted)" }}>/latest-job-updates/{p.slug}</small>
-                    <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-                      <Link href={`/latest-job-updates/${p.slug}`} prefetch={false} className="text-action"><Eye size={14} /> View Post</Link>
-                      {linkedExam && (
-                        <Link href={`/exams/${linkedExam.slug || toPostSlug(linkedExam.name)}`} prefetch={false} className="text-action">
-                          <BookOpen size={14} /> {linkedExam.name}
-                        </Link>
-                      )}
-                      <button onClick={() => run(async () => { await post({ action: "adminDeletePost", id: p.id }); await load(); setNotice("Post deleted"); })}><Trash2 size={14} /> Delete</button>
+              {allPosts
+                .filter((p) => {
+                  if (postListCategory !== "all" && p.category !== postListCategory) return false;
+                  const q = postListSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    p.titleEn.toLowerCase().includes(q) ||
+                    p.titleHi.toLowerCase().includes(q) ||
+                    p.organizationEn.toLowerCase().includes(q) ||
+                    p.slug.toLowerCase().includes(q)
+                  );
+                })
+                .map((p) => {
+                  const linkedExam = p.examId ? data.exams.find((e) => e.id === p.examId) : null;
+                  const isEditingThis = postForm.id === p.id;
+                  const hasSeo = Boolean(p.seoTitle?.trim() && p.seoDescription?.trim());
+                  return (
+                    <div className={`admin-question-row ${isEditingThis ? "is-editing-post" : ""}`} key={p.id}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginTop: 0 }}>
+                        <span className={`tag ${postCategoryTag(p.category).cls}`}>{postCategoryTag(p.category).label}</span>
+                        {p.featured && <span className="tag warning">Featured</span>}
+                        {p.noIndex ? (
+                          <span className="tag danger">NoIndex</span>
+                        ) : (
+                          <span className={`tag ${hasSeo ? "success" : "neutral"}`}>{hasSeo ? "SEO Meta Ready" : "Default Meta"}</span>
+                        )}
+                        {(p.faqs?.length ?? 0) > 0 && <span className="tag info">FAQ ({p.faqs?.length})</span>}
+                      </div>
+                      <strong>{p.titleEn}</strong>
+                      <small>{p.titleHi}</small>
+                      <small style={{ color: "var(--muted)", wordBreak: "break-all" }}>/latest-job-updates/{p.slug}</small>
+                      <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                        <button type="button" className="text-action" onClick={() => startEditPost(p)}>
+                          <Pencil size={13} /> {isEditingThis ? "Editing" : "Edit"}
+                        </button>
+                        <button
+                          type="button"
+                          className="text-action"
+                          onClick={() =>
+                            run(async () => {
+                              await post({ action: "adminTogglePostFeatured", id: p.id });
+                              await load();
+                              setNotice(p.featured ? "Removed from featured" : "Pinned as featured");
+                            })
+                          }
+                        >
+                          <Star size={13} /> {p.featured ? "Unpin" : "Feature"}
+                        </button>
+                        <Link href={`/latest-job-updates/${p.slug}`} prefetch={false} className="text-action"><Eye size={14} /> View</Link>
+                        {linkedExam && (
+                          <Link href={`/exams/${linkedExam.slug || toPostSlug(linkedExam.name)}`} prefetch={false} className="text-action">
+                            <BookOpen size={14} /> {linkedExam.name}
+                          </Link>
+                        )}
+                        <button type="button" onClick={() => run(async () => { await post({ action: "adminDeletePost", id: p.id }); if (postForm.id === p.id) resetPostForm(); await load(); setNotice("Post deleted"); })}><Trash2 size={14} /> Delete</button>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
             </div>
           </div>
         </div>

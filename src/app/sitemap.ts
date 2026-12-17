@@ -38,12 +38,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.8,
     }));
 
-  const postRoutes: MetadataRoute.Sitemap = allPosts.map((p) => ({
-    url: `${siteUrl}/latest-job-updates/${p.slug || slugify(p.titleEn)}`,
-    lastModified: p.publishedAt ? new Date(p.publishedAt) : now,
-    changeFrequency: "daily",
-    priority: 0.9,
-  }));
+  const postRoutes: MetadataRoute.Sitemap = allPosts
+    .filter((p) => !p.noIndex)
+    .map((p) => ({
+      url: `${siteUrl}/latest-job-updates/${p.slug || slugify(p.titleEn)}`,
+      lastModified: p.updatedAt ? new Date(p.updatedAt) : p.publishedAt ? new Date(p.publishedAt) : now,
+      changeFrequency: "daily",
+      priority: 0.9,
+    }));
 
   return [...staticRoutes, ...rajasthanRoutes, ...examRoutes, ...postRoutes];
 }

@@ -99,6 +99,15 @@ function sanitizeHttpsUrl(raw: unknown): string | null {
   }
 }
 
+function sanitizePathOrHttpsUrl(raw: unknown): string | null {
+  const value = String(raw ?? "").trim();
+  if (!value) return null;
+  if (value.startsWith("/") && !value.startsWith("//") && !/[\s"'<>\\]/.test(value)) {
+    return value.slice(0, 220);
+  }
+  return sanitizeHttpsUrl(value);
+}
+
 function sanitizeImageInput(raw: unknown): string | null {
   const value = String(raw ?? "").trim();
   if (!value) return null;
@@ -3635,11 +3644,16 @@ export async function POST(request: NextRequest) {
         const rawCategory = String(body.category ?? "latest_jobs");
         const category = (ALLOWED_POST_CATEGORIES as readonly string[]).includes(rawCategory) ? rawCategory : "latest_jobs";
         const { en: enList, hi: hiMap } = await getStaticUpdatesRaw();
+        const editingId = String(body.id ?? "").trim();
+        const existingIndex = editingId ? enList.findIndex((p) => p.id === editingId) : -1;
+        const existingPost = existingIndex >= 0 ? enList[existingIndex] : null;
+
         const requestedSlug = String(body.slug ?? "").trim();
         const baseSlug = slugify(requestedSlug || titleEn);
-        const slugTaken = enList.some((p) => p.slug === baseSlug);
+        const slugTaken = enList.some((p) => p.slug === baseSlug && p.id !== (existingPost?.id ?? ""));
         const slug = slugTaken ? `${baseSlug}-${Date.now().toString(36).slice(-4)}` : baseSlug;
-        const postId = randomUUID();
+        const postId = existingPost ? existingPost.id : randomUUID();
+        const nowIso = new Date().toISOString();
 
         const rawImportantDates = Array.isArray(body.importantDates)
           ? (body.importantDates as Array<{ labelEn?: unknown; labelHi?: unknown; dateEn?: unknown; dateHi?: unknown }>)
@@ -3654,13 +3668,47 @@ export async function POST(request: NextRequest) {
               subjects?: Array<{ nameEn?: unknown; nameHi?: unknown; marks?: unknown; topicsEn?: unknown[]; topicsHi?: unknown[] }>;
             }>)
           : [];
+        const rawFaqs = Array.isArray(body.faqs)
+          ? (body.faqs as Array<{ questionEn?: unknown; questionHi?: unknown; answerEn?: unknown; answerHi?: unknown }>)
+              .map((fq) => ({
+                questionEn: String(fq.questionEn ?? "").trim(),
+                questionHi: String(fq.questionHi ?? fq.questionEn ?? "").trim(),
+                answerEn: String(fq.answerEn ?? "").trim(),
+                answerHi: String(fq.answerHi ?? fq.answerEn ?? "").trim(),
+              }))
+              .filter((fq) => fq.questionEn && fq.answerEn)
+              .slice(0, 12)
+          : [];
         const rawKeywords = Array.isArray(body.seoKeywords)
-          ? (body.seoKeywords as unknown[]).map((k) => String(k).trim()).filter(Boolean).slice(0, 15)
+          ? (body.seoKeywords as unknown[]).map((k) => String(k).trim()).filter(Boolean).slice(0, 20)
           : typeof body.seoKeywords === "string"
-          ? String(body.seoKeywords).split(",").map((k: string) => k.trim()).filter(Boolean).slice(0, 15)
+          ? String(body.seoKeywords).split(",").map((k: string) => k.trim()).filter(Boolean).slice(0, 20)
           : [];
         const seoTitle = body.seoTitle ? String(body.seoTitle).trim().slice(0, 80) : null;
-        const seoDescription = body.seoDescription ? String(body.seoDescription).trim().slice(0, 180) : null;
+        const seoDescription = body.seoDescription ? String(body.seoDescription).trim().slice(0, 200) : null;
+        const focusKeyword = body.focusKeyword ? String(body.focusKeyword).trim().slice(0, 80) : null;
+        const canonicalUrl = sanitizePathOrHttpsUrl(body.canonicalUrl);
+        const ogImage = sanitizePathOrHttpsUrl(body.ogImage);
+        const noIndex = Boolean(body.noIndex);
+
+        const cleanDates = rawImportantDates
+          .map((d) => ({
+            labelEn: String(d.labelEn ?? "").trim(),
+            dateEn: String(d.dateEn ?? "").trim(),
+            labelHi: String(d.labelHi ?? d.labelEn ?? "").trim(),
+            dateHi: String(d.dateHi ?? d.dateEn ?? "").trim(),
+          }))
+          .filter((d) => d.labelEn || d.dateEn);
+
+        const cleanVacancies = rawVacancyBreakdown
+          .map((v) => ({
+            postEn: String(v.postEn ?? "").trim(),
+            count: String(v.count ?? "").trim(),
+            eligibilityEn: String(v.eligibilityEn ?? "").trim(),
+            postHi: String(v.postHi ?? v.postEn ?? "").trim(),
+            eligibilityHi: String(v.eligibilityHi ?? v.eligibilityEn ?? "").trim(),
+          }))
+          .filter((v) => v.postEn || v.count);
 
         const newPostEn: RawPostEn = {
           id: postId,
@@ -3680,14 +3728,14 @@ export async function POST(request: NextRequest) {
           statusBadgeEn: body.statusBadgeEn ? String(body.statusBadgeEn) : "New Update",
           applyDeadline: String(body.applyDeadline || "Upcoming"),
           examDateLabel: String(body.examDateLabel || "Upcoming"),
-          importantDates: rawImportantDates.map((d) => ({
-            labelEn: String(d.labelEn ?? ""),
-            dateEn: String(d.dateEn ?? ""),
+          importantDates: cleanDates.map((d) => ({
+            labelEn: d.labelEn,
+            dateEn: d.dateEn,
           })),
-          vacancyBreakdown: rawVacancyBreakdown.map((v) => ({
-            postEn: String(v.postEn ?? ""),
-            count: String(v.count ?? ""),
-            eligibilityEn: String(v.eligibilityEn ?? ""),
+          vacancyBreakdown: cleanVacancies.map((v) => ({
+            postEn: v.postEn,
+            count: v.count,
+            eligibilityEn: v.eligibilityEn,
           })),
           syllabus: rawSyllabus.map((st) => ({
             stageEn: String(st.stageEn ?? ""),
@@ -3699,11 +3747,17 @@ export async function POST(request: NextRequest) {
                 }))
               : [],
           })),
+          ...(rawFaqs.length ? { faqs: rawFaqs.map((fq) => ({ questionEn: fq.questionEn, answerEn: fq.answerEn })) } : {}),
           ...(seoTitle ? { seoTitle } : {}),
           ...(seoDescription ? { seoDescription } : {}),
           ...(rawKeywords.length ? { seoKeywords: rawKeywords } : {}),
+          ...(focusKeyword ? { focusKeyword } : {}),
+          ...(canonicalUrl ? { canonicalUrl } : {}),
+          ...(ogImage ? { ogImage } : {}),
+          ...(noIndex ? { noIndex: true } : {}),
           featured: Boolean(body.featured),
-          publishedAt: new Date().toISOString(),
+          publishedAt: existingPost?.publishedAt ?? nowIso,
+          updatedAt: nowIso,
         };
 
         const newPostHi: RawPostHiMap[string] = {
@@ -3716,13 +3770,13 @@ export async function POST(request: NextRequest) {
           ageLimitHi: body.ageLimitHi ? String(body.ageLimitHi) : "18–32 वर्ष (सरकारी छूट)",
           selectionProcessHi: body.selectionProcessHi ? String(body.selectionProcessHi) : "लिखित परीक्षा → कौशल / दस्तावेज़ सत्यापन",
           statusBadgeHi: body.statusBadgeHi ? String(body.statusBadgeHi) : "नया अपडेट",
-          importantDatesHi: rawImportantDates.map((d) => ({
-            labelHi: String(d.labelHi ?? d.labelEn ?? ""),
-            dateHi: String(d.dateHi ?? d.dateEn ?? ""),
+          importantDatesHi: cleanDates.map((d) => ({
+            labelHi: d.labelHi,
+            dateHi: d.dateHi,
           })),
-          vacancyBreakdownHi: rawVacancyBreakdown.map((v) => ({
-            postHi: String(v.postHi ?? v.postEn ?? ""),
-            eligibilityHi: String(v.eligibilityHi ?? v.eligibilityEn ?? ""),
+          vacancyBreakdownHi: cleanVacancies.map((v) => ({
+            postHi: v.postHi,
+            eligibilityHi: v.eligibilityHi,
           })),
           syllabusHi: rawSyllabus.map((st) => ({
             stageHi: String(st.stageHi ?? st.stageEn ?? ""),
@@ -3737,11 +3791,33 @@ export async function POST(request: NextRequest) {
                 }))
               : [],
           })),
+          ...(rawFaqs.length ? { faqsHi: rawFaqs.map((fq) => ({ questionHi: fq.questionHi, answerHi: fq.answerHi })) } : {}),
         };
 
-        const nextEnList = [newPostEn, ...enList];
-        await saveStaticUpdates(nextEnList, { ...hiMap, [postId]: newPostHi });
-        return NextResponse.json({ ok: true, post: { ...newPostEn, ...newPostHi }, catalogPatch: { updates: nextEnList } });
+        const nextEnList =
+          existingIndex >= 0
+            ? enList.map((item, idx) => (idx === existingIndex ? newPostEn : item))
+            : [newPostEn, ...enList];
+        const nextHiMap = { ...hiMap, [postId]: newPostHi };
+        await saveStaticUpdates(nextEnList, nextHiMap);
+        return NextResponse.json({
+          ok: true,
+          updated: existingIndex >= 0,
+          post: { ...newPostEn, ...newPostHi },
+          catalogPatch: { updates: nextEnList, updatesHi: nextHiMap },
+        });
+      }
+      if (action === "adminTogglePostFeatured") {
+        const targetId = String(body.id ?? "").trim();
+        if (!targetId) return error("Post ID is required.");
+        const { en: enList, hi: hiMap } = await getStaticUpdatesRaw();
+        const found = enList.find((p) => p.id === targetId);
+        if (!found) return error("Post not found.", 404);
+        const nextEnList = enList.map((p) =>
+          p.id === targetId ? { ...p, featured: !p.featured, updatedAt: new Date().toISOString() } : p
+        );
+        await saveStaticUpdates(nextEnList, hiMap);
+        return NextResponse.json({ ok: true, catalogPatch: { updates: nextEnList, updatesHi: hiMap } });
       }
       if (action === "adminDeletePost") {
         const targetId = String(body.id ?? "").trim();
@@ -3751,7 +3827,7 @@ export async function POST(request: NextRequest) {
         delete nextHi[targetId];
         const nextEnList = enList.filter((p) => p.id !== targetId);
         await saveStaticUpdates(nextEnList, nextHi);
-        return NextResponse.json({ ok: true, catalogPatch: { updates: nextEnList } });
+        return NextResponse.json({ ok: true, catalogPatch: { updates: nextEnList, updatesHi: nextHi } });
       }
       if (action === "adminPaymentSettings") {
         const upiVpa = validateUpiVpa(body.upiVpa);

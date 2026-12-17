@@ -2620,3 +2620,692 @@ h1,h2,h3,h4{font-family:Manrope,'Noto Sans Devanagari','DM Sans',sans-serif}
   }
 }
 
+/* ==========================================================================
+   Exam Updates & Post Reader Mobile-First Polish
+   ========================================================================== */
+
+.btn-truncate {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.exam-updates-page,
+.article-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tayari-board {
+  min-width: 0;
+}
+
+.tayari-board-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.tayari-board-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.tayari-status {
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.update-card {
+  min-width: 0;
+}
+
+.update-card h3,
+.article-hero h1,
+.article-body-box,
+.article-bilingual-col p {
+  overflow-wrap: anywhere;
+}
+
+.update-meta-item {
+  min-width: 0;
+}
+
+.update-meta-item strong {
+  overflow-wrap: anywhere;
+}
+
+.article-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.article-topbar-actions .btn {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.linked-exam-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 15px 17px;
+  margin-bottom: 18px;
+  border-radius: 12px;
+  border: 1px solid rgba(72, 104, 237, 0.25);
+  background: rgba(72, 104, 237, 0.06);
+}
+
+.dark .linked-exam-callout {
+  border-color: rgba(114, 144, 255, 0.34);
+  background: rgba(72, 104, 237, 0.14);
+}
+
+.linked-exam-callout-copy {
+  flex: 1;
+  min-width: 220px;
+}
+
+.linked-exam-callout-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  color: var(--blue);
+}
+
+.linked-exam-callout-title strong {
+  font-size: 14px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.linked-exam-callout-copy p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.linked-exam-callout-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.linked-exam-callout-actions .btn {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 950px) {
+  .admin-two-col {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .main-column,
+  .app-shell {
+    overflow-x: clip;
+  }
+
+  .updates-toolbar {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+
+  .updates-toolbar .explore-search {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .updates-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 8px;
+    padding-bottom: 4px;
+  }
+
+  .updates-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .updates-tab {
+    flex: none;
+    white-space: nowrap;
+    min-height: 40px;
+    padding: 8px 14px;
+    font-size: 12px;
+  }
+
+  .tayari-board-link {
+    min-height: 44px;
+    padding: 10px 14px;
+  }
+
+  .newsletter-langs button {
+    min-height: 36px;
+    padding: 6px 11px;
+    font-size: 11px;
+  }
+
+  .newsletter-input-row .btn {
+    min-height: 44px;
+    width: 100%;
+  }
+
+  .article-topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .article-back-btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .article-topbar-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+  }
+
+  .article-topbar-actions .btn {
+    width: 100%;
+    min-height: 42px;
+    padding: 8px 10px;
+  }
+
+  .article-topbar-actions .article-exam-link,
+  .article-topbar-actions .article-practice-btn {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 640px) {
+  .tayari-boards {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 12px;
+    margin: 0 -22px 20px;
+    padding: 0 22px 6px;
+  }
+
+  .tayari-boards::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tayari-board {
+    flex: 0 0 84%;
+    max-width: 320px;
+    scroll-snap-align: start;
+  }
+
+  .newsletter-box {
+    padding: 18px 16px;
+    gap: 14px;
+    margin-bottom: 20px;
+  }
+
+  .newsletter-box h2 {
+    font-size: 17px;
+  }
+
+  .newsletter-form {
+    padding: 13px;
+  }
+
+  .ad-banner .btn {
+    width: 100%;
+  }
+
+  .lang-switch button {
+    min-height: 36px;
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+
+  .update-card {
+    padding: 16px;
+    gap: 12px;
+  }
+
+  .update-card h3 {
+    font-size: 15px;
+    line-height: 1.4;
+  }
+
+  .update-meta-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 10px 12px;
+  }
+
+  .update-meta-item-wide {
+    grid-column: 1 / -1;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+
+  .update-card-footer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .update-card-read {
+    width: 100%;
+  }
+
+  .update-card-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+  }
+
+  .update-card-actions .btn {
+    width: 100%;
+    min-width: 0;
+    padding: 8px 10px;
+  }
+
+  .update-card-actions .update-action-practice {
+    grid-column: 1 / -1;
+  }
+
+  .article-hero {
+    padding: 18px 16px;
+  }
+
+  .article-hero h1 {
+    font-size: 20px;
+    line-height: 1.35;
+  }
+
+  .article-lead {
+    font-size: 13px;
+    line-height: 1.65;
+  }
+
+  .article-body-box,
+  .article-bilingual-col p {
+    font-size: 13.5px;
+    line-height: 1.75;
+  }
+
+  .linked-exam-callout {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 14px;
+    gap: 12px;
+  }
+
+  .linked-exam-callout-copy {
+    min-width: 0;
+  }
+
+  .linked-exam-callout-actions {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+  }
+
+  .linked-exam-callout-actions .btn {
+    width: 100%;
+  }
+
+  .section-card {
+    padding: 18px 16px;
+  }
+
+  .dates-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .date-box {
+    min-width: 0;
+    padding: 11px 12px;
+  }
+
+  .date-box strong {
+    overflow-wrap: anywhere;
+  }
+
+  .article-facts-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .article-fact-box {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .article-fact-box-wide {
+    grid-column: 1 / -1;
+  }
+
+  .vacancy-table thead {
+    display: none;
+  }
+
+  .vacancy-table,
+  .vacancy-table tbody,
+  .vacancy-table tr,
+  .vacancy-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .vacancy-table tbody {
+    display: grid;
+    gap: 10px;
+  }
+
+  .vacancy-table tr {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px;
+    background: var(--soft);
+  }
+
+  .vacancy-table td {
+    padding: 5px 0;
+    border-bottom: 0;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    text-align: right;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .vacancy-table td::before {
+    content: attr(data-label);
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: var(--muted);
+    text-align: left;
+    flex: none;
+    padding-top: 2px;
+  }
+
+  .vacancy-table td:first-child {
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: left;
+    padding-top: 0;
+    padding-bottom: 8px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .vacancy-table td:first-child strong {
+    font-size: 13px;
+  }
+
+  .syllabus-subjects {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .syllabus-subject {
+    padding: 12px 13px;
+  }
+
+  .syllabus-subject-top {
+    flex-wrap: wrap;
+  }
+
+  .syllabus-topics {
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 600px) {
+  .tayari-boards {
+    margin: 0 -16px 20px;
+    padding: 0 16px 6px;
+  }
+}
+
+/* ==========================================================================
+   Exam Update FAQs & Admin SEO Toolkit
+   ========================================================================== */
+
+.post-faq-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.post-faq-item {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+  padding: 12px 15px;
+}
+
+.post-faq-summary {
+  cursor: pointer;
+  list-style: none;
+  font-weight: 800;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  min-height: 28px;
+}
+
+.post-faq-summary::-webkit-details-marker {
+  display: none;
+}
+
+.post-faq-answer {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+
+.post-faq-answer p {
+  margin: 0;
+}
+
+.admin-editing-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  border: 1px solid rgba(214, 131, 36, 0.35);
+  background: #fff7eb;
+}
+
+.dark .admin-editing-banner {
+  border-color: rgba(245, 180, 97, 0.32);
+  background: rgba(214, 131, 36, 0.14);
+}
+
+.admin-editing-banner strong {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.admin-editing-banner small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.admin-seo-toolkit {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  margin-bottom: 16px;
+  overflow: hidden;
+}
+
+.admin-seo-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 10px;
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.admin-seo-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.admin-seo-tabs button {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+  padding: 7px 11px;
+  border-radius: 7px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.admin-seo-tabs button.active {
+  background: var(--card);
+  border-color: var(--line);
+  color: var(--blue);
+}
+
+.admin-seo-pane {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.serp-preview {
+  padding: 12px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+
+.serp-url {
+  font-size: 11px;
+  color: #202124;
+  opacity: 0.72;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dark .serp-url {
+  color: var(--muted);
+}
+
+.serp-title {
+  margin-top: 3px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #1a0dab;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.dark .serp-title {
+  color: #8ab4f8;
+}
+
+.serp-desc {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.seo-checklist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.seo-checklist span {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+
+.seo-checklist span.ok {
+  border-color: rgba(44, 167, 119, 0.35);
+  color: #229266;
+  background: #effaf4;
+}
+
+.seo-checklist span.warn {
+  border-color: rgba(214, 131, 36, 0.32);
+  color: #c2741b;
+  background: #fff7eb;
+}
+
+.dark .seo-checklist span.ok {
+  background: rgba(44, 167, 119, 0.14);
+  color: #6ee7b7;
+}
+
+.dark .seo-checklist span.warn {
+  background: rgba(214, 131, 36, 0.15);
+  color: #fbbf24;
+}
+
+.admin-structured-row {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 12px;
+  background: var(--card);
+}
+
+.admin-question-row.is-editing-post {
+  background: rgba(72, 104, 237, 0.06);
+  border-radius: 9px;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+

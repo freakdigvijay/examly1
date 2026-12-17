@@ -191,6 +191,13 @@ export type AiStudyPlan = {
 
 export type BookmarkItem = { id: string; questionId: string; note: string | null; collection: string };
 
+export type ExamPostFaq = {
+  questionEn: string;
+  questionHi: string;
+  answerEn: string;
+  answerHi: string;
+};
+
 export type ExamPost = {
   id: string;
   slug: string;
@@ -221,11 +228,17 @@ export type ExamPost = {
   importantDates: ExamDateItem[];
   vacancyBreakdown: VacancyRow[];
   syllabus: SyllabusSection[];
+  faqs?: ExamPostFaq[];
   seoTitle?: string | null;
   seoDescription?: string | null;
   seoKeywords?: string[];
+  focusKeyword?: string | null;
+  canonicalUrl?: string | null;
+  ogImage?: string | null;
+  noIndex?: boolean;
   featured: boolean;
   publishedAt: string;
+  updatedAt?: string;
 };
 
 export type PaymentOrder = {

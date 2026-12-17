@@ -120,11 +120,17 @@ export type StaticExamPost = {
   importantDates: ExamDateItem[];
   vacancyBreakdown: VacancyRow[];
   syllabus: SyllabusSection[];
+  faqs?: Array<{ questionEn: string; questionHi: string; answerEn: string; answerHi: string }>;
   seoTitle?: string | null;
   seoDescription?: string | null;
   seoKeywords?: string[];
+  focusKeyword?: string | null;
+  canonicalUrl?: string | null;
+  ogImage?: string | null;
+  noIndex?: boolean;
   featured: boolean;
   publishedAt: string;
+  updatedAt?: string;
 };
 
 export type RawExamsEn = { exams: StaticExam[]; subjects: StaticSubject[]; topics: StaticTopic[] };
@@ -163,11 +169,17 @@ export type RawPostEn = {
   importantDates: Array<{ labelEn: string; dateEn: string }>;
   vacancyBreakdown: Array<{ postEn: string; count: string; eligibilityEn: string }>;
   syllabus: Array<{ stageEn: string; subjects: Array<{ nameEn: string; marks: string; topicsEn: string[] }> }>;
+  faqs?: Array<{ questionEn: string; answerEn: string }>;
   seoTitle?: string | null;
   seoDescription?: string | null;
   seoKeywords?: string[];
+  focusKeyword?: string | null;
+  canonicalUrl?: string | null;
+  ogImage?: string | null;
+  noIndex?: boolean;
   featured: boolean;
   publishedAt: string;
+  updatedAt?: string;
 };
 
 export type RawPostHiMap = Record<
@@ -185,6 +197,7 @@ export type RawPostHiMap = Record<
     importantDatesHi: Array<{ labelHi: string; dateHi: string }>;
     vacancyBreakdownHi: Array<{ postHi: string; eligibilityHi: string }>;
     syllabusHi: Array<{ stageHi: string; subjectsHi: Array<{ nameHi: string; topicsHi: string[] }> }>;
+    faqsHi?: Array<{ questionHi: string; answerHi: string }>;
   }
 >;
 
@@ -482,11 +495,22 @@ export const getStaticUpdates = reactCache(async (): Promise<StaticExamPost[]> =
           }),
         };
       }),
+      faqs: (p.faqs ?? []).map((fq, idx) => ({
+        questionEn: fq.questionEn,
+        answerEn: fq.answerEn,
+        questionHi: hi?.faqsHi?.[idx]?.questionHi ?? fq.questionEn,
+        answerHi: hi?.faqsHi?.[idx]?.answerHi ?? fq.answerEn,
+      })),
       seoTitle: p.seoTitle ?? null,
       seoDescription: p.seoDescription ?? null,
       seoKeywords: Array.isArray(p.seoKeywords) ? p.seoKeywords : [],
+      focusKeyword: p.focusKeyword ?? null,
+      canonicalUrl: p.canonicalUrl ?? null,
+      ogImage: p.ogImage ?? null,
+      noIndex: Boolean(p.noIndex),
       featured: p.featured,
       publishedAt: p.publishedAt,
+      updatedAt: p.updatedAt ?? p.publishedAt,
     };
   });
 });

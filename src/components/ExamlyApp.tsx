@@ -107,6 +107,7 @@ import {
   peekStaticCatalogBundle,
   peekStaticHindiBundle,
   updateStaticCatalogCache,
+  updateStaticUpdatesHiCache,
   type RawExamsEn,
   type RawExamsHi,
   type RawPostEn,
@@ -158,6 +159,7 @@ const STATIC_MUTATING_ACTIONS = new Set([
   "adminTopic",
   "adminDeleteTopic",
   "adminPost",
+  "adminTogglePostFeatured",
   "adminDeletePost",
   "adminBulkQuestions",
   "adminExamAddQuestions",
@@ -340,6 +342,7 @@ export default function ExamlyApp({
     id: "",
   });
   const [postForm, setPostForm] = useState<PostFormState>({
+    id: "",
     examId: "",
     slug: "",
     category: "latest_jobs",
@@ -368,10 +371,15 @@ export default function ExamlyApp({
     seoTitle: "",
     seoDescription: "",
     seoKeywords: "",
+    focusKeyword: "",
+    canonicalUrl: "",
+    ogImage: "",
+    noIndex: false,
     featured: false,
     importantDates: [],
     vacancyBreakdown: [],
     syllabus: [],
+    faqs: [],
   });
   const [upiForm, setUpiForm] = useState(() => ({
     upiVpa: initialData?.upiSettings?.upiVpa ?? "allindiamocktest@upi",
@@ -666,11 +674,17 @@ export default function ExamlyApp({
     }
     if (typeof payload.action === "string" && STATIC_MUTATING_ACTIONS.has(payload.action)) {
       if (j.catalogPatch && typeof j.catalogPatch === "object") {
-        const merged = updateStaticCatalogCache(j.catalogPatch as Partial<{
+        const patchObj = j.catalogPatch as Partial<{
           categories: CategoryItem[] | null;
           catalog: RawExamsEn | null;
           updates: RawPostEn[] | null;
-        }>);
+          updatesHi?: RawUpdatesHi | null;
+        }>;
+        if (patchObj.updatesHi && typeof patchObj.updatesHi === "object") {
+          updateStaticUpdatesHiCache(patchObj.updatesHi);
+          setHiUpdatesDict(patchObj.updatesHi);
+        }
+        const merged = updateStaticCatalogCache(patchObj);
         applyStaticCatalogBundle(merged);
       }
       if (j.questionBankStats && typeof j.questionBankStats === "object") {
@@ -948,11 +962,22 @@ export default function ExamlyApp({
             }),
           };
         }),
+        faqs: (p.faqs ?? []).map((fq, idx) => ({
+          questionEn: fq.questionEn,
+          answerEn: fq.answerEn,
+          questionHi: hi?.faqsHi?.[idx]?.questionHi ?? fq.questionEn,
+          answerHi: hi?.faqsHi?.[idx]?.answerHi ?? fq.answerEn,
+        })),
         seoTitle: p.seoTitle ?? null,
         seoDescription: p.seoDescription ?? null,
         seoKeywords: Array.isArray(p.seoKeywords) ? p.seoKeywords : [],
+        focusKeyword: p.focusKeyword ?? null,
+        canonicalUrl: p.canonicalUrl ?? null,
+        ogImage: p.ogImage ?? null,
+        noIndex: Boolean(p.noIndex),
         featured: p.featured,
         publishedAt: p.publishedAt,
+        updatedAt: p.updatedAt ?? p.publishedAt,
       });
     }
     for (const p of dataPosts ?? []) {

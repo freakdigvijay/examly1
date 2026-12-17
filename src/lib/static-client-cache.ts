@@ -31,11 +31,17 @@ export type RawPostEn = {
   importantDates: Array<{ labelEn: string; dateEn: string }>;
   vacancyBreakdown: Array<{ postEn: string; count: string; eligibilityEn: string }>;
   syllabus: Array<{ stageEn: string; subjects: Array<{ nameEn: string; marks: string; topicsEn: string[] }> }>;
+  faqs?: Array<{ questionEn: string; answerEn: string }>;
   seoTitle?: string | null;
   seoDescription?: string | null;
   seoKeywords?: string[];
+  focusKeyword?: string | null;
+  canonicalUrl?: string | null;
+  ogImage?: string | null;
+  noIndex?: boolean;
   featured: boolean;
   publishedAt: string;
+  updatedAt?: string;
 };
 
 export type RawUpdatesHi = Record<
@@ -53,6 +59,7 @@ export type RawUpdatesHi = Record<
     importantDatesHi?: Array<{ labelHi: string; dateHi: string }>;
     vacancyBreakdownHi?: Array<{ postHi: string; eligibilityHi: string }>;
     syllabusHi?: Array<{ stageHi: string; subjectsHi: Array<{ nameHi: string; topicsHi: string[] }> }>;
+    faqsHi?: Array<{ questionHi: string; answerHi: string }>;
   }
 >;
 
@@ -97,6 +104,12 @@ export function updateStaticCatalogCache(patch: Partial<StaticCatalogBundle>): S
   };
   catalogBundleCache = next;
   return next;
+}
+
+export function updateStaticUpdatesHiCache(updatesHi: RawUpdatesHi): void {
+  if (hindiBundleCache) {
+    hindiBundleCache = { ...hindiBundleCache, upHi: updatesHi };
+  }
 }
 
 export async function getStaticCatalogBundle(): Promise<StaticCatalogBundle> {
